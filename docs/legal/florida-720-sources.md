@@ -58,6 +58,12 @@ Read in full on 2026-11-29 for the Notices ticket ([issue #11](https://github.co
 - **Statutory requirement**: The member roster (names, mailing addresses, parcel identifications) and members' designated notice e-mail addresses are official records. E-mail addresses must be removed when a member revokes consent to electronic notice. (4)(a)7
 - **Statutory requirement**: The association must adopt written rules for records retention and make them available to parcel owners through the website or application. (4)(c)
 
+Read in full on 2026-11-29 for the Owner Area document set ticket ([issue #12](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/12)):
+
+- **Statutory requirement**: The (4)(a) records include plans, specifications, permits and warranties for common-area improvements (1); minutes of all board and members' meetings (6); financial and accounting records (10); the § 720.401 disclosure summary (11); voting records, kept at least 1 year (12); and "all other written records of the association… related to the operation of the association" (14). None of these is a required website posting unless it is listed in (4)(b)1. (4)(a)
+- **Statutory requirement**: The contracts official record is "a current copy of all contracts to which the association is a party, including, without limitation, any management agreement, lease, or other contract under which the association has any obligation or responsibility." (4)(a)9
+- **Statutory requirement**: Item e posts "a list of all current executory contracts or documents to which the association is a party or under which the association or the parcel owners have an obligation or responsibility." Items a–c are each governing document "and each amendment thereto"; d is "the current rules"; h is "the association's current insurance policies"; f includes "any proposed budget to be considered at the annual meeting"; g includes "any monthly income or expense statement to be considered at a meeting." (4)(b)1
+
 ### § 720.303(4)(b) — Website (associations with 100 or more parcels)
 
 - **Statutory requirement**: By January 1, 2025, an association with 100 or more parcels must post the listed documents on its website or a downloadable mobile application. (4)(b)1
@@ -75,6 +81,19 @@ Read in full on 2026-11-29 for the Notices ticket ([issue #11](https://github.co
 - **Statutory requirement**: A director, board member or community association manager who "knowingly, willfully, and repeatedly" violates (5)(a) with intent to cause harm commits a second-degree misdemeanor. (5)(d)
 - **Statutory requirement**: The association may not require a parcel owner to state a reason or show a proper purpose for an inspection. (5)(g)
 - **Statutory requirement**: Records not accessible to members or parcel owners include: privileged attorney records; transfer-approval information; gated-community guest information; personnel records; medical records; social security, driver license and credit card numbers, e-mail addresses, telephone and fax numbers, emergency contacts and other personal identifying information (excluding name, parcel designation, mailing address and property address); electronic security measures such as passwords; the association's software and operating system; and § 720.3085 acknowledgments. (5)(g)1–9
+
+## § 720.303(6)–(7) — Budgets and financial reports
+
+Read on 2026-11-29 because (4)(b)1.f and g post the documents these subsections require.
+
+- **Statutory requirement**: The association prepares an annual budget and "shall provide each member with a copy of the annual budget or a written notice that a copy of the budget is available upon request at no charge to the member." (6)(a)
+- **Statutory requirement**: "Within 90 days after the end of the fiscal year, or annually on the date provided in the bylaws," the association completes a financial report for the preceding fiscal year. Within 21 days after it is completed or received, "but not later than 120 days after the end of the fiscal year or other date as provided in the bylaws," each member gets a copy or a written notice that a copy is available on request at no charge. (7)
+
+## § 720.3033(1)(a) — Director certification
+
+Read on 2026-11-29 because (4)(b)1.i posts "the certification of each director as required by s. 720.3033(1)(a)."
+
+- **Statutory requirement**: "Within 90 days after being elected or appointed to the board, each director must submit a certificate of having satisfactorily completed the educational curriculum." The certificate "is valid for up to 4 years," and the newly-elected curriculum is repeated at least every 4 years. Directors also complete annual continuing education: at least 4 hours below 2,500 parcels, 8 hours at or above. A director who does not timely file is suspended until compliant. (1)(a)–(b). See L-27.
 
 ## § 720.306 — Members' meetings
 
@@ -168,6 +187,9 @@ Applied to an association by § 720.3033(2)(a).
 | L-21 | Is a **Bid Comparison** in a **Board Packet** a "required document" that must be posted with a **Board Meeting** **Notice**? | Unresolved. (4)(b)1.m requires the notice, agenda and required documents to be posted, but does not define "required documents." Until this is resolved, the **Board Packet** is for directors only and is not **Published**. | § 720.303(4)(b)1.m |
 | L-22 | Can a **Parcel Owner** see their own e-mail address and telephone number held on the **Roster**? | No, on the same strict reading as L-16: the text makes them "not accessible to members or parcel owners" with no exception for the owner's own details. The **Owner Area** shows only whether e-mail notice consent is on file. | § 720.303(5)(g)6 |
 | L-23 | How are notice periods counted: "at least 48 hours in advance," "not less than 14 days before," "at least 7 days before"? | Conservatively, by clock time: the meeting's start time minus 48 hours, 14 days or 7 days, in the **Association**'s time zone. Whether whole days are counted, or the day of posting or the meeting excluded, is unresolved. | § 720.303(2)(c)1–2, (4)(b)1.l–m; § 720.306(5) |
+| L-25 | When does "at least 7 years" start for a record that stays current, such as a **Contract** or the current rules? | From when the record stops being current: a **Contract**'s end date, or the date a document is replaced. Nothing is deleted in the first release, so the reading only sets the disposal date shown. | § 720.303(4)(a), (5)(a) |
+| L-26 | Does posting the budget or financial report in the **Owner Area** count as "a written notice that a copy… is available upon request"? | No. The copy or notice goes to each member separately, so the **Workspace** checklist carries the duty. | § 720.303(6)(a), (7) |
+| L-27 | Does item (4)(b)1.i cover the annual continuing-education certificates as well as the 90-day certificate? | Probably: "as required by s. 720.3033(1)(a)" refers to the whole paragraph, which includes continuing education. Post both. | § 720.303(4)(b)1.i; § 720.3033(1)(a) |
 | L-24 | Does a closed **Board Meeting** session (attorney on proposed or pending litigation, or personnel) still need a posted **Notice**? | Yes: (2)(b) lifts the duty to hold the meeting open, not the duty to give notice. Notice it with the subject named but no privileged detail, and never post its documents. | § 720.303(2)(a)–(c) |
 
 ## Product choices
@@ -187,3 +209,4 @@ Recorded in `docs/product/decisions.md`. Product choices that touch statutory du
 - The Board Packet goes to directors only, by PDF or an expiring share link, and is not Published. This relies on the open reading in L-21. See D-054 and D-055.
 - Notice deadlines are shown as calculated working readings that the **Manager** confirms against the bylaws, counted by clock time (L-19, L-23), and the app warns but never refuses a late **Notice**. Agenda flags print the assessment statement ((2)(c)2), the petition speaking right ((2)(d)) and the § 468.4335(3) conflict disclosure on the **Notice**. Notice duties outside the app (physical posting, mailing, hyperlinked e-mail, actual notice, the affidavit) appear as a checklist the **Manager** ticks, never as evidence (L-5, L-14, L-15). Closed sessions are noticed without privileged detail (L-24). Committee meetings and election notices are left to the **Manager** outside the app. See D-075 to D-083.
 - Every homepage carries the conspicuous Notices link (§ 720.303(4)(b)1.l). An **Association** under 100 parcels is accepted, with a note that the website is voluntary for it (§ 720.303(4)(b)1). A **Manager** can download a full records export at any time, so the **Association** keeps its **Official Records** if it leaves (§ 720.303(4)(a)). See D-066, D-070 and D-073.
+- The **Owner Area** shows every (4)(b)1 a–k section in statutory order, with an honest "Not yet posted" when one is empty. Each **Publish** there needs a recorded confirmation against the (5)(g) list, because the app never redacts (§ 720.303(4)(b)4; L-9). Nothing is deleted, and the 1-year **Bid** period counts from the close of bidding (§ 720.303(4)(a)9; L-25). The retention rules can start from an app draft that the **Board** adopts ((4)(c); L-19). Copy-or-notice duties for amendments, budgets and financial reports sit on a **Workspace** checklist, not in the posting (§ 720.306(1)(b); § 720.303(6)(a), (7); L-26). See D-085 to D-101.

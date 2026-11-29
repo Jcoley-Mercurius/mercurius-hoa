@@ -91,7 +91,7 @@ The **Board**'s choice of a **Vendor** for a **Bid Request**, made at a **Board 
 _Avoid_: Award, winner, approval
 
 **Contract**:
-A signed written agreement between the **Association** and a **Vendor** for goods or services, whether or not it came from a **Bid Request**; an **Official Record** while it is current and for its retention period.
+A signed written agreement under which the **Association** or its **Parcel Owners** have an obligation, with a **Vendor** or any other party (such as the **Management Firm** or a landlord), whether or not it came from a **Bid Request**; an **Official Record** while it is current and for its retention period.
 _Avoid_: Agreement, award, PO
 
 **Bid Comparison**:
