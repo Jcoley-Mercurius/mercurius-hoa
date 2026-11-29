@@ -112,6 +112,10 @@ _Avoid_: Owners' meeting, general meeting
 The published announcement of a **Board Meeting** or **Members' Meeting**, carrying its agenda.
 _Avoid_: Announcement, post, alert
 
+**Agenda Item**:
+One item of business on a **Notice**'s agenda, which specifically identifies what the meeting will consider; it may carry documents and may stand for a **Bid Request**.
+_Avoid_: Topic, motion, line item
+
 **Board Packet**:
 The documents prepared for a **Board Meeting**'s agenda.
 _Avoid_: Agenda packet, board book
