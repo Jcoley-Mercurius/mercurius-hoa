@@ -18,12 +18,16 @@ _Avoid_: HOA, directors (as a collective), management
 A licensed community association manager acting as the **Association**'s agent, who does the day-to-day work in the **Workspace**.
 _Avoid_: CAM (in product copy), admin, property manager, operator
 
+**Management Firm**:
+The business that employs an **Association**'s **Managers** and holds its management contract.
+_Avoid_: Management company, CAM firm
+
 **Parcel Owner**:
 A person who owns a parcel in the **Association**'s community.
 _Avoid_: Homeowner, resident, user, member (outside meeting names)
 
 **Mercurius Staff**:
-People at Mercurius who hand-pick Mercurius Marketplace **Vendors** for a **Bid Request**.
+People at Mercurius who set up **Associations** and hand-pick Mercurius Marketplace **Vendors** for a **Bid Request**.
 _Avoid_: Operator, concierge, admin
 
 ### Parcels and owner access
