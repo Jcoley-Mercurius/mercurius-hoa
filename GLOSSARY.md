@@ -18,13 +18,31 @@ _Avoid_: HOA, directors (as a collective), management
 A licensed community association manager acting as the **Association**'s agent, who does the day-to-day work in the **Workspace**.
 _Avoid_: CAM (in product copy), admin, property manager, operator
 
+**Management Firm**:
+The business that employs an **Association**'s **Managers** and holds its management contract.
+_Avoid_: Management company, CAM firm
+
 **Parcel Owner**:
 A person who owns a parcel in the **Association**'s community.
 _Avoid_: Homeowner, resident, user, member (outside meeting names)
 
 **Mercurius Staff**:
-People at Mercurius who hand-pick Mercurius Marketplace **Vendors** for a **Bid Request**.
+People at Mercurius who set up **Associations** and hand-pick Mercurius Marketplace **Vendors** for a **Bid Request**.
 _Avoid_: Operator, concierge, admin
+
+### Parcels and owner access
+
+**Parcel**:
+One lot in the **Association**'s community, with a parcel identification and a property address, owned by one or more **Parcel Owners**.
+_Avoid_: Lot, unit, property, home
+
+**Roster**:
+The **Association**'s list of **Parcels** and their **Parcel Owners**, with each owner's mailing address and any notice e-mail they consented to; an **Official Record**.
+_Avoid_: Member list, directory, owner list
+
+**Access Request**:
+A **Parcel Owner**'s written request for **Owner Area** access, which the **Manager** grants by matching it to the **Roster** or refuses with a reason.
+_Avoid_: Sign-up, registration, credential request
 
 ### Bid Requests and vendors
 
@@ -93,6 +111,10 @@ _Avoid_: Owners' meeting, general meeting
 **Notice**:
 The published announcement of a **Board Meeting** or **Members' Meeting**, carrying its agenda.
 _Avoid_: Announcement, post, alert
+
+**Agenda Item**:
+One item of business on a **Notice**'s agenda, which specifically identifies what the meeting will consider; it may carry documents and may stand for a **Bid Request**.
+_Avoid_: Topic, motion, line item
 
 **Board Packet**:
 The documents prepared for a **Board Meeting**'s agenda.
