@@ -156,6 +156,7 @@ Applied to an association by § 720.3033(2)(a).
 | L-19 | Does Mercurius HOA computing statutory notice deadlines and drafting **Notices** (D-025), or **Mercurius Staff** coordinating **Vendors**, amount to "community association management" requiring a licence? | Probably not while a licensed **Manager** directs the work and the tool is clerical or ministerial. Unverified. It bears on any feature that acts without a **Manager**. | § 468.431(2) |
 | L-20 | Is the members' power to cancel board contracts at the next meeting limited to communications, information and Internet service contracts? | Yes, by its place inside subsection (2). Read broadly, any board contract, including a **Selection**'s contract, could be cancelled at the next members' meeting. | § 720.309(2)(a) |
 | L-21 | Is a **Bid Comparison** in a **Board Packet** a "required document" that must be posted with a **Board Meeting** **Notice**? | Unresolved. (4)(b)1.m requires the notice, agenda and required documents to be posted, but does not define "required documents." Until this is resolved, the **Board Packet** is for directors only and is not **Published**. | § 720.303(4)(b)1.m |
+| L-22 | Can a **Parcel Owner** see their own e-mail address and telephone number held on the **Roster**? | No, on the same strict reading as L-16: the text makes them "not accessible to members or parcel owners" with no exception for the owner's own details. The **Owner Area** shows only whether e-mail notice consent is on file. | § 720.303(5)(g)6 |
 
 ## Product choices
 
@@ -165,7 +166,8 @@ Recorded in `docs/product/decisions.md`. Product choices that touch statutory du
 - A published Notice keeps its original publish time through corrections, as evidence of timely notice under § 720.303(2)(c)1 and (4)(b)1.l–m. See D-011.
 - The post-close posting is a Bid List, not the Bid documents. This keeps vendor telephone numbers and e-mail addresses, which § 720.303(5)(g)6 restricts, off the site. The required list contents are still open (L-3). See D-013.
 - Only Notices are on the Public Site; all other required postings are in the Owner Area. This relies on the working reading in L-1. See D-014.
-- Owner Area access is granted on a roster match. This meets the "upon written request" duty in § 720.303(4)(b)3 only if the request is captured in writing (L-8). See D-018.
+- Owner Area access is granted on a roster match. This meets the "upon written request" duty in § 720.303(4)(b)3 only if the request is captured in writing (L-8). See D-018, D-057 and D-058.
+- The Roster is never Published and its e-mail and telephone columns stay out of exports by default; a revoked e-mail consent deletes the address (§ 720.303(4)(a)7, (5)(g)6). A Parcel Owner does not see their own roster e-mail or telephone (L-22). See D-061 and D-062.
 - E-mailing Notices is out of the first release (D-024), so publishing a Members' Meeting Notice does not give the § 720.306(5) actual notice; the Association still mails, delivers or (with written consent) e-mails it. See L-14.
 - Mercurius Staff are kept out of the Owner Area and away from competing Bids. See D-016, ADR-0001 and L-6.
 - The Bid Comparison and Bid List disclose the Referral Fee on every referred Candidate. No statute found so far requires this of Mercurius; it supports the disclosure duties in § 720.3033(6)(b) and § 468.436(2)(b)6–7. See D-030 and L-10.

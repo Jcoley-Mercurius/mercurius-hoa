@@ -26,6 +26,20 @@ _Avoid_: Homeowner, resident, user, member (outside meeting names)
 People at Mercurius who hand-pick Mercurius Marketplace **Vendors** for a **Bid Request**.
 _Avoid_: Operator, concierge, admin
 
+### Parcels and owner access
+
+**Parcel**:
+One lot in the **Association**'s community, with a parcel identification and a property address, owned by one or more **Parcel Owners**.
+_Avoid_: Lot, unit, property, home
+
+**Roster**:
+The **Association**'s list of **Parcels** and their **Parcel Owners**, with each owner's mailing address and any notice e-mail they consented to; an **Official Record**.
+_Avoid_: Member list, directory, owner list
+
+**Access Request**:
+A **Parcel Owner**'s written request for **Owner Area** access, which the **Manager** grants by matching it to the **Roster** or refuses with a reason.
+_Avoid_: Sign-up, registration, credential request
+
 ### Bid Requests and vendors
 
 **Bid Request**:
