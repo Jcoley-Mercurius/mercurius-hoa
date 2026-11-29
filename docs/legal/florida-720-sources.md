@@ -6,26 +6,26 @@ The statutory text Mercurius HOA is designed against, and how each point is clas
 
 ## Sources
 
-All retrieved **2026-11-28** from Online Sunshine, the Florida Legislature's official statutes site, showing **The 2026 Florida Statutes**.
+Retrieved from Online Sunshine, the Florida Legislature's official statutes site, showing **The 2026 Florida Statutes**, on the date in each row.
 
-| Section | Official URL | Last amendment in history note |
-| --- | --- | --- |
-| § 720.303 Association powers and duties; meetings of board; official records; budgets; financial reporting; association funds; recalls | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0720/Sections/0720.303.html> | s. 47, ch. 2026-14 |
-| § 720.3055 Contracts for products and services; in writing; bids; exceptions | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0720/Sections/0720.3055.html> | s. 18, ch. 2004-353 |
-| § 720.3033 Officers and directors | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0720/Sections/0720.3033.html> | s. 187, ch. 2026-168 |
-| § 468.436 Disciplinary proceedings (community association managers) | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0400-0499/0468/Sections/0468.436.html> | s. 26, ch. 2025-175 |
+| Section | Official URL | Last amendment in history note | Retrieved |
+| --- | --- | --- | --- |
+| § 720.303 Association powers and duties; meetings of board; official records; budgets; financial reporting; association funds; recalls | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0720/Sections/0720.303.html> | s. 47, ch. 2026-14 | 2026-11-28 |
+| § 720.3055 Contracts for products and services; in writing; bids; exceptions | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0720/Sections/0720.3055.html> | s. 18, ch. 2004-353 | 2026-11-28 |
+| § 720.3033 Officers and directors | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0720/Sections/0720.3033.html> | s. 187, ch. 2026-168 | 2026-11-28 |
+| § 468.436 Disciplinary proceedings (community association managers) | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0400-0499/0468/Sections/0468.436.html> | s. 26, ch. 2025-175 | 2026-11-28 |
+| § 720.306 Meetings of members; voting and election procedures; amendments | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0720/Sections/0720.306.html> | s. 22, ch. 2021-99 | 2026-11-29 |
+| § 720.3085 Payment for assessments; lien claims | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0720/Sections/0720.3085.html> | s. 10, ch. 2024-221 | 2026-11-29 |
+| § 720.309 Agreements entered into by the association | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0720/Sections/0720.309.html> | s. 284, ch. 2014-19 | 2026-11-29 |
+| § 468.4335 Conflicts of interest (community association managers) | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0400-0499/0468/Sections/0468.4335.html> | s. 3, ch. 2025-175 (created by s. 2, ch. 2024-244) | 2026-11-29 |
+| § 468.431 Definitions (community association management) | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0400-0499/0468/Sections/0468.431.html> | s. 1, ch. 2014-146 | 2026-11-29 |
+| § 617.0832 Conflict of interest standards for directors | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0600-0699/0617/Sections/0617.0832.html> | s. 51, ch. 2026-168 | 2026-11-29 |
 
 Re-verify every page before a live pilot. § 720.303 is amended often (2024, 2025 and 2026 amendments appear in its history note).
 
-### Referenced but not yet read
+### Cross-references read
 
-These sections are cross-referenced by the text above and bear on the product, but have **not** been read or verified:
-
-- § 720.306 — notice of members' meetings (referenced by § 720.303(4)(b)1.l).
-- § 468.4335 — community association manager conflict-of-interest disclosure (referenced by § 468.436(2)(b)7).
-- § 617.0832 — director conflicts of interest (referenced by § 720.3033(2)).
-- § 720.309 — agreements between the association and developer or management (referenced by § 720.3055(2)(d)).
-- § 720.3085(3)(c)3 — affirmative acknowledgments (referenced by § 720.303(4)(a)13 and (5)(g)9).
+§ 720.306, § 468.4335, § 617.0832, § 720.309 and § 720.3085(3)(c)3, cross-referenced by the sections above, were read on 2026-11-29, with § 468.431 for the scope of § 468.4335. Research: [issue #4](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/4).
 
 ## Labels
 
@@ -66,6 +66,27 @@ Read because § 720.303(4)(b)1.m ties website posting of board notices to subsec
 - **Statutory requirement**: The association may not require a parcel owner to state a reason or show a proper purpose for an inspection. (5)(g)
 - **Statutory requirement**: Records not accessible to members or parcel owners include: privileged attorney records; transfer-approval information; gated-community guest information; personnel records; medical records; social security, driver license and credit card numbers, e-mail addresses, telephone and fax numbers, emergency contacts and other personal identifying information (excluding name, parcel designation, mailing address and property address); electronic security measures such as passwords; the association's software and operating system; and § 720.3085 acknowledgments. (5)(g)1–9
 
+## § 720.306 — Members' meetings
+
+Read because § 720.303(4)(b)1.l posts **Members' Meeting** notices "as required by s. 720.306." § 720.306 itself says nothing about websites.
+
+- **Statutory requirement**: "The bylaws shall provide for giving notice to members of all member meetings, and if they do not do so shall be deemed to provide the following: The association shall give all parcel owners and members actual notice of all membership meetings, which shall be mailed, delivered, or electronically transmitted to the members not less than 14 days prior to the meeting." (5)
+- **Statutory requirement**: "Evidence of compliance with this 14-day notice shall be made by an affidavit executed by the person providing the notice and filed upon execution among the official records of the association." (5) The sentence sits inside the default that applies when the bylaws are silent (L-15).
+- **Statutory requirement**: Notice is mailed or delivered to the parcel owner's mailing address in the official records, "or electronically transmitted in a manner authorized by the association if the parcel owner has consented, in writing, to receive notice by electronic transmission." (1)(g)
+- **Statutory requirement**: "Notice of a special meeting must include a description of the purpose or purposes for which the meeting is called"; an annual meeting's notice need not, unless law or the governing documents require it. (4) "Business conducted at a special meeting is limited to the purposes described in the notice of the meeting." (3)
+- **Statutory requirement**: A proposed amendment to the governing documents "must contain the full text of the provision to be amended," with additions underlined and deletions struck through, or a "Substantial rewording" notation. (1)(e) It is a document "to be considered and voted on," so the 7-day posting rule in (4)(b)1.l applies.
+- **Statutory requirement**: Within 30 days after recording an amendment, the association gives members copies, or notice of adoption with the recording reference, if the proposal was circulated unchanged before the vote. (1)(b)
+- **Statutory requirement**: Unless the bylaws require otherwise, an annual or special meeting adjourned to a different date, time or place must have that announced before adjournment, "or notice must be given of the new date, time, or place pursuant to s. 720.303(2)" (the board-meeting notice rules). (7) See L-13.
+- **Statutory requirement**: A members' meeting must be at a location accessible to a physically handicapped person if such a person with a right to attend requests it. (1)(a)
+- **Statutory requirement**: Ballots, sign-in sheets and proxies are official records kept at least 1 year (§ 720.303(4)(a)12). Quorum, proxies and elections ((1)(a), (8)–(9)) are outside the first release (D-024).
+
+## § 720.3085(3)(c) — Assessment invoice delivery acknowledgments
+
+Read because § 720.303(4)(a)13 and (5)(g)9 refer to it.
+
+- **Statutory requirement**: Before changing how assessment invoices or statements of account are delivered, "a parcel owner must affirmatively acknowledge his or her understanding that the association will change its method of delivery," electronically or in writing. (3)(c)3
+- **Statutory requirement**: These acknowledgments are official records (§ 720.303(4)(a)13), are "not accessible to members or parcel owners" (§ 720.303(5)(g)9), and the association "shall ensure" they "are not posted on the association's website or application" (§ 720.303(4)(b)4). See L-16.
+
 ## § 720.3055 — Contracts for products and services
 
 - **Statutory requirement**: Service contracts must be in writing. (1)
@@ -75,6 +96,14 @@ Read because § 720.303(4)(b)1.m ties website posting of board notices to subsec
 - **Statutory requirement**: A renewal of a competitively bid contract is exempt from re-bidding if the contract lets the board cancel on 30 days' notice. Declaration or bylaw bidding rules may apply instead if they are "not less stringent." (2)(a)2
 - **Statutory requirement**: Exceptions exist for emergencies (2)(b) and for a sole source of supply within the county (2)(c).
 
+## § 720.309 — Agreements entered into by the association
+
+Read because § 720.3055(2)(d) refers to it.
+
+- **Statutory requirement**: A grant, reservation or contract longer than 10 years, made before turnover from the developer, providing for "operation, maintenance, or management of the association or common areas, must be fair and reasonable." (1)
+- **Statutory requirement**: Subsection (2) covers bulk communications, information and Internet service contracts. Its paragraph (a) lets "a majority of the voting interests present at the next regular or special meeting" cancel "any contract entered into by the board." (2)(a) See L-20.
+- **Statutory requirement**: § 720.3055(2)(d) is a saving clause, not a bidding exemption: "Nothing contained in this section shall excuse a party contracting to provide maintenance or management services from compliance with s. 720.309."
+
 ## § 720.3033 and § 468.436 — Conflicts and kickbacks
 
 Read because Mercurius is paid by a **Vendor** when a Marketplace **Vendor** wins (D-020).
@@ -83,6 +112,24 @@ Read because Mercurius is paid by a **Vendor** when a Marketplace **Vendor** win
 - **Statutory requirement**: Directors and officers must disclose any activity that may reasonably be construed as a conflict of interest at least 14 days before voting on it. § 720.3033(6)(b)
 - **Statutory requirement**: A contract with an entity in which a director is a director or officer, or is financially interested, needs disclosure in the minutes and a two-thirds vote of directors present. § 720.3033(2)
 - **Statutory requirement**: A community association manager may be disciplined for "contracting, on behalf of an association, with any entity in which the licensee has a financial interest that is not disclosed," or for failing to disclose a conflict of interest under § 468.4335. § 468.436(2)(b)6–7
+
+## § 468.4335 and § 468.431 — Manager conflicts and the scope of management
+
+Read because § 468.436(2)(b)7 refers to § 468.4335, and § 468.431 defines who it binds.
+
+- **Statutory requirement**: A community association manager or management firm, including its directors, officers, persons with a financial interest in it, or "a relative of such persons" (third degree), "must disclose to the board of a community association any activity that may reasonably be construed to be a conflict of interest." § 468.4335(1), (5). A Chapter 720 homeowners' association is a "community association." § 468.431(1)
+- **Statutory requirement**: A conflict is rebuttably presumed if, "without prior notice," any of them holds an interest in or receives compensation from a person that does or proposes business with the association. "Compensation" means "any referral fee or other monetary benefit derived from a person … which provides products or services to the association, and any ownership interests or profit-sharing arrangements with product or service providers recommended to or used by the association." § 468.4335(1)(b). See L-17.
+- **Statutory requirement**: "If the association receives and considers a bid that exceeds $2,500" for goods or services that is or may be a conflict under (1), "the association must solicit multiple bids from other third-party providers." § 468.4335(2). This is independent of the 10% threshold in § 720.3055(1).
+- **Statutory requirement**: A proposed conflicted activity "must be listed on the meeting agenda of the next board of administration meeting." "The notice for the meeting at which the proposed activity will be considered by the board must include a description of the proposed activity, disclose the possible conflict of interest, and include a copy of all contracts and transactional documents related to the proposed activity." Approval "requires an affirmative vote of two-thirds of all directors present." § 468.4335(3). See L-18.
+- **Statutory requirement**: On a finding of violation the contract is voidable, and the association may end the management contract by written notice without a termination fee. § 468.4335(4)
+- **Statutory requirement**: "Community association management" includes "determining the number of days required for statutory notices," "drafting meeting notices and agendas," "negotiating monetary or performance terms of a contract subject to approval by an association," and "coordinating or performing maintenance," for associations with more than 10 units or a budget over $100,000. "A person who performs clerical or ministerial functions under the direct supervision and control of a licensed manager" need not be licensed. § 468.431(2). See L-19.
+
+## § 617.0832 — Director conflict standards
+
+Applied to an association by § 720.3033(2)(a).
+
+- **Statutory requirement**: A director's conflict of interest transaction is one in which a director, directly or indirectly (including through a family member's interest), has "a direct or indirect material financial interest or other material interest": one "that would reasonably be expected to impair the objectivity of a director's judgment." § 617.0832(1)
+- **Statutory requirement**: Such a transaction that is "fair to the corporation" when authorized is not voidable on that ground; who bears the burden of proving fairness depends on disclosure and approval by qualified directors or disinterested members. § 617.0832(2)–(3). For an association, approval is still two-thirds of directors present (§ 720.3033(2)(c)), and the contract is disclosed "at the next regular or special meeting of the members," where a member may move to cancel it (§ 720.3033(2)(d)).
 
 ## Interpretations – needs legal review
 
@@ -97,8 +144,17 @@ Read because Mercurius is paid by a **Vendor** when a Marketplace **Vendor** win
 | L-7 | Does storing official records on hosting outside Florida breach "maintained within this state"? | Unresolved. This could constrain hosting and is hard to reverse. | § 720.303(5)(a) |
 | L-8 | Is an in-app request for owner credentials a "written request"? | Likely yes if the request is captured in writing, but unverified. | § 720.303(4)(b)3 |
 | L-9 | Does Mercurius count as the Association's "authorized agent" for the (4)(b)4 redaction liability standard? | Unresolved. | § 720.303(4)(b)4 |
-| L-10 | Does Mercurius being paid by a selected **Vendor** create a conflict-of-interest posting or disclosure duty for the **Association**? | It probably needs disclosure to the **Board** even if no statute requires it: the **Association** uses Mercurius's software to choose between Vendors, one of whom pays Mercurius. The statutory duties found so far bind directors, officers and managers, not a software provider. § 468.4335 has not been read. | § 720.303(4)(b)1.j–k; § 720.3033(2), (6)(b); § 468.436(2)(b)6–7; § 468.4335 |
+| L-10 | Does Mercurius being paid by a selected **Vendor** create a conflict-of-interest posting or disclosure duty for the **Association**? | It probably needs disclosure to the **Board** even if no statute requires it: the **Association** uses Mercurius's software to choose between Vendors, one of whom pays Mercurius. The statutory duties found bind directors, officers, managers and management firms (including § 468.4335, read 2026-11-29), not a software provider. | § 720.303(4)(b)1.j–k; § 720.3033(2), (6)(b); § 468.436(2)(b)6–7; § 468.4335 |
 | L-11 | Could the Mercurius fee become a kickback to the **Manager**? | Yes, if any part of the fee, or anything it funds (free or discounted Mercurius HOA, credits, gifts), benefits the **Manager**, the **Manager**'s firm or a director. Free software for a **Manager**, paid for by Vendor fees, is the riskiest case. | § 720.3033(3); § 468.436(2)(b)6 |
+| L-12 | If the bylaws set a members' notice period other than 14 days, which deadline applies to the website **Notice**? | The website deadline stays 14 days under (4)(b)1.l. The delivery deadline follows the bylaws, or 14 days if they are silent. A **Notice** may need to show two deadlines. | § 720.306(5); § 720.303(4)(b)1.l |
+| L-13 | What notice period and website posting apply to an adjourned **Members' Meeting** that was not announced before adjournment? | Unclear. (7) points to § 720.303(2), the board-meeting rules (48 hours posted or 7 days mailed). Whether (4)(b)1.l's 14 days also applies is unresolved. | § 720.306(7); § 720.303(2)(c), (4)(b)1.l |
+| L-14 | Does publishing a **Notice** on the **Public Site** satisfy any part of "actual notice … mailed, delivered, or electronically transmitted"? | No. Website posting is a separate duty under (4)(b)1.l, and electronic transmission needs the owner's written consent. | § 720.306(1)(g), (5); § 720.303(2)(c)1 |
+| L-15 | Is the notice affidavit required when the bylaws supply their own notice rule, and who signs it when the **Manager** sends the notice? | The affidavit sentence sits inside the deemed-bylaw default, so it may not bind an **Association** whose bylaws provide otherwise. The signer is "the person providing the notice," possibly the **Manager**. It is an **Official Record** owners may inspect, not a required website posting. | § 720.306(5); § 720.303(4)(a), (5)(g) |
+| L-16 | Is a parcel owner barred from seeing their *own* § 720.3085(3)(c)3 acknowledgment? | The text says these records are "not accessible to members or parcel owners," without exception. Working reading: never **Publish** one anywhere. | § 720.303(5)(g)9, (4)(b)4 |
+| L-17 | Is Mercurius a "product or service provider recommended to or used by the association"? Would any Mercurius payment, equity, revenue share or reseller fee to a **Manager** or firm be presumed "compensation"? | Probably yes once the **Association** uses Mercurius HOA. Any Mercurius-to-**Manager** money or equity, including a sign-up referral programme, would need prior disclosure to the **Board** and the (3) process. Supports D-031. | § 468.4335(1)(b), (3); L-11 |
+| L-18 | Must the § 468.4335(3) conflict documents attached to a **Board Meeting** **Notice** also be posted on the website? | Likely yes, as documents required for the meeting under (4)(b)1.m. Item (4)(b)1.k cites § 468.436(2)(b)6 and § 720.3033(2) but not § 468.4335. | § 468.4335(3); § 720.303(4)(b)1.k, 1.m |
+| L-19 | Does Mercurius HOA computing statutory notice deadlines and drafting **Notices** (D-025), or **Mercurius Staff** coordinating **Vendors**, amount to "community association management" requiring a licence? | Probably not while a licensed **Manager** directs the work and the tool is clerical or ministerial. Unverified. It bears on any feature that acts without a **Manager**. | § 468.431(2) |
+| L-20 | Is the members' power to cancel board contracts at the next meeting limited to communications, information and Internet service contracts? | Yes, by its place inside subsection (2). Read broadly, any board contract, including a **Selection**'s contract, could be cancelled at the next members' meeting. | § 720.309(2)(a) |
 
 ## Product choices
 
@@ -109,6 +165,7 @@ Recorded in `docs/product/decisions.md`. Product choices that touch statutory du
 - The post-close posting is a Bid List, not the Bid documents. This keeps vendor telephone numbers and e-mail addresses, which § 720.303(5)(g)6 restricts, off the site. The required list contents are still open (L-3). See D-013.
 - Only Notices are on the Public Site; all other required postings are in the Owner Area. This relies on the working reading in L-1. See D-014.
 - Owner Area access is granted on a roster match. This meets the "upon written request" duty in § 720.303(4)(b)3 only if the request is captured in writing (L-8). See D-018.
+- E-mailing Notices is out of the first release (D-024), so publishing a Members' Meeting Notice does not give the § 720.306(5) actual notice; the Association still mails, delivers or (with written consent) e-mails it. See L-14.
 - Mercurius Staff are kept out of the Owner Area and away from competing Bids. See D-016, ADR-0001 and L-6.
 - The Bid Comparison and Bid List disclose the Referral Fee on every referred Candidate. No statute found so far requires this of Mercurius; it supports the disclosure duties in § 720.3033(6)(b) and § 468.436(2)(b)6–7. See D-030 and L-10.
 - No Referral Fee value reaches the Manager, the Manager's firm or any director, and Mercurius HOA is never free or discounted for Managers on the strength of Referral Fees, to keep clear of § 720.3033(3). See D-031 and L-11.
