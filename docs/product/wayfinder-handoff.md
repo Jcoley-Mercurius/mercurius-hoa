@@ -1,5 +1,7 @@
 # Wayfinder handoff
 
+> Superseded on 2026-11-29 by the Wayfinder map, [#3](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/3). Kept as the record of what seeded it.
+
 The settled decisions and remaining open questions from the 2026-11-28 grilling session, laid out in the shape of a Wayfinder map body. Nothing here is a decision unless it links to an **Approved** entry in `decisions.md`. The destination and the open questions below are proposals for the Wayfinder session to confirm.
 
 ## Proposed destination

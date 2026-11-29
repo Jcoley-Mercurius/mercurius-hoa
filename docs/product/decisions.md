@@ -42,12 +42,19 @@ Product decisions for Mercurius HOA. Terms in **bold** are defined in `GLOSSARY.
 | D-032 | 2026-11-28 | The **Referral Fee** is a percentage of the signed contract's first-year value, which the **Manager** records at **Selection**. The product owner sets the rate. |
 | D-033 | 2026-11-28 | The first release records each **Referral Fee** owed (**Vendor**, **Bid Request**, contract value, rate, amount, and status: owed, invoiced or paid). Mercurius finance invoices and collects outside the app. **Mercurius Staff** see the fees on their own **Referrals** only. |
 | D-034 | 2026-11-28 | A **Vendor** must accept the **Referral Terms** before its first **Referral**, and **Mercurius Staff** record the acceptance. A **Vendor** that has not accepted cannot be **Referred**. |
+| D-035 | 2026-11-29 | The Wayfinder map ([#3](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/3)) ends at a published first-release spec, produced by `to-spec` without re-interviewing the product owner. No code is written on the map; building is the next effort. |
+| D-036 | 2026-11-29 | The destination is one spec for all of D-023, demo path included, because the demo path and the statutory website share **Publish**, **Notice** versioning, the **Owner Area** and **Official Records**. `to-tickets` slices it later. |
+| D-037 | 2026-11-29 | Florida counsel review of L-1 to L-11 is a gate before a live **Association**, not before the spec; the spec records it as an open dependency. Reading the unread sections (§ 720.306, § 468.4335, § 617.0832, § 720.309, § 720.3085) is on the map's route. |
+| D-038 | 2026-11-29 | The map makes only the technology decisions the spec needs (stack, hosting with L-7 as a constraint, logins, storage of **Official Records**, test seams), through the Mercurius Technology System. A fuller technology rollout is a later effort. |
+| D-039 | 2026-11-29 | What the **Bid Comparison** and **Board Packet** contain and how they are laid out is on the map's route. A Mercurius Design System for the **Public Site**, **Owner Area** and **Workspace** is a separate effort that consumes the spec. |
+| D-040 | 2026-11-29 | The **Referral Fee** rate and what the **Association** pays are not needed for the spec; how the rate is recorded is. The first release does not bill the **Association** in-app: charging for Mercurius HOA happens outside the app. |
+| D-041 | 2026-11-29 | When a Wayfinder ticket resolves, its detail stays in the ticket's resolution comment and its confirmed decisions are also added here, under **Approved**, as D-nnn rows that gist them and link the ticket. |
 
 The session brief's starting direction (direct contracting, referrals by people, a Notices page with protected owner records and a publishing workspace, and **Candidates** from Mercurius, **Incumbents** and e-mailed **Bids**) has now been tested and is captured in D-009, D-013 to D-017, D-020 and D-021.
 
 ## Proposed / Open
 
-Nothing is pending from the grilling session of 2026-11-28. The open items it left for later sessions are listed in `docs/product/wayfinder-handoff.md`.
+Nothing is pending from the grilling session of 2026-11-28. The open items it left are now charted on the Wayfinder map ([#3](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/3)).
 
 | ID | Proposal or question | Status |
 | --- | --- | --- |
