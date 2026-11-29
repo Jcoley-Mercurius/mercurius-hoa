@@ -155,6 +155,7 @@ Applied to an association by § 720.3033(2)(a).
 | L-18 | Must the § 468.4335(3) conflict documents attached to a **Board Meeting** **Notice** also be posted on the website? | Likely yes, as documents required for the meeting under (4)(b)1.m. Item (4)(b)1.k cites § 468.436(2)(b)6 and § 720.3033(2) but not § 468.4335. | § 468.4335(3); § 720.303(4)(b)1.k, 1.m |
 | L-19 | Does Mercurius HOA computing statutory notice deadlines and drafting **Notices** (D-025), or **Mercurius Staff** coordinating **Vendors**, amount to "community association management" requiring a licence? | Probably not while a licensed **Manager** directs the work and the tool is clerical or ministerial. Unverified. It bears on any feature that acts without a **Manager**. | § 468.431(2) |
 | L-20 | Is the members' power to cancel board contracts at the next meeting limited to communications, information and Internet service contracts? | Yes, by its place inside subsection (2). Read broadly, any board contract, including a **Selection**'s contract, could be cancelled at the next members' meeting. | § 720.309(2)(a) |
+| L-21 | Is a **Bid Comparison** in a **Board Packet** a "required document" that must be posted with a **Board Meeting** **Notice**? | Unresolved. (4)(b)1.m requires the notice, agenda and required documents to be posted, but does not define "required documents." Until this is resolved, the **Board Packet** is for directors only and is not **Published**. | § 720.303(4)(b)1.m |
 
 ## Product choices
 
@@ -169,3 +170,4 @@ Recorded in `docs/product/decisions.md`. Product choices that touch statutory du
 - Mercurius Staff are kept out of the Owner Area and away from competing Bids. See D-016, ADR-0001 and L-6.
 - The Bid Comparison and Bid List disclose the Referral Fee on every referred Candidate. No statute found so far requires this of Mercurius; it supports the disclosure duties in § 720.3033(6)(b) and § 468.436(2)(b)6–7. See D-030 and L-10.
 - No Referral Fee value reaches the Manager, the Manager's firm or any director, and Mercurius HOA is never free or discounted for Managers on the strength of Referral Fees, to keep clear of § 720.3033(3). See D-031 and L-11.
+- The Board Packet goes to directors only, by PDF or an expiring share link, and is not Published. This relies on the open reading in L-21. See D-054 and D-055.
