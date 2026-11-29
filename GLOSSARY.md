@@ -29,7 +29,7 @@ _Avoid_: Operator, concierge, admin
 ### Bid Requests and vendors
 
 **Bid Request**:
-Common-area work the **Association** is collecting **Bids** for, which gathers **Candidates** and ends when the **Board** makes a **Selection** and the contract is signed. Re-bidding an expiring contract is a new **Bid Request**.
+Common-area work the **Association** is collecting **Bids** for, which gathers **Candidates** and ends when the **Board** makes a **Selection** and the **Contract** is signed. Re-bidding an expiring contract is a new **Bid Request**.
 _Avoid_: Job (Mercurius Marketplace's word for booked work), project, work order, RFP, procurement
 
 **Vendor**:
@@ -67,6 +67,10 @@ _Avoid_: Bid summary, bid tab, results
 **Selection**:
 The **Board**'s choice of a **Vendor** for a **Bid Request**, made at a **Board Meeting**. It need not be the lowest **Bid**.
 _Avoid_: Award, winner, approval
+
+**Contract**:
+A signed written agreement between the **Association** and a **Vendor** for goods or services, whether or not it came from a **Bid Request**; an **Official Record** while it is current and for its retention period.
+_Avoid_: Agreement, award, PO
 
 **Bid Comparison**:
 The side-by-side view of a **Bid Request**'s **Bids**, prepared for the **Board** and included in a **Board Packet**.
