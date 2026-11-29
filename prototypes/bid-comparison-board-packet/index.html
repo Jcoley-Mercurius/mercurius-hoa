@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE · Bid Comparison and Board Packet</title>
+<!--
+  PROTOTYPE, throwaway. Answers Wayfinder ticket #8:
+  "What do the Bid Comparison and Board Packet contain, and how does the Board receive them?"
+  Three structurally different Bid Comparison layouts (?variant=A|B|C), plus tabs for the
+  Bid record form, the Board Packet, and how it is sent to the Board.
+  All names, firms and figures are fictional demo data (D-007, D-008). No persistence.
+-->
+<style>
+  :root { --ink:#1d2430; --muted:#5d6878; --line:#d5dbe3; --soft:#f4f6f9; --accent:#2457a6; --warn:#9a5b00; --warnbg:#fff4e0; --ref:#5a3aa0; --refbg:#f1ecfb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color:var(--ink); background:#eef1f5; padding-bottom:90px; }
+  .proto-banner { background:#222; color:#ffd84d; text-align:center; font-size:12px; padding:4px; letter-spacing:.04em; }
+  header.app { background:#fff; border-bottom:1px solid var(--line); padding:10px 24px; display:flex; gap:24px; align-items:center; }
+  header.app .ws { font-weight:600; }
+  header.app .crumb { color:var(--muted); }
+  nav.tabs { display:flex; gap:4px; padding:0 24px; background:#fff; border-bottom:1px solid var(--line); }
+  nav.tabs button { border:0; background:none; padding:10px 14px; cursor:pointer; font:inherit; color:var(--muted); border-bottom:3px solid transparent; }
+  nav.tabs button.on { color:var(--ink); border-bottom-color:var(--accent); font-weight:600; }
+  main { max-width:1180px; margin:20px auto; padding:0 24px; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:8px; padding:18px 20px; margin-bottom:16px; }
+  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:16px; margin:0 0 10px; } h3 { font-size:14px; margin:14px 0 6px; }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  .q { background:#fffbe6; border:1px dashed #d6b400; border-radius:6px; padding:8px 10px; margin:10px 0; font-size:13px; }
+  .q b { color:#7a6200; }
+  .stamp { display:inline-block; border:2px solid var(--warn); color:var(--warn); background:var(--warnbg); padding:2px 10px; font-weight:700; border-radius:4px; text-transform:uppercase; font-size:12px; letter-spacing:.05em; }
+  .stamp.closed { border-color:#3b6e3b; color:#2f5d2f; background:#ecf6ec; }
+  .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; border:1px solid var(--line); background:var(--soft); white-space:nowrap; }
+  .tag.ref { background:var(--refbg); border-color:#cdbdf0; color:var(--ref); }
+  .tag.inc { background:#e8f1ff; border-color:#b9d0f5; color:#1f4f99; }
+  .tag.mgr { background:#eef3ee; border-color:#c6d8c6; color:#2f5d2f; }
+  .tag.late { background:var(--warnbg); border-color:#f0cf95; color:var(--warn); }
+  .tag.nobid { background:#f2f2f2; color:#777; }
+  .disclose { font-size:12px; color:var(--ref); background:var(--refbg); border-left:3px solid var(--ref); padding:4px 8px; margin-top:6px; }
+  .note { font-size:12.5px; background:#f7f7f2; border-left:3px solid #a8a37a; padding:6px 8px; margin-top:6px; }
+  .note .who { font-weight:600; font-size:11px; color:#6b6644; display:block; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { border:1px solid var(--line); padding:7px 9px; vertical-align:top; text-align:left; }
+  th { background:var(--soft); font-weight:600; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .matrix th.rowh { width:190px; background:#fafbfc; }
+  .matrix td.nobid, .matrix th.nobid { background:#f6f6f6; color:#888; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .field { display:grid; grid-template-columns:230px 1fr 110px; gap:10px; padding:7px 0; border-bottom:1px solid #eef0f3; align-items:start; }
+  .field .kind { font-size:11px; text-align:right; }
+  .kind.s { color:#1f4f99; } .kind.f { color:#6b6644; } .kind.c { color:#666; }
+  input, select, textarea { font:inherit; padding:4px 6px; border:1px solid var(--line); border-radius:4px; width:100%; }
+  textarea { min-height:44px; }
+  .sheet { border:1px solid var(--line); border-radius:6px; padding:12px 14px; margin-bottom:12px; }
+  .sheet.nobid { background:#fafafa; color:#777; }
+  .sheet .top { display:flex; justify-content:space-between; gap:10px; align-items:baseline; }
+  .sheet .price { font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
+  dl.kv { display:grid; grid-template-columns:180px 1fr; gap:4px 12px; margin:8px 0 0; }
+  dl.kv dt { color:var(--muted); } dl.kv dd { margin:0; }
+  .cell-in { color:#2f5d2f; } .cell-out { color:#9a2b2b; } .cell-extra { color:var(--warn); } .cell-ns { color:#888; font-style:italic; }
+  /* Board Packet pages */
+  .page { background:#fff; width:820px; max-width:100%; margin:0 auto 18px; padding:46px 56px; box-shadow:0 1px 4px rgba(0,0,0,.15); position:relative; min-height:400px; }
+  .page .foot { position:absolute; bottom:14px; left:56px; right:56px; font-size:10.5px; color:#888; display:flex; justify-content:space-between; border-top:1px solid #eee; padding-top:6px; }
+  .page h1 { font-size:22px; } .page .cover-sub { font-size:15px; color:var(--muted); }
+  .toc li { margin:4px 0; }
+  .controls { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-bottom:12px; font-size:13px; }
+  .controls label { display:flex; gap:6px; align-items:center; }
+  .controls select { width:auto; }
+  .btn { display:inline-block; padding:7px 14px; border-radius:5px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; font:inherit; }
+  .btn.ghost { background:#fff; color:var(--accent); }
+  .opt { border:1px solid var(--line); border-radius:6px; padding:12px; margin-bottom:10px; }
+  .opt h3 { margin-top:0; }
+  /* floating variant switcher: deliberately not part of the design */
+  #switcher { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#111; color:#fff; border-radius:999px; padding:6px 8px; display:flex; gap:8px; align-items:center; box-shadow:0 4px 18px rgba(0,0,0,.35); z-index:99; font-size:13px; }
+  #switcher button { background:#333; color:#fff; border:0; border-radius:999px; width:30px; height:30px; cursor:pointer; font-size:15px; }
+  #switcher .lbl { min-width:260px; text-align:center; }
+  #switcher .hint { color:#aaa; font-size:11px; }
+  @media print { #switcher, .proto-banner, header.app, nav.tabs, .q, .controls { display:none !important; } body { background:#fff; } .page { box-shadow:none; page-break-after:always; } }
+</style>
+</head>
+<body>
+<div class="proto-banner">PROTOTYPE · throwaway · fictional demo data · nothing is saved · yellow boxes are open questions for the product owner</div>
+<header class="app">
+  <span class="ws">Mercurius HOA · Workspace</span>
+  <span class="crumb">Heron Reach Homeowners' Association &rsaquo; Bid Requests &rsaquo; <b>Common-area landscape maintenance, 2027</b></span>
+</header>
+<nav class="tabs" id="tabs"></nav>
+<main id="main"></main>
+<div id="switcher"></div>
+
+<script>
+// ---------- fictional demo data (D-007, D-008) ----------
+const A = {
+  name: "Heron Reach Homeowners' Association, Inc.", county: "Lee County", parcels: 120,
+  budget: 412000, manager: "Dana Whitfield, LCAM", firm: "Bayline Community Management",
+};
+const BR = {
+  title: "Common-area landscape maintenance, 2027",
+  scope: "Weekly mowing, edging and blowing of all common areas (Apr–Oct; every two weeks Nov–Mar); shrub and hedge trimming; palm trimming twice a year; fertilisation and pest control; monthly irrigation inspection; annual mulch of all beds; debris removal.",
+  scopeDocs: ["Scope of work and site map (PDF, 6 pp)"],
+  opened: "2026-11-10", due: "2026-12-10", desiredStart: "2027-02-01",
+  incumbentEnd: "2027-01-31", competitive: "Yes",
+  closed: "2026-12-11", closedBy: "Carol Ruiz, President",
+  meeting: { date: "Wednesday 17 December 2026, 6:30 pm", place: "Heron Reach Clubhouse, 4410 Egret Run" },
+};
+const scopeLines = ["Mowing, edging, blowing", "Shrub and hedge trimming", "Palm trimming (2×/yr)", "Fertilisation and pest control", "Irrigation inspection (monthly)", "Irrigation repairs", "Annual mulch", "Debris removal"];
+const C = [
+  { vendor:"Gulfline Grounds LLC", source:"inc", outcome:"bid", received:"2026-12-02", order:1, channel:"E-mail to Manager", by:"Dana Whitfield (Manager)",
+    version:1, versions:[{v:1, date:"2026-12-02", amount:58800, note:"“Same price as last year” e-mail"}],
+    amount:58800, basis:"Per year (billed $4,900 monthly)", annual:58800, termMonths:12, start:"2027-02-01", cancel30:"Yes",
+    gl:"On file, expires 30 Jun 2027", wc:"On file, expires 30 Jun 2027", meetsScope:"Yes, as written",
+    licences:"FDACS commercial applicator licence noted on e-mail signature.",
+    differences:"", exclusions:"Irrigation repairs billed time and materials at $65/hr plus parts.",
+    file:"Gulfline - renewal e-mail 2 Dec 2026.pdf",
+    lines:["in","in","in","in","in","extra:$65/hr + parts","in","in"],
+    mgrNote:"Current Contract ends 31 Jan 2027. Price unchanged from 2026." },
+  { vendor:"Palmetto Edge Landscaping Inc.", source:"ref", outcome:"bid", received:"2026-12-08", order:2, channel:"Recorded by Mercurius Staff from Referral", by:"Mercurius Staff",
+    version:2, versions:[{v:1, date:"2026-12-03", amount:56900, note:"Original proposal"},{v:2, date:"2026-12-08", amount:54200, note:"Revised after site walk; mulch moved to separate price"}],
+    amount:54200, basis:"Per year, fixed for both years", annual:54200, termMonths:24, start:"2027-02-01", cancel30:"No (60 days' notice)",
+    gl:"On file, expires 15 Mar 2027", wc:"On file, expires 15 Mar 2027", meetsScope:"With differences",
+    licences:"FDACS commercial applicator licence; ISA certified arborist on staff (stated).",
+    differences:"Palm trimming three times a year instead of two.", exclusions:"Annual mulch excluded; quoted separately at $6,400.",
+    file:"Palmetto Edge - proposal v2 8 Dec 2026.pdf",
+    lines:["in","in","in","in","in","extra:Quoted per repair","extra:$6,400 separately","in"],
+    mgrNote:"Price excludes annual mulch ($6,400 quoted separately). Two-year term; cancellation needs 60 days' notice." },
+  { vendor:"Caloosa Turf & Tree Co.", source:"mgr", outcome:"bid", received:"2026-12-11", late:true, order:3, channel:"Paper, hand-delivered to office", by:"Dana Whitfield (Manager)",
+    version:1, versions:[{v:1, date:"2026-12-11", amount:61500, note:"Proposal"}],
+    amount:61500, basis:"Per year (billed monthly)", annual:61500, termMonths:12, start:"2027-02-01", cancel30:"Yes",
+    gl:"On file, expires 1 Oct 2027", wc:"Not provided", meetsScope:"Yes, plus additions",
+    licences:"None stated.",
+    differences:"Adds irrigation repairs up to $1,500/yr at no extra charge; adds seasonal annuals at the entrance (2 rotations).", exclusions:"Storm debris beyond 10 cubic yards per event billed separately.",
+    file:"Caloosa - proposal 11 Dec 2026.pdf",
+    lines:["in","in","in","in","in","in:up to $1,500/yr","in","extra:over 10 yd³/event"],
+    mgrNote:"Received the morning after the due date, before bidding closed. Workers' compensation certificate requested 12 Dec." },
+  { vendor:"Sunrise Lawn Pros", source:"ref", outcome:"declined", outcomeDate:"2026-12-04", order:4, reason:"Fully booked for 2027." },
+  { vendor:"Big Cypress Grounds", source:"mgr", outcome:"noresp", order:5 },
+];
+const SRC = { inc:["Incumbent","inc"], ref:["Referred by Mercurius","ref"], mgr:["Added by Manager","mgr"] };
+const DISCLOSURE = "Mercurius receives a Referral Fee from this Vendor if selected.";
+const money = n => "$" + n.toLocaleString("en-US");
+const d = s => new Date(s+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
+const srcTag = c => `<span class="tag ${SRC[c.source][1]}">${SRC[c.source][0]}</span>`;
+const outTag = c => c.outcome==="declined" ? `<span class="tag nobid">Declined ${d(c.outcomeDate)}</span>` : c.outcome==="noresp" ? `<span class="tag nobid">No response</span>` : "";
+const lateTag = c => c.late ? ` <span class="tag late">Late: received after ${d(BR.due)} due date</span>` : "";
+const q = (t) => `<div class="q"><b>Open question:</b> ${t}</div>`;
+
+// ---------- state ----------
+const params = new URLSearchParams(location.search);
+const state = {
+  tab: params.get("tab") || "comparison",
+  variant: params.get("variant") || "A",
+  order: params.get("order") || "alpha",
+  open: params.get("open") === "1",
+  showNonBidders: params.get("nonbid") !== "0",
+};
+const VARIANTS = { A:"Matrix: Vendors across, fields down", B:"Vendor sheets: one block per Candidate", C:"Scope lines: what each Bid covers" };
+const TABS = { record:"1 · Record a Bid", comparison:"2 · Bid Comparison", packet:"3 · Board Packet", send:"4 · Send to Board" };
+function sync() {
+  const p = new URLSearchParams({ tab:state.tab, variant:state.variant, order:state.order });
+  if (state.open) p.set("open","1"); if (!state.showNonBidders) p.set("nonbid","0");
+  history.replaceState(null, "", "?" + p.toString());
+  render();
+}
+function ordered() {
+  const list = [...C];
+  if (state.order==="alpha") list.sort((a,b)=>a.vendor.localeCompare(b.vendor));
+  if (state.order==="received") list.sort((a,b)=>(a.received||"9")>(b.received||"9")?1:-1);
+  if (state.order==="incfirst") list.sort((a,b)=>(a.source==="inc"?-1:0)-(b.source==="inc"?-1:0) || a.vendor.localeCompare(b.vendor));
+  return list;
+}
+const bidders = () => ordered().filter(c=>c.outcome==="bid");
+const nonBidders = () => ordered().filter(c=>c.outcome!=="bid");
+
+function statusStamp() {
+  return state.open
+    ? `<span class="stamp">Bidding open as of ${d("2026-12-09")}</span>`
+    : `<span class="stamp closed">Bidding closed ${d(BR.closed)} · authorised by ${BR.closedBy}</span>`;
+}
+
+// ---------- Tab 1: Record a Bid (which fields are structured, which free text) ----------
+function renderRecord() {
+  const c = C[1];
+  const F = (label, kind, input, help="") => `<div class="field"><div><b>${label}</b>${help?`<div class="small muted">${help}</div>`:""}</div><div>${input}</div><div class="kind ${kind}">${{s:"structured",f:"free text",c:"computed"}[kind]}</div></div>`;
+  return `
+  <div class="panel">
+    <h1>Record a Bid</h1>
+    <div class="muted">Candidate: <b>${c.vendor}</b> ${srcTag(c)} · recording version ${c.version} (version 1 is kept, D-043)</div>
+    <p class="small muted">Blue = structured, so the Bid Comparison can line it up across Vendors. Brown = free text, shown as written. Grey = computed by the app.</p>
+
+    <h3>Receipt</h3>
+    ${F("Original file","s",`<input value="${c.file}">`,"Required. The Bid itself is this file; everything below summarises it.")}
+    ${F("Date received","s",`<input type="date" value="${c.received}">`)}
+    ${F("Received how","s",`<select><option>E-mail</option><option>Paper</option><option selected>Recorded by Mercurius Staff from Referral</option><option>Other</option></select>`)}
+    ${F("Late","c",`<span class="tag late">No: received before the ${d(BR.due)} due date</span>`,"Computed from the due date (D-043).")}
+    ${F("Reason for new version","f",`<input value="${c.versions[1].note}">`,"Only when revising an earlier version.")}
+
+    <h3>Price and term</h3>
+    ${F("Amount","s",`<input value="${money(c.amount)}">`)}
+    ${F("Price basis","s",`<select><option>Per year</option><option>Per month</option><option>One-time (project)</option><option>Unit rates only</option></select>`)}
+    ${F("Annual equivalent","c",`${money(c.annual)}`,"Per month × 12; blank for one-time or unit-rate Bids.")}
+    ${F("Term offered","s",`<input value="24 months">`)}
+    ${F("Start date offered","s",`<input type="date" value="${c.start}">`)}
+    ${F("Board may cancel on 30 days' notice","s",`<select><option>Yes</option><option selected>No</option><option>Not stated</option></select>`,"Carried into the Contract and the renewal warning (D-047, D-049).")}
+    ${F("Price terms in the Vendor's words","f",`<textarea>Fixed for both years. Billed monthly in arrears.</textarea>`)}
+
+    <h3>Scope</h3>
+    ${F("Matches the scope as written","s",`<select><option>Yes, as written</option><option selected>With differences</option><option>Yes, plus additions</option></select>`)}
+    ${F("Differences and additions","f",`<textarea>${c.differences}</textarea>`)}
+    ${F("Exclusions","f",`<textarea>${c.exclusions}</textarea>`)}
+    ${F("Per scope line <span class='tag'>variant C only</span>","s",`<span class="small muted">Included / excluded / extra cost, against each line of the Bid Request's scope</span>`)}
+
+    <h3>Insurance and licences</h3>
+    ${F("General liability certificate","s",`<select><option selected>On file</option><option>Not provided</option></select> <input style="margin-top:4px" value="Expires 15 Mar 2027">`)}
+    ${F("Workers' compensation","s",`<select><option selected>On file</option><option>Exemption on file</option><option>Not provided</option></select> <input style="margin-top:4px" value="Expires 15 Mar 2027">`)}
+    ${F("Licences and certifications stated","f",`<textarea>${c.licences}</textarea>`,"As the Vendor states them. The app does not verify licences.")}
+
+    <h3>Manager's note</h3>
+    ${F("Note shown with this Bid","f",`<textarea>${c.mgrNote}</textarea>`,"Labelled as the Manager's in the Bid Comparison (D-022).")}
+    ${q("Should insurance be <i>structured</i> (on file / not provided + expiry), as here, or free text? Structured lets the Bid Comparison show a missing certificate plainly; Mercurius Marketplace holds no structured insurance data to pre-fill it (#5).")}
+    ${q("Is the per-scope-line breakdown (variant C) worth the Manager's typing, or are “differences” and “exclusions” as free text enough?")}
+  </div>`;
+}
+
+// ---------- Tab 2: Bid Comparison variants ----------
+function compHeader(inPacket) {
+  return `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap">
+    <div><h2 style="margin:0">Bid Comparison · ${BR.title}</h2>
+    <div class="small muted">${A.name} · prepared by ${A.manager}, ${A.firm} · ${d("2026-12-12")}</div></div>
+    ${statusStamp()}</div>
+    <p class="small muted" style="margin:8px 0">Listed ${({alpha:"alphabetically by Vendor",received:"in the order Bids were received",incfirst:"with the Incumbent first, then alphabetically"})[state.order]}. This comparison does not rank, score or recommend a Vendor. The Board may select any Bid, not only the lowest (§ 720.3055(1)).</p>`;
+}
+
+function variantA() {
+  const cols = state.showNonBidders ? ordered() : bidders();
+  const cell = (c, fn) => c.outcome==="bid" ? `<td>${fn(c)}</td>` : `<td class="nobid">—</td>`;
+  const row = (label, fn, cls="") => `<tr><th class="rowh">${label}</th>${cols.map(c=>c.outcome==="bid"?`<td class="${cls}">${fn(c)}</td>`:`<td class="nobid">—</td>`).join("")}</tr>`;
+  return `<div style="overflow-x:auto"><table class="matrix">
+    <tr><th class="rowh"></th>${cols.map(c=>`<th class="${c.outcome!=="bid"?"nobid":""}">${c.vendor}<br>${srcTag(c)} ${outTag(c)}${c.source==="ref"?`<div class="disclose">${DISCLOSURE}</div>`:""}</th>`).join("")}</tr>
+    ${row("Amount", c=>`<b>${money(c.amount)}</b>`, "num")}
+    ${row("Price basis", c=>c.basis)}
+    ${row("Term offered", c=>c.termMonths+" months, from "+d(c.start))}
+    ${row("Board may cancel on 30 days' notice", c=>c.cancel30)}
+    ${row("Matches scope", c=>c.meetsScope)}
+    ${row("Differences and additions", c=>c.differences||"<span class='muted'>None stated</span>")}
+    ${row("Exclusions", c=>c.exclusions||"<span class='muted'>None stated</span>")}
+    ${row("General liability", c=>c.gl)}
+    ${row("Workers' compensation", c=>c.wc)}
+    ${row("Licences stated", c=>c.licences)}
+    ${row("Received", c=>d(c.received)+lateTag(c)+`<div class="small muted">${c.channel}</div>`)}
+    ${row("Version", c=>c.version>1?`v${c.version} (earlier: ${c.versions.slice(0,-1).map(v=>money(v.amount)+" on "+d(v.date)).join(", ")})`:"v1")}
+    ${row("Original Bid", c=>`📎 ${c.file}`)}
+    ${row("Manager's note", c=>`<div class="note"><span class="who">${A.manager}</span>${c.mgrNote}</div>`)}
+    ${state.showNonBidders ? `<tr><th class="rowh">Did not bid</th>${cols.map(c=>c.outcome==="bid"?`<td></td>`:`<td class="nobid">${c.outcome==="declined"?"Declined: “"+c.reason+"”":"Asked; no response by close"}</td>`).join("")}</tr>`:""}
+  </table></div>`;
+}
+
+function variantB() {
+  const sum = bidders().map(c=>`<tr><td>${c.vendor}</td><td>${srcTag(c)}</td><td class="num"><b>${money(c.amount)}</b></td><td>${c.basis}</td><td>${c.termMonths} mo</td><td>${c.cancel30}</td><td>${d(c.received)}${lateTag(c)}</td></tr>`).join("");
+  const sheets = ordered().filter(c=>state.showNonBidders||c.outcome==="bid").map(c=> c.outcome!=="bid"
+    ? `<div class="sheet nobid"><div class="top"><div><b>${c.vendor}</b> ${srcTag(c)} ${outTag(c)}</div></div>${c.reason?`<div class="small">“${c.reason}”</div>`:`<div class="small">Asked to bid; no response by close.</div>`}</div>`
+    : `<div class="sheet"><div class="top"><div><b style="font-size:15px">${c.vendor}</b> ${srcTag(c)}${lateTag(c)}</div><div class="price">${money(c.amount)} <span class="small muted" style="font-weight:400">${c.basis}</span></div></div>
+      ${c.source==="ref"?`<div class="disclose">${DISCLOSURE}</div>`:""}
+      <div class="grid2"><dl class="kv">
+        <dt>Term</dt><dd>${c.termMonths} months from ${d(c.start)}</dd>
+        <dt>30-day cancellation</dt><dd>${c.cancel30}</dd>
+        <dt>Matches scope</dt><dd>${c.meetsScope}</dd>
+        <dt>General liability</dt><dd>${c.gl}</dd>
+        <dt>Workers' comp</dt><dd>${c.wc}</dd>
+      </dl><dl class="kv">
+        <dt>Differences</dt><dd>${c.differences||"<span class='muted'>None stated</span>"}</dd>
+        <dt>Exclusions</dt><dd>${c.exclusions||"<span class='muted'>None stated</span>"}</dd>
+        <dt>Licences stated</dt><dd>${c.licences}</dd>
+        <dt>Received</dt><dd>${d(c.received)}, ${c.channel.toLowerCase()} · v${c.version}</dd>
+        <dt>Original Bid</dt><dd>📎 ${c.file}</dd>
+      </dl></div>
+      <div class="note"><span class="who">Manager's note · ${A.manager}</span>${c.mgrNote}</div></div>`).join("");
+  return `<table style="margin-bottom:14px"><tr><th>Vendor</th><th>Source</th><th>Amount</th><th>Basis</th><th>Term</th><th>30-day cancel</th><th>Received</th></tr>${sum}</table>${sheets}`;
+}
+
+function variantC() {
+  const bs = bidders();
+  const cellFmt = v => { const [k,x] = v.split(":"); return k==="in" ? `<span class="cell-in">✓ Included${x?` (${x})`:""}</span>` : k==="out" ? `<span class="cell-out">✗ Excluded</span>` : k==="extra" ? `<span class="cell-extra">＋ Extra: ${x}</span>` : `<span class="cell-ns">Not stated</span>`; };
+  return `<div style="overflow-x:auto"><table>
+    <tr><th style="width:220px">Scope line (from the Bid Request)</th>${bs.map(c=>`<th>${c.vendor}<br>${srcTag(c)}${lateTag(c)}${c.source==="ref"?`<div class="disclose">${DISCLOSURE}</div>`:""}</th>`).join("")}</tr>
+    <tr><th>Amount</th>${bs.map(c=>`<td class="num"><b>${money(c.amount)}</b><div class="small muted">${c.basis}</div></td>`).join("")}</tr>
+    <tr><th>Term · 30-day cancellation</th>${bs.map(c=>`<td>${c.termMonths} months · ${c.cancel30}</td>`).join("")}</tr>
+    ${scopeLines.map((l,i)=>`<tr><td>${l}</td>${bs.map(c=>`<td>${cellFmt(c.lines[i])}</td>`).join("")}</tr>`).join("")}
+    <tr><th>Beyond the scope</th>${bs.map(c=>`<td>${c.differences||"<span class='muted'>None</span>"}</td>`).join("")}</tr>
+    <tr><th>Insurance</th>${bs.map(c=>`<td class="small">GL: ${c.gl}<br>WC: ${c.wc}</td>`).join("")}</tr>
+    <tr><th>Original Bid</th>${bs.map(c=>`<td class="small">📎 ${c.file} · v${c.version}</td>`).join("")}</tr>
+    <tr><th>Manager's note</th>${bs.map(c=>`<td><div class="note"><span class="who">${A.manager}</span>${c.mgrNote}</div></td>`).join("")}</tr>
+  </table></div>
+  ${state.showNonBidders?`<p class="small" style="margin-top:10px"><b>Asked but did not bid:</b> ${nonBidders().map(c=>`${c.vendor} ${srcTag(c)} ${outTag(c)}${c.reason?` “${c.reason}”`:""}`).join(" · ")}</p>`:""}`;
+}
+
+function comparisonBody() { return ({A:variantA,B:variantB,C:variantC})[state.variant](); }
+
+function renderComparison() {
+  return `<div class="controls">
+      <label>Order <select id="ord"><option value="alpha">Alphabetical</option><option value="received">Order received</option><option value="incfirst">Incumbent first</option></select></label>
+      <label><input type="checkbox" id="openT" ${state.open?"checked":""} style="width:auto"> Show as if bidding were still open</label>
+      <label><input type="checkbox" id="nbT" ${state.showNonBidders?"checked":""} style="width:auto"> Include Candidates who did not bid</label>
+      <span class="muted small">Never ordered by price (D-022).</span>
+    </div>
+    <div class="panel">${compHeader()}${comparisonBody()}</div>
+    ${q("Which layout would a Board read most easily: A (matrix), B (vendor sheets) or C (scope lines)? Or the header from one with the body of another?")}
+    ${q("Default order: alphabetical, order received, or Incumbent first? And should the Manager be able to change it?")}
+    ${q("Should the comparison show the <i>difference from the current Contract price</i> (e.g. “−$4,600 vs current”)? It's factual, but it points the Board at price.")}`;
+}
+
+// ---------- Tab 3: Board Packet ----------
+function page(inner, n, total) {
+  return `<div class="page">${inner}<div class="foot"><span>${A.name} · Board Packet v2 · prepared ${d("2026-12-12")}</span><span>Contains Official Records: for directors, not for posting · page ${n} of ${total}</span></div></div>`;
+}
+function renderPacket() {
+  const T = 5;
+  const cover = `<div class="small muted">${A.name}</div><h1 style="margin-top:30px">Board Packet</h1>
+    <div class="cover-sub">Board Meeting · ${BR.meeting.date}<br>${BR.meeting.place}</div>
+    <p style="margin-top:26px">${statusStamp()}</p>
+    <dl class="kv" style="margin-top:20px"><dt>Prepared by</dt><dd>${A.manager}, ${A.firm}</dd>
+    <dt>Prepared</dt><dd>${d("2026-12-12")} · version 2 (replaces version 1 of ${d("2026-12-09")})</dd>
+    <dt>Notice</dt><dd>Published to the Notices Page ${d("2026-12-03")} (14 days before; 48 hours required)</dd></dl>
+    <h3 style="margin-top:28px">Agenda (from the published Notice)</h3>
+    <ol class="toc">
+      <li>Call to order and quorum</li>
+      <li>Approve minutes of the Board Meeting of 19 November 2026 · <i>attached, p. 2</i></li>
+      <li>Treasurer's report: November 2026 financials · <i>attached, p. 2</i></li>
+      <li><b>Common-area landscape maintenance: consider Bids and make a Selection</b> · <i>pp. 3–4; Bids in appendix</i></li>
+      <li>Parcel Owner comments</li>
+      <li>Adjourn</li>
+    </ol>`;
+  const p2 = `<h2>Item 2 · Minutes of 19 November 2026</h2><p class="muted">[Manager-uploaded document: Draft minutes, 3 pp.]</p>
+    <h2 style="margin-top:30px">Item 3 · November 2026 financials</h2><p class="muted">[Manager-uploaded document: Balance sheet and income statement, 4 pp.]</p>
+    ${q("Does the Board Packet carry the <i>whole</i> meeting (minutes, financials, every agenda item), or only the Bid Request item? The glossary says a Board Packet is “the documents prepared for a Board Meeting's agenda”, so this prototype assumes the whole meeting.")}`;
+  const p3 = `<h2>Item 4 · ${BR.title}</h2>
+    <dl class="kv"><dt>Scope</dt><dd>${BR.scope}<br><span class="small">📎 ${BR.scopeDocs[0]}</span></dd>
+      <dt>Bids due</dt><dd>${d(BR.due)}</dd>
+      <dt>Bidding</dt><dd>${state.open?"Still open":"Closed "+d(BR.closed)+", authorised by "+BR.closedBy}</dd>
+      <dt>Desired start</dt><dd>${d(BR.desiredStart)}</dd>
+      <dt>Competitive Bids required?</dt><dd><b>${BR.competitive}</b>: the Manager's answer. Annual budget including reserves ${money(A.budget)}; 10% is ${money(A.budget*0.1)} (§ 720.3055(1)).</dd>
+      <dt>Current Contract</dt><dd>Gulfline Grounds LLC · ${money(58800)} a year · ends ${d(BR.incumbentEnd)} · Board may cancel on 30 days' notice</dd>
+      <dt>Candidates asked</dt><dd>5 · Bids received: 3 · declined: 1 · no response: 1</dd>
+    </dl>
+    <h3>About Candidates referred by Mercurius</h3>
+    <p class="small">Mercurius HOA is a Mercurius product. Mercurius Staff referred two Candidates from Mercurius Marketplace. If the Board selects a referred Vendor, that Vendor pays Mercurius a Referral Fee, a share of the Contract's first-year value. The fee is not added to the Bid and is never paid by the Association. No part of it goes to the Manager, the Manager's firm or any director. Mercurius Staff cannot see other Candidates' Bids or this comparison.</p>
+    ${q("Is this disclosure paragraph right, and should it appear only when at least one referred Candidate is in the Bid Comparison? (D-030, D-031, L-10)")}
+    <h3>The Board's decision</h3><p class="small">The Board may select any Candidate that submitted a Bid. It need not select the lowest Bid (§ 720.3055(1)). The minutes record the vote.</p>`;
+  const p4 = compHeader() + comparisonBody();
+  const p5 = `<h2>Appendix · Original Bids</h2>
+    <ol>${bidders().map(c=>`<li>📎 ${c.file} <span class="small muted">(${c.vendor}, v${c.version}${c.version>1?`; earlier version kept in the Workspace, not included`:""})</span></li>`).join("")}</ol>
+    <p class="small muted">Each original Bid file is attached in full after this page.</p>
+    ${q("Should superseded Bid versions (Palmetto Edge v1, $56,900) go into the packet's appendix, or only the latest version, with earlier versions mentioned?")}
+    ${q("Bid files may hold Vendor telephone numbers and e-mail addresses, which § 720.303(5)(g)6 keeps from Parcel Owners. Directors may see them. Is the footer warning “for directors, not for posting” enough, given that the Board Packet may also be shared?")}`;
+  return `<div class="controls"><span class="muted small">Print preview of the export. Comparison layout follows the variant switcher (currently ${state.variant}).</span>
+    <label><input type="checkbox" id="openT" ${state.open?"checked":""} style="width:auto"> Show as if bidding were still open</label></div>
+    ${page(cover,1,T)}${page(p2,2,T)}${page(p3,3,T)}${page(p4,4,T)}${page(p5,5,T)}`;
+}
+
+// ---------- Tab 4: Send to Board ----------
+function renderSend() {
+  return `<div class="panel"><h1>Send the Board Packet to the Board</h1>
+    <p class="muted">Directors have no login in the first release (D-015, D-024). Whatever is sent is a frozen copy: version 2 as prepared on ${d("2026-12-12")}. A change after sending makes version 3.</p>
+    <div class="opt"><h3>① Download as one PDF</h3>
+      <p class="small">Cover, agenda, every agenda document, the Bid Comparison and the original Bids, in one file. The Manager e-mails it as they do today.</p>
+      <button class="btn">Download Board Packet v2 (PDF, 31 pp)</button></div>
+    <div class="opt"><h3>② Share link</h3>
+      <p class="small">A private, hard-to-guess link that opens a read-only copy of version 2 in a browser. Anyone who has the link can open it; there is no login.</p>
+      <dl class="kv"><dt>Expires</dt><dd><select style="width:auto"><option>7 days after the meeting (24 Dec 2026)</option><option>On the meeting date</option><option>30 days after the meeting</option></select></dd>
+        <dt>Includes original Bids</dt><dd><select style="width:auto"><option>Yes</option><option>No, Bid Comparison only</option></select></dd>
+        <dt>Can download</dt><dd><select style="width:auto"><option>Yes</option><option>No, view only</option></select></dd></dl>
+      <p style="margin-top:10px"><button class="btn ghost">Create link</button> <span class="small muted">The Manager can turn off a link at any time.</span></p></div>
+    <h3>Sent so far</h3>
+    <table><tr><th>When</th><th>What</th><th>How</th><th>By</th><th>Status</th></tr>
+      <tr><td>${d("2026-12-09")}</td><td>v1 <span class="stamp" style="font-size:10px">Bidding open as of 9 Dec 2026</span></td><td>PDF download</td><td>${A.manager}</td><td>Superseded by v2</td></tr>
+      <tr><td>${d("2026-12-12")}</td><td>v2</td><td>Share link</td><td>${A.manager}</td><td>Active until 24 Dec 2026 · opened 4 times</td></tr></table>
+    ${q("Should the first release offer both the PDF and the share link, or only one? The PDF fits how Managers work today; the link can be revoked and expires.")}
+    ${q("Does each version sent to the Board become a kept record in the Workspace (what the Board saw, and when), as shown in “Sent so far”?")}
+    ${q("Should the link show an open count with no identity (“opened 4 times”)? Without director logins the app cannot say <i>who</i> opened it.")}
+  </div>`;
+}
+
+// ---------- wiring ----------
+function render() {
+  document.getElementById("tabs").innerHTML = Object.entries(TABS).map(([k,v])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}">${v}</button>`).join("");
+  document.getElementById("main").innerHTML = ({record:renderRecord, comparison:renderComparison, packet:renderPacket, send:renderSend})[state.tab]();
+  document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab; sync();});
+  const ord = document.getElementById("ord"); if (ord) { ord.value = state.order; ord.onchange = e=>{state.order=e.target.value; sync();}; }
+  const op = document.getElementById("openT"); if (op) op.onchange = e=>{state.open=e.target.checked; sync();};
+  const nb = document.getElementById("nbT"); if (nb) nb.onchange = e=>{state.showNonBidders=e.target.checked; sync();};
+  const keys = Object.keys(VARIANTS);
+  const sw = document.getElementById("switcher");
+  sw.style.display = (state.tab==="comparison"||state.tab==="packet") ? "flex" : "none";
+  sw.innerHTML = `<button id="prev">‹</button><span class="lbl"><b>${state.variant}</b> · ${VARIANTS[state.variant]}<br><span class="hint">Bid Comparison layout · ← → to cycle</span></span><button id="next">›</button>`;
+  const cyc = n => { state.variant = keys[(keys.indexOf(state.variant)+n+keys.length)%keys.length]; sync(); };
+  document.getElementById("prev").onclick = ()=>cyc(-1); document.getElementById("next").onclick = ()=>cyc(1);
+  window._cyc = cyc;
+}
+document.addEventListener("keydown", e => {
+  if (e.target.closest("input,textarea,select,[contenteditable]")) return;
+  if (!(state.tab==="comparison"||state.tab==="packet")) return;
+  if (e.key==="ArrowLeft") window._cyc(-1); if (e.key==="ArrowRight") window._cyc(1);
+});
+render();
+</script>
+</body>
+</html>
