@@ -32,6 +32,10 @@ _Avoid_: Operator, concierge, admin
 Common-area work the **Association** is collecting **Bids** for, which gathers **Candidates** and ends when the **Board** makes a **Selection** and the **Contract** is signed. Re-bidding an expiring contract is a new **Bid Request**.
 _Avoid_: Job (Mercurius Marketplace's word for booked work), project, work order, RFP, procurement
 
+**Scope Line**:
+One item of a **Bid Request**'s scope, against which each **Bid** is marked as included, excluded, extra cost or not stated.
+_Avoid_: Line item, spec item
+
 **Vendor**:
 A business that could perform work for the **Association**, whether or not it is listed on Mercurius Marketplace.
 _Avoid_: Contractor, provider, supplier
