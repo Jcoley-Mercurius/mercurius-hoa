@@ -70,6 +70,10 @@ _Avoid_: Current vendor, existing contractor
 One introduction, made by **Mercurius Staff**, of a Mercurius Marketplace **Vendor** to a **Bid Request**, which makes that **Vendor** a **Candidate**.
 _Avoid_: Match, lead, recommendation
 
+**Referral Request**:
+A **Manager**'s request that **Mercurius Staff** refer Mercurius Marketplace **Vendors** to one **Bid Request**; until it is made, **Mercurius Staff** see nothing of that **Bid Request**.
+_Avoid_: Sourcing request (Mercurius Marketplace's Sourcing queue), lead request
+
 **Referral Fee**:
 What a **Vendor** owes Mercurius when it wins a **Selection** through a **Referral**: a share of the signed contract's first-year value, paid by the **Vendor**, never by the **Association**.
 _Avoid_: Cut, commission, platform fee (Mercurius Marketplace's fee on bookings), finder's fee
@@ -137,6 +141,10 @@ _Avoid_: Portal, members' area, private site
 **Workspace**:
 Where the **Manager** prepares material before it is published; never visible to **Parcel Owners**.
 _Avoid_: Dashboard, back office, admin
+
+**Staff Console**:
+Where **Mercurius Staff** set up **Associations**, answer **Referral Requests** and keep the **Referral Fee** ledger; it shows nothing of an **Association** beyond what a **Referral** and setup need.
+_Avoid_: Admin, back office, operator console
 
 **Official Record**:
 Anything the **Association** must keep under § 720.303(4)(a).
