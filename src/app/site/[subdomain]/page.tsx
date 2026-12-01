@@ -1,0 +1,48 @@
+import Link from "next/link";
+
+import { publicSite } from "./load";
+
+/** The fixed-template homepage (D-066). */
+export default async function Homepage({ params }: { params: Promise<{ subdomain: string }> }) {
+  const site = await publicSite((await params).subdomain);
+  const { firm } = site;
+  return (
+    <main className="mx-auto max-w-3xl px-6 py-10">
+      <h1 className="text-4xl font-semibold">{site.displayName}</h1>
+      {site.description && <p className="mt-4 max-w-prose text-lg">{site.description}</p>}
+
+      <section aria-labelledby="notices-heading" className="mt-10 rounded-lg border-2 border-primary p-6">
+        <h2 id="notices-heading" className="text-2xl font-semibold">
+          Meeting notices
+        </h2>
+        <p className="mt-2">No upcoming meetings have been noticed.</p>
+        <Link
+          href="/notices"
+          className="mt-4 inline-block rounded-md bg-primary px-5 py-3 text-lg font-semibold text-primary-foreground no-underline"
+        >
+          Notices
+        </Link>
+      </section>
+
+      <section aria-labelledby="management-heading" className="mt-10">
+        <h2 id="management-heading" className="text-2xl font-semibold">
+          Management
+        </h2>
+        <address className="mt-2 not-italic">
+          <p className="font-semibold">{firm.name}</p>
+          {firm.address && <p className="whitespace-pre-line">{firm.address}</p>}
+          {firm.phone && (
+            <p>
+              Telephone: <a href={`tel:${firm.phone.replace(/[^\d+]/g, "")}`}>{firm.phone}</a>
+            </p>
+          )}
+          {firm.email && (
+            <p>
+              E-mail: <a href={`mailto:${firm.email}`}>{firm.email}</a>
+            </p>
+          )}
+        </address>
+      </section>
+    </main>
+  );
+}

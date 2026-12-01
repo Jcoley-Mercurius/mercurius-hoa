@@ -12,7 +12,22 @@ The association signs its contract directly with the vendor it chooses. Work is 
 
 ## Status
 
-Planning. There is no application code yet and no pilot association. The first release and its demo are defined in the product docs below. The app scaffold, specification and implementation come next.
+Building the first release. There is no pilot association. The walking skeleton is in place: the Heron Reach demo homepage is served from its own address, and the first release is being built ticket by ticket from the spec in [#27](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/27).
+
+## Local development
+
+You need Node 24 and Docker.
+
+```sh
+npm install
+npm run db:start                 # Postgres only, through the Supabase CLI
+npm run db:reset && npm run seed # a fresh database holding the Heron Reach demo
+npm run dev
+```
+
+Then open <http://heronreach-demo.localhost:3000>. `app.localhost` is the Workspace and `staff.localhost` is the Staff Console.
+
+`npm run check` is the one gate: lint, types, Vitest, pgTAP, build and Playwright with axe. Its Playwright step resets the local database. After a migration changes, run `npm run db:types` to regenerate the Kysely types.
 
 ## Docs
 

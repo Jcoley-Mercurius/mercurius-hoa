@@ -1,0 +1,31 @@
+import { defineConfig } from "@playwright/test";
+
+import { E2E_PORT } from "./tests/e2e/addresses";
+
+// Needs the local database (`npm run db:start`) and a build (`npm run build`).
+// Global setup resets the database and runs the Heron Reach seed with R pinned.
+export default defineConfig({
+  testDir: "./tests/e2e",
+  globalSetup: "./tests/e2e/global-setup.ts",
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  // The first page of a cold server, plus an axe scan, can pass 30 s on a small machine.
+  timeout: 60_000,
+  reporter: [["list"], ["html", { open: "never" }]],
+  use: {
+    browserName: "chromium",
+    reducedMotion: "reduce",
+    trace: "retain-on-failure",
+  },
+  webServer: {
+    command: `node node_modules/next/dist/bin/next start --port ${E2E_PORT}`,
+    // Every bare-host URL is a 404 by design, so wait for the port instead.
+    port: E2E_PORT,
+    reuseExistingServer: false,
+    env: {
+      DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:54422/postgres",
+      HOA_DOMAIN: "localhost",
+    },
+  },
+});
