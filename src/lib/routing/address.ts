@@ -1,0 +1,62 @@
+/**
+ * The address router's rules (D-065, D-119). One deployment serves every
+ * surface; the request's host decides which one:
+ *
+ *   <subdomain>.<HOA domain>  an Association's Public Site
+ *   app.<HOA domain>          the Workspace
+ *   staff.<HOA domain>        the Staff Console
+ *
+ * Anything else serves nothing. Pure, so the proxy and the tests share it.
+ */
+
+export type Surface =
+  | { kind: "site"; subdomain: string }
+  | { kind: "workspace" }
+  | { kind: "staff" }
+  | { kind: "none" };
+
+/** Labels that name a surface or are kept back, so no Association can take them. */
+const RESERVED_SUBDOMAINS = new Set(["app", "staff", "www", "api", "admin", "mail", "static", "assets"]);
+
+const SUBDOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export type SubdomainProblem = "malformed" | "reserved";
+
+/** Why a label can't be an Association's subdomain, or null when it can. */
+export function subdomainProblem(label: string): SubdomainProblem | null {
+  if (!SUBDOMAIN_PATTERN.test(label)) return "malformed";
+  if (RESERVED_SUBDOMAINS.has(label)) return "reserved";
+  return null;
+}
+
+export function surfaceForHost(host: string | null | undefined, hoaDomain: string): Surface {
+  if (!host) return { kind: "none" };
+  const hostname = host.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
+  const domain = hoaDomain.trim().toLowerCase().replace(/\.$/, "");
+  const suffix = `.${domain}`;
+  if (!hostname.endsWith(suffix)) return { kind: "none" };
+
+  const label = hostname.slice(0, -suffix.length);
+  if (label === "app") return { kind: "workspace" };
+  if (label === "staff") return { kind: "staff" };
+  if (subdomainProblem(label) === null) return { kind: "site", subdomain: label };
+  return { kind: "none" };
+}
+
+/**
+ * The internal route that serves `pathname` on a surface. Every external path is
+ * prefixed, so no address can reach another surface's routes.
+ */
+export function internalPath(surface: Surface, pathname: string): string {
+  const path = pathname === "/" ? "" : pathname;
+  switch (surface.kind) {
+    case "site":
+      return `/site/${surface.subdomain}${path}`;
+    case "workspace":
+      return `/workspace${path}`;
+    case "staff":
+      return `/staff-console${path}`;
+    case "none":
+      return `/no-site${path}`;
+  }
+}

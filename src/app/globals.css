@@ -1,0 +1,26 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* Plain, high-contrast defaults. A design system is out of scope for the first release (D-039). */
+@theme {
+  --color-background: hsl(40 20% 98%);
+  --color-foreground: hsl(220 25% 14%);
+  --color-muted-foreground: hsl(220 12% 34%);
+  --color-border: hsl(40 10% 84%);
+  --color-primary: hsl(203 70% 26%);
+  --color-primary-foreground: hsl(0 0% 100%);
+  --color-notice: hsl(45 95% 82%);
+  --color-notice-foreground: hsl(30 60% 14%);
+}
+
+@layer base {
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+  a {
+    @apply underline underline-offset-4;
+  }
+  :focus-visible {
+    @apply outline-3 outline-offset-2 outline-primary;
+  }
+}

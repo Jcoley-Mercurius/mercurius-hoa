@@ -1,0 +1,230 @@
+import { afterAll, describe, expect, it } from "vitest";
+
+import {
+  createAssociation,
+  editAssociationRecord,
+  launchSite,
+  recordBudget,
+  takeSiteOffline,
+} from "@/server/associations/commands";
+import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
+import { FakeClock } from "@/server/clock/clock";
+import { CommandRefused, createCommandRunner } from "@/server/commands/command";
+import { createDatabase } from "@/server/db/database";
+import { loadPublicSite } from "@/server/site/public-site";
+import { MANAGER, STAFF, uniqueSubdomain } from "./support";
+
+const database = createDatabase();
+const clock = new FakeClock(new Date("2026-11-16T15:00:00Z"));
+const run = createCommandRunner({ database, clock });
+
+afterAll(() => database.close());
+
+async function created(subdomain = uniqueSubdomain()) {
+  const { associationId } = await run(createAssociation, STAFF, {
+    legalName: "Test Lakes Homeowners' Association, Inc.",
+    county: "Lee County",
+    subdomain,
+    demo: false,
+  });
+  return { associationId, subdomain };
+}
+
+const HOMEPAGE = {
+  displayName: "Test Lakes",
+  firmName: "Test Management",
+  firmPhone: "(239) 555-0100",
+  homepageDescription: "A test community.",
+};
+
+describe("create Association", () => {
+  it("creates the record and writes its audit entry in the same transaction", async () => {
+    clock.set(new Date("2026-07-19T18:00:00Z"));
+    const { associationId, subdomain } = await created();
+
+    const record = await getAssociationRecord(database, associationId);
+    expect(record).toMatchObject({
+      legalName: "Test Lakes Homeowners' Association, Inc.",
+      county: "Lee",
+      timeZone: "America/New_York",
+      subdomain,
+      demo: false,
+      displayName: null,
+      fiscalYearStartMonth: 1,
+      membersMeetingNoticeDays: 14,
+      bylawsSetOwnNoticeRule: false,
+      websiteNoticeRuleAdoptedOn: null,
+      siteStatus: "not_launched",
+      budgets: [],
+    });
+    expect(record?.createdAt.toISOString()).toBe("2026-07-19T18:00:00.000Z");
+
+    const audit = await listAuditEntries(database, associationId);
+    expect(audit).toEqual([
+      {
+        occurredAt: new Date("2026-07-19T18:00:00Z"),
+        actor: STAFF,
+        command: "association.create",
+        detail: {
+          legalName: "Test Lakes Homeowners' Association, Inc.",
+          county: "Lee",
+          timeZone: "America/New_York",
+          subdomain,
+          demo: false,
+        },
+      },
+    ]);
+  });
+
+  it("defaults the time zone from the county", async () => {
+    const { associationId } = await run(createAssociation, STAFF, {
+      legalName: "Pensacola Test HOA",
+      county: "Escambia",
+      subdomain: uniqueSubdomain(),
+      demo: false,
+    });
+    expect((await getAssociationRecord(database, associationId))?.timeZone).toBe("America/Chicago");
+  });
+
+  it("is refused to a Manager, and nothing is written", async () => {
+    const subdomain = uniqueSubdomain();
+    await expect(
+      run(createAssociation, MANAGER, { legalName: "X", county: "Lee", subdomain, demo: false }),
+    ).rejects.toThrow(CommandRefused);
+    expect(await database.associationIdForSubdomain(subdomain)).toBeNull();
+  });
+
+  it.each([
+    ["a taken subdomain", "taken", /already in use/],
+    ["a reserved subdomain", "app", /reserved/],
+    ["a malformed subdomain", "Not Valid", /lower-case/],
+  ])("refuses %s", async (_label, kind, message) => {
+    const subdomain = kind === "taken" ? (await created()).subdomain : kind;
+    await expect(
+      run(createAssociation, STAFF, { legalName: "X", county: "Lee", subdomain, demo: false }),
+    ).rejects.toThrow(message);
+  });
+
+  it("refuses a county outside Florida", async () => {
+    await expect(
+      run(createAssociation, STAFF, { legalName: "X", county: "Cook", subdomain: uniqueSubdomain(), demo: false }),
+    ).rejects.toThrow(/not a Florida county/);
+  });
+});
+
+describe("edit the Association record", () => {
+  it("records each change with its old and new value", async () => {
+    const { associationId } = await created();
+    await run(editAssociationRecord, MANAGER, {
+      associationId,
+      changes: { displayName: "  Test Lakes ", declaredParcelCount: 120, websiteNoticeRuleAdoptedOn: "2025-03-14" },
+    });
+
+    const record = await getAssociationRecord(database, associationId);
+    expect(record).toMatchObject({
+      displayName: "Test Lakes",
+      declaredParcelCount: 120,
+      websiteNoticeRuleAdoptedOn: "2025-03-14",
+    });
+    const last = (await listAuditEntries(database, associationId)).at(-1);
+    expect(last).toMatchObject({
+      actor: MANAGER,
+      command: "association.edit_record",
+      detail: {
+        changes: {
+          displayName: { from: null, to: "Test Lakes" },
+          declaredParcelCount: { from: null, to: 120 },
+          websiteNoticeRuleAdoptedOn: { from: null, to: "2025-03-14" },
+        },
+      },
+    });
+  });
+
+  it("is refused to Mercurius Staff", async () => {
+    const { associationId } = await created();
+    await expect(
+      run(editAssociationRecord, STAFF, { associationId, changes: { displayName: "Nope" } }),
+    ).rejects.toThrow(/Mercurius Staff may not run association.edit_record/);
+  });
+
+  it("keeps every budget figure and reads the latest per fiscal year", async () => {
+    const { associationId } = await created();
+    await run(recordBudget, MANAGER, { associationId, fiscalYear: 2026, amountCents: 400_000_00 });
+    await run(recordBudget, MANAGER, { associationId, fiscalYear: 2026, amountCents: 412_000_00 });
+    await run(recordBudget, MANAGER, { associationId, fiscalYear: 2025, amountCents: 398_500_00 });
+
+    expect((await getAssociationRecord(database, associationId))?.budgets).toEqual([
+      { fiscalYear: 2026, amountCents: 412_000_00 },
+      { fiscalYear: 2025, amountCents: 398_500_00 },
+    ]);
+    const budgetEntries = (await listAuditEntries(database, associationId)).filter(
+      (entry) => entry.command === "association.record_budget",
+    );
+    expect(budgetEntries.map((entry) => entry.detail)).toEqual([
+      { fiscalYear: 2026, amountCents: 400_000_00, previousAmountCents: null },
+      { fiscalYear: 2026, amountCents: 412_000_00, previousAmountCents: 400_000_00 },
+      { fiscalYear: 2025, amountCents: 398_500_00, previousAmountCents: null },
+    ]);
+  });
+});
+
+describe("launch and the Public Site", () => {
+  it("serves nothing until launch, serves the homepage when live, and nothing once offline", async () => {
+    const { associationId, subdomain } = await created();
+    await run(editAssociationRecord, MANAGER, { associationId, changes: HOMEPAGE });
+    expect(await loadPublicSite(database, subdomain)).toBeNull();
+
+    await run(launchSite, MANAGER, {
+      associationId,
+      authorisingDirector: "Pat Director",
+      previousWebsite: { kind: "address", address: "testlakes.example.com" },
+    });
+    expect(await loadPublicSite(database, subdomain)).toEqual({
+      displayName: "Test Lakes",
+      description: "A test community.",
+      demo: false,
+      firm: { name: "Test Management", address: null, phone: "(239) 555-0100", email: null },
+    });
+    expect(await getAssociationRecord(database, associationId)).toMatchObject({
+      siteStatus: "live",
+      previousWebsite: "testlakes.example.com",
+    });
+
+    await run(takeSiteOffline, MANAGER, { associationId, authorisingDirector: "Pat Director", reason: "Testing" });
+    expect(await loadPublicSite(database, subdomain)).toBeNull();
+  });
+
+  it("refuses launch until the homepage fields are filled", async () => {
+    const { associationId } = await created();
+    await expect(run(launchSite, MANAGER, { associationId, authorisingDirector: "Pat Director" })).rejects.toThrow(
+      /the display name, the Management Firm's name, a Management Firm telephone or e-mail/,
+    );
+  });
+
+  it("refuses to take offline a site that isn't live", async () => {
+    const { associationId } = await created();
+    await expect(
+      run(takeSiteOffline, MANAGER, { associationId, authorisingDirector: "Pat Director", reason: "x" }),
+    ).rejects.toThrow(/not live/);
+  });
+
+  it("serves nothing for an unknown subdomain", async () => {
+    expect(await loadPublicSite(database, uniqueSubdomain("unknown"))).toBeNull();
+  });
+});
+
+describe("the data module's Association scope", () => {
+  it("shows a transaction only its own Association's rows", async () => {
+    const a = await created();
+    const b = await created();
+    const seen = await database.inAssociation(a.associationId, (tx) =>
+      tx.selectFrom("association").select("id").where("id", "in", [a.associationId, b.associationId]).execute(),
+    );
+    expect(seen).toEqual([{ id: a.associationId }]);
+
+    const audit = await database.inAssociation(a.associationId, (tx) =>
+      tx.selectFrom("auditLog").select("associationId").where("associationId", "=", b.associationId).execute(),
+    );
+    expect(audit).toEqual([]);
+  });
+});
