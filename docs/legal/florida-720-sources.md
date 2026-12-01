@@ -20,6 +20,32 @@ Retrieved from Online Sunshine, the Florida Legislature's official statutes site
 | § 468.4335 Conflicts of interest (community association managers) | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0400-0499/0468/Sections/0468.4335.html> | s. 3, ch. 2025-175 (created by s. 2, ch. 2024-244) | 2026-11-29 |
 | § 468.431 Definitions (community association management) | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0400-0499/0468/Sections/0468.431.html> | s. 1, ch. 2014-146 | 2026-11-29 |
 | § 617.0832 Conflict of interest standards for directors | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0600-0699/0617/Sections/0617.0832.html> | s. 51, ch. 2026-168 | 2026-11-29 |
+| Chapter 720, whole chapter (searched for "accessib", "disabilit", "handicap") | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0720/0720.html> | — | 2026-11-30 |
+| § 720.301 Definitions | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0720/Sections/0720.301.html> | s. 19, ch. 2021-99 | 2026-11-30 |
+| § 190.003 Definitions (community development districts) | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0100-0199/0190/Sections/0190.003.html> | s. 2, ch. 2026-164 | 2026-11-30 |
+| § 282.601 Accessibility of electronic information and information technology | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0200-0299/0282/Sections/0282.601.html> | s. 73, ch. 2006-227 | 2026-11-30 |
+| § 282.603 Access to electronic and information technology for persons with disabilities | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0200-0299/0282/Sections/0282.603.html> | s. 73, ch. 2006-227 | 2026-11-30 |
+| § 553.502 Intent (Florida Americans with Disabilities Accessibility Implementation Act) | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0500-0599/0553/Sections/0553.502.html> | s. 21, ch. 2011-222 | 2026-11-30 |
+| § 553.503 Adoption of federal standards | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0500-0599/0553/Sections/0553.503.html> | s. 22, ch. 2011-222 | 2026-11-30 |
+| § 553.5141 Certifications of conformity and remediation plans | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0500-0599/0553/Sections/0553.5141.html> | s. 78, ch. 2020-160 | 2026-11-30 |
+| § 760.02 Definitions (Florida Civil Rights Act) | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0760/Sections/0760.02.html> | s. 4, ch. 2003-396 | 2026-11-30 |
+| § 760.08 Discrimination in places of public accommodation | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0760/Sections/0760.08.html> | s. 5, ch. 2015-68 | 2026-11-30 |
+| § 760.23 Discrimination in the sale or rental of housing (Florida Fair Housing Act) | <https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0760/Sections/0760.23.html> | s. 6, ch. 2020-76 | 2026-11-30 |
+
+### Federal sources
+
+Read on 2026-11-30 for the accessibility research ([issue #23](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/23)). United States Code text is from GovInfo (2024 edition); regulations are from the eCFR (current as of the retrieval date).
+
+| Source | Official URL | Note |
+| --- | --- | --- |
+| 42 U.S.C. §§ 12131, 12181, 12182, 12187 (ADA Titles II and III) | <https://www.govinfo.gov/link/uscode/42/12182?link-type=html> (change the section number for the others) | — |
+| 42 U.S.C. §§ 3602, 3604 (Fair Housing Act) | <https://www.govinfo.gov/link/uscode/42/3604?link-type=html> | — |
+| 29 U.S.C. § 794 (Rehabilitation Act § 504) | <https://www.govinfo.gov/link/uscode/29/794?link-type=html> | — |
+| 28 CFR 35.104, 35.200–35.204 (Title II web rule) | <https://www.ecfr.gov/current/title-28/chapter-I/part-35/subpart-H> | 35.200 amended by 91 FR 20902 (Apr. 20, 2026) |
+| 28 CFR 36.104 (Title III definitions) | <https://www.ecfr.gov/current/title-28/chapter-I/part-36/subpart-A/section-36.104> | — |
+| 24 CFR 100.20, 100.204 (FHA definitions; reasonable accommodations) | <https://www.ecfr.gov/current/title-24/subtitle-B/chapter-I/subchapter-A/part-100> | — |
+
+Full list, including Federal Register documents, agency guidance, court opinions and W3C standards: `docs/research/website-accessibility.md` on the `research/website-accessibility` branch.
 
 Re-verify every page before a live pilot. § 720.303 is amended often (2024, 2025 and 2026 amendments appear in its history note).
 
@@ -141,7 +167,24 @@ Applied to an association by § 720.3033(2)(a).
 - **Statutory requirement**: A director's conflict of interest transaction is one in which a director, directly or indirectly (including through a family member's interest), has "a direct or indirect material financial interest or other material interest": one "that would reasonably be expected to impair the objectivity of a director's judgment." § 617.0832(1)
 - **Statutory requirement**: Such a transaction that is "fair to the corporation" when authorized is not voidable on that ground; who bears the burden of proving fairness depends on disclosure and approval by qualified directors or disinterested members. § 617.0832(2)–(3). For an association, approval is still two-thirds of directors present (§ 720.3033(2)(c)), and the contract is disclosed "at the next regular or special meeting of the members," where a member may move to cancel it (§ 720.3033(2)(d)).
 
+## Website accessibility — Florida and federal
+
+Read on 2026-11-30 for the accessibility ticket ([issue #23](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/23)). Detail and case law: `docs/research/website-accessibility.md`.
+
+- **Statutory requirement**: The association's website "must be accessible through the Internet" and must contain a protected location "inaccessible to the general public". § 720.303(4)(b)2. Whether this sets a disability accessibility standard is L-30.
+- **Statutory requirement**: Chapter 720's disability provisions are physical only. A board meeting "must be held at a location that is accessible to a physically handicapped person if requested by a physically handicapped person who has a right to attend the meeting" (§ 720.303(2)(a)); the same rule applies to members' meetings (§ 720.306(1)(a)); a parcel owner may build an access ramp (§ 720.304(5)). No section addresses websites, posted documents or electronic notices.
+- **Statutory requirement**: A "homeowners' association" is "a Florida corporation responsible for the operation of a community … The term … does not include a community development district or other similar special taxing district created pursuant to statute." § 720.301(9). A community development district is "a local unit of special-purpose government". § 190.003.
+- **Statutory requirement**: Florida's web accessibility statutes, which apply Section 508 standards, bind state agencies only. § 282.601, § 282.603.
+- **Statutory requirement**: Part II of Chapter 553 adopts the federal ADA Standards for Accessible Design and 28 CFR parts 35 and 36 into the Florida Accessibility Code for **Building Construction**. § 553.502, § 553.503. § 553.5141 lets a place of public accommodation file an expert's certification of conformity or remediation plan for its inspected "facility". A court hearing a Title III action in Florida must consider a plan filed before the complaint when it decides good faith and fees. Neither section mentions websites.
+- **Statutory requirement**: The Florida Civil Rights Act's public accommodations are lodging, food service, gas stations, places of exhibition or entertainment, and establishments physically inside them. § 760.02(11), § 760.08. The Florida Fair Housing Act bars "a refusal to make reasonable accommodations in rules, policies, practices, or services" needed for equal use and enjoyment of a dwelling. § 760.23(8)–(9).
+- **Statutory requirement**: ADA Title III binds "any person who owns, leases (or leases to), or operates a place of public accommodation", in one of twelve categories, none of which is housing. 42 U.S.C. § 12181(7), § 12182(a); 28 CFR 36.104. Private clubs are exempt. 42 U.S.C. § 12187. DOJ has no Title III web regulation; it withdrew its 2010 web ANPRM on December 26, 2017 (82 FR 60932). See L-28.
+- **Statutory requirement**: The Title II web rule requires WCAG 2.1 Level A and AA of a "public entity" (a State or local government or its instrumentality). Compliance dates are April 26, 2027 for entities of 50,000 or more people and April 26, 2028 for smaller entities and special district governments, as extended by 91 FR 20902 (Apr. 20, 2026). 42 U.S.C. § 12131(1); 28 CFR 35.200. See L-32.
+- **Statutory requirement**: The Fair Housing Act makes it unlawful to discriminate "in the provision of services or facilities in connection with such dwelling, because of a handicap", including "a refusal to make reasonable accommodations in rules, policies, practices, or services". 42 U.S.C. § 3604(f)(2), (f)(3)(B); 24 CFR 100.204. It names no web standard. See L-29.
+- **Product choice**: No statute or regulation found requires WCAG of a private **Association**. The standard the first release holds itself to is for the grilling ticket "What accessibility standard does the first release hold itself to?" ([issue #24](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/24)).
+
 ## Interpretations – needs legal review
+
+L-25 to L-27 are recorded on the `docs/owner-area-documents` branch. L-28 to L-33 were proposed by the accessibility research ([issue #23](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/23)) and are not yet confirmed.
 
 | # | Question | Our working reading | Text |
 | --- | --- | --- | --- |
@@ -169,6 +212,12 @@ Applied to an association by § 720.3033(2)(a).
 | L-22 | Can a **Parcel Owner** see their own e-mail address and telephone number held on the **Roster**? | No, on the same strict reading as L-16: the text makes them "not accessible to members or parcel owners" with no exception for the owner's own details. The **Owner Area** shows only whether e-mail notice consent is on file. | § 720.303(5)(g)6 |
 | L-23 | How are notice periods counted: "at least 48 hours in advance," "not less than 14 days before," "at least 7 days before"? | Conservatively, by clock time: the meeting's start time minus 48 hours, 14 days or 7 days, in the **Association**'s time zone. Whether whole days are counted, or the day of posting or the meeting excluded, is unresolved. | § 720.303(2)(c)1–2, (4)(b)1.l–m; § 720.306(5) |
 | L-24 | Does a closed **Board Meeting** session (attorney on proposed or pending litigation, or personnel) still need a posted **Notice**? | Yes: (2)(b) lifts the duty to hold the meeting open, not the duty to give notice. Notice it with the subject named but no privileged detail, and never post its documents. | § 720.303(2)(a)–(c) |
+| L-28 (proposed) | Is an **Association**'s statutory website (**Public Site** and **Owner Area**) covered by ADA Title III? | Probably not while the **Association**'s facilities are limited to owners, residents and their guests: DOJ's Technical Assistance Manual (III-1.2000) says Title III "does not apply to strictly residential facilities". It becomes arguable if the **Association** opens a facility to the public (pool memberships, clubhouse rentals) or runs a sales or rental office, and the website is tied to that place. Florida federal courts reach websites only as an "intangible barrier" to a physical place; the Eleventh Circuit's *Gil v. Winn-Dixie* opinion was vacated as moot, so no binding rule exists. | 42 U.S.C. § 12181(7), § 12182(a), § 12187; 28 CFR 36.104 |
+| L-29 (proposed) | Does the Fair Housing Act's reasonable-accommodation duty reach the **Public Site**, **Owner Area** and posted documents? | Probably yes for individual requests. Posting **Notices** and records is arguably a "service" in connection with the dwelling, so a **Parcel Owner** with a disability who asks for a **Notice** or posted document in a usable form should get one. The FHA sets no web standard. Whether a site with no usable path is itself a refusal is unsettled. HUD/DOJ guidance names homeowners' and condominium associations as bound. | 42 U.S.C. § 3604(f)(2), (f)(3)(B); 24 CFR 100.204; § 760.23(8)–(9) |
+| L-30 (proposed) | Does "must be accessible through the Internet" set a disability accessibility standard for the website? | No. It means reachable online; the same sentence uses "inaccessible" for the access-controlled area. Chapter 720's only disability rules are physical ((2)(a), § 720.306(1)(a), § 720.304(5)). | § 720.303(4)(b)2 |
+| L-31 (proposed) | Does Mercurius, as the software provider, carry ADA or FHA duties of its own for an **Association**'s website? | Probably not under Title III: Mercurius owns, leases and operates no place of public accommodation. A covered **Association** cannot contract its duty away, so exposure would come back to Mercurius through contract (warranties, indemnities, remediation). FHA exposure is less clear because § 3604(f)(2) reaches "any person". | 42 U.S.C. § 12182(a), (b)(1)(A); 42 U.S.C. § 3604(f)(2) |
+| L-32 (proposed) | Does the 2024 Title II web rule (WCAG 2.1 AA) apply to a Chapter 720 **Association**? | No. It binds public entities (State or local governments and their instrumentalities) only. A homeowners' association is a private corporation, and § 720.301(9) excludes the community development districts and special taxing districts that the rule does cover. | 42 U.S.C. § 12131(1); 28 CFR 35.200; § 720.301(9); § 190.003 |
+| L-33 (proposed) | Does any accessibility duty attach to the **Board Packet** and its share link, which go to directors only? | No statute found. A duty could arise only on request, through the FHA (for a director who is a **Parcel Owner**, L-29) or through the governing documents. Unresolved. | 42 U.S.C. § 3604(f)(3)(B); § 720.303(2) |
 
 ## Product choices
 
