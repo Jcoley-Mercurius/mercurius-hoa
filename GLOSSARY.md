@@ -142,6 +142,10 @@ _Avoid_: Portal, members' area, private site
 Where the **Manager** prepares material before it is published; never visible to **Parcel Owners**.
 _Avoid_: Dashboard, back office, admin
 
+**Reminder**:
+Something the **Manager** still has to do or decide, worked out from the **Association**'s records and shown in the **Workspace**; it never prevents an action. A warning shown at the moment of an action, and a checklist line the **Manager** ticks, are not **Reminders**, though an unticked line raises one.
+_Avoid_: Notification, alert, task, to-do, notice
+
 **Staff Console**:
 Where **Mercurius Staff** set up **Associations**, answer **Referral Requests** and keep the **Referral Fee** ledger; it shows nothing of an **Association** beyond what a **Referral** and setup need.
 _Avoid_: Admin, back office, operator console
