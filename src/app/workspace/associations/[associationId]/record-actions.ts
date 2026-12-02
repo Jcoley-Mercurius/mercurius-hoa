@@ -10,18 +10,13 @@ import {
   setHomepagePhoto,
   type AssociationRecordChanges,
 } from "@/server/associations/commands";
-import { CommandRefused, type Actor } from "@/server/commands/command";
 import { getFileStore } from "@/server/files/runtime";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../session";
+import { attempt, managerActor, typedValues, type FormState } from "./act";
 
 /** What a record form shows after its action: a problem, or that it saved. */
-export interface RecordFormState {
-  problem: string | null;
-  saved?: string;
-  /** What was typed, to put back after a problem. */
-  values?: Record<string, string>;
-}
+export type RecordFormState = FormState;
 
 /** The parts of the record, each saved by its own form. */
 export type RecordSection = "names" | "place" | "fiscal" | "parcels" | "notices" | "records" | "homepage";
@@ -29,22 +24,6 @@ export type RecordSection = "names" | "place" | "fiscal" | "parcels" | "notices"
 const text = (form: FormData, name: string) => String(form.get(name) ?? "");
 const checked = (form: FormData, name: string) => form.get(name) === "on";
 const optionalNumber = (value: string) => (value.trim() === "" ? null : Number(value.trim()));
-
-async function managerActor(associationId: string): Promise<Actor> {
-  const { person } = await requireManagerOf(associationId);
-  return { kind: "manager", id: person.id, name: person.name };
-}
-
-/** Runs a command for a form: a refusal becomes the form's problem, anything else is thrown. */
-async function attempt(work: () => Promise<unknown>, values?: Record<string, string>): Promise<RecordFormState | null> {
-  try {
-    await work();
-    return null;
-  } catch (error) {
-    if (error instanceof CommandRefused) return { problem: error.message, values };
-    throw error;
-  }
-}
 
 function changesFor(section: RecordSection, form: FormData): AssociationRecordChanges {
   switch (section) {
@@ -95,7 +74,7 @@ export async function saveRecordAction(
 ): Promise<RecordFormState> {
   const actor = await managerActor(associationId);
   // Put back exactly what was typed after a problem, checkboxes included.
-  const values = Object.fromEntries([...form.entries()].filter(([k]) => !k.startsWith("$")).map(([k, v]) => [k, String(v)]));
+  const values = typedValues(form);
   const refused = await attempt(
     () => peopleServices().run(editAssociationRecord, actor, { associationId, changes: changesFor(section, form) }),
     { ...values, submitted: "1" },

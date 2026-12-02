@@ -4,6 +4,7 @@ import { sql } from "kysely";
 
 import { subdomainProblem } from "@/lib/routing/address";
 import { CommandRefused, defineCommand } from "@/server/commands/command";
+import { isCalendarDate, optionalText, requiredText, wholeNumber } from "@/server/commands/fields";
 import type { Tx } from "@/server/db/database";
 import type { Json } from "@/server/db/schema.generated";
 import { FileRefused } from "@/server/files/file-store";
@@ -470,29 +471,6 @@ function previousWebsiteValue(command: string, previous: PreviousWebsite | undef
   return requiredText(command, "The previous website's address", previous.address);
 }
 
-// ---------------------------------------------------------------------------
-// Field rules
-// ---------------------------------------------------------------------------
-
-function requiredText(command: string, label: string, value: string): string {
-  const text = value.trim();
-  if (!text) throw new CommandRefused(command, `${label} is required.`);
-  return text;
-}
-
-function optionalText(value: string | null | undefined): string | null {
-  const text = value?.trim();
-  return text ? text : null;
-}
-
-function wholeNumber(command: string, label: string, value: number, min: number, max = Number.MAX_SAFE_INTEGER) {
-  if (!Number.isInteger(value) || value < min || value > max) {
-    const range = max === Number.MAX_SAFE_INTEGER ? `at least ${min}` : `from ${min} to ${max}`;
-    throw new CommandRefused(command, `${label} must be a whole number ${range}.`);
-  }
-  return value;
-}
-
 // February has 28: a date that comes round every year.
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
@@ -503,10 +481,4 @@ function isTimeZone(value: string): boolean {
   } catch {
     return false;
   }
-}
-
-function isCalendarDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const date = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
 }

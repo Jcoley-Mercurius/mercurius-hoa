@@ -22,3 +22,13 @@ function timeZoneAbbreviation(instant: Date, timeZone: string): string {
     .find((p) => p.type === "timeZoneName");
   return part?.value ?? "";
 }
+
+/** "Monday, November 23, 2026" for a meeting's calendar date held as YYYY-MM-DD. */
+export function formatMeetingDate(date: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", dateStyle: "full" }).format(new Date(`${date}T00:00:00Z`));
+}
+
+/** "6:30 PM" for a wall-clock time held as HH:MM. */
+export function formatClockTime(time: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", timeStyle: "short" }).format(new Date(`1970-01-01T${time}:00Z`));
+}

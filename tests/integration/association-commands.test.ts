@@ -209,6 +209,8 @@ describe("launch and the Public Site", () => {
       previousWebsite: { kind: "address", address: "testlakes.example.com" },
     });
     expect(await loadPublicSite(database, subdomain)).toEqual({
+      associationId,
+      timeZone: "America/New_York",
       displayName: "Test Lakes",
       description: "A test community.",
       photo: null,

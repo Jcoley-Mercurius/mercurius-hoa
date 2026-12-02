@@ -4,10 +4,20 @@ import { getAssociationRecord, listAuditEntries } from "@/server/associations/qu
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
 import { createFileStore } from "@/server/files/file-store";
-import { loadPublicPhoto, loadPublicSite } from "@/server/site/public-site";
+import { localInstant } from "@/server/clock/calendar";
+import { noticeDeadline } from "@/server/notices/deadline";
+import { getNotice, listNotices } from "@/server/notices/queries";
+import { arrangeNotices, loadPublicNotices, loadPublicPhoto, loadPublicSite } from "@/server/site/public-site";
 import { managedAssociations } from "@/server/people/invitations";
 import { signIn } from "@/server/people/sign-in";
-import { DANA_WHITFIELD, DANA_WHITFIELD_EMAIL, HERON_REACH, MORGAN_REYES, seedHeronReach } from "@/seed/heron-reach";
+import {
+  DANA_WHITFIELD,
+  DANA_WHITFIELD_EMAIL,
+  HERON_REACH,
+  MARJORIE_KEANE,
+  MORGAN_REYES,
+  seedHeronReach,
+} from "@/seed/heron-reach";
 import { PASSWORD, testServices, uniqueEmail, uniqueSubdomain } from "./support";
 
 const database = createDatabase();
@@ -16,7 +26,8 @@ afterAll(() => database.close());
 // R pinned: 16 November 2026, 14:00 US Eastern (EST, so 19:00Z).
 const R = new Date("2026-11-16T19:00:00Z");
 
-describe("Heron Reach seed", () => {
+// The seed runs dozens of commands, more as later tickets extend it.
+describe("Heron Reach seed", { timeout: 30_000 }, () => {
   it("creates and launches the D-153 Association through the app's commands", async () => {
     // A further demo copy takes its own subdomain (D-150); the canonical one is
     // covered on a fresh database by the end-to-end tests.
@@ -50,7 +61,7 @@ describe("Heron Reach seed", () => {
       previousWebsite: "none",
     });
 
-    const audit = await listAuditEntries(database, associationId);
+    const audit = (await listAuditEntries(database, associationId)).filter((e) => !e.command.startsWith("notice."));
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
       ["association.create", MORGAN_REYES.name, "2026-07-19T18:00:00.000Z"],
@@ -77,6 +88,53 @@ describe("Heron Reach seed", () => {
       changes: { homepageDescription: { to: string } };
     };
     expect(description.changes.homepageDescription.to).toBe(HERON_REACH.homepageDescription);
+  });
+
+  it("publishes the past Board Meeting and drafts the next one at R+7 (D-155)", async () => {
+    const subdomain = uniqueSubdomain("heronreach");
+    const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
+
+    const notices = await listNotices(database, associationId);
+    expect(notices.map((n) => [n.meetingDate, n.startTime, n.place, n.published?.publishedAt.toISOString() ?? null])).toEqual([
+      // R+7: Monday 23 November 2026, a draft.
+      ["2026-11-23", "18:30", "Heron Reach Clubhouse, 4410 Egret Run", null],
+      // R−35, held on Monday 12 October; published at R−40, 2:00 pm EDT.
+      ["2026-10-12", "18:30", "Heron Reach Clubhouse, 4410 Egret Run", "2026-10-07T18:00:00.000Z"],
+    ]);
+
+    const [draft, past] = notices;
+    const next = await getNotice(database, associationId, draft!.id);
+    expect(next?.authorisingDirector).toBe(MARJORIE_KEANE);
+    expect(next?.agenda.map((item) => item.title)).toEqual([
+      "Call to order",
+      "Approval of the minutes of the October 12, 2026 Board Meeting",
+      "Monthly financial statement",
+      "Lake and wetland maintenance contract: renewal discussion",
+      "Owner comments",
+      "Adjournment",
+    ]);
+    // The calculated deadline is R+5 at 6:30 pm: Saturday 21 November, 6:30 pm EST.
+    const due = noticeDeadline({
+      meetingType: "board_meeting",
+      startsAt: localInstant(next!.meetingDate, next!.startTime, next!.timeZone),
+      timeZone: next!.timeZone,
+      settings: next!.settings,
+      publishAt: R,
+    });
+    expect(due).toEqual({ websiteDeadline: new Date("2026-11-21T23:30:00.000Z"), late: false });
+
+    expect(past?.published).toMatchObject({
+      version: 1,
+      publisher: { name: DANA_WHITFIELD.name },
+      authorisingDirector: MARJORIE_KEANE,
+      websiteDeadline: new Date("2026-10-10T22:30:00.000Z"),
+      late: false,
+    });
+
+    // On the Notices Page at R, the past meeting is under Past notices and nothing is upcoming yet.
+    const arranged = arrangeNotices(await loadPublicNotices(database, associationId), R, "America/New_York");
+    expect(arranged.upcoming).toEqual([]);
+    expect(arranged.past.map((n) => [n.meetingDate, n.agenda.length])).toEqual([["2026-10-12", 6]]);
   });
 
   it("makes Dana Whitfield the Manager actor, who can't sign in", async () => {

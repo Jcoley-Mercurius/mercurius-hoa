@@ -10,13 +10,14 @@ import {
   recordBudget,
   setHomepagePhoto,
 } from "@/server/associations/commands";
-
-import { addDays } from "@/server/clock/calendar";
+import { formatCalendarDate } from "@/lib/format";
+import { addDays, localDate } from "@/server/clock/calendar";
 import type { FakeClock } from "@/server/clock/clock";
 import { createCommandRunner, type Actor } from "@/server/commands/command";
 import type { Database } from "@/server/db/database";
 import { createFileStore, type FileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
+import { addAgendaItem, createNotice, publishNotice } from "@/server/notices/commands";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
 
 /**
@@ -26,7 +27,7 @@ import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/s
  * in US Eastern time; the fiscal year is the calendar year.
  *
  * Later tickets extend it with the Roster, documents, Contracts, the landscape
- * Bid Request and the Notices (D-153 to D-155).
+ * Bid Request, the past Members' Meeting and the Notice correction (D-153 to D-155).
  */
 
 export const HERON_REACH_TIME_ZONE = "America/New_York";
@@ -90,7 +91,52 @@ export const HERON_REACH_TIMELINE = {
   created: -120,
   recordKept: -119,
   launched: -90,
+  pastBoardMeetingPublished: -40,
+  pastBoardMeeting: -35,
+  nextBoardMeetingDrafted: -2,
+  nextBoardMeeting: 7,
 } as const;
+
+/** Where and when the Board meets (D-155). */
+export const HERON_REACH_BOARD_MEETINGS = {
+  startTime: "18:30",
+  place: "Heron Reach Clubhouse, 4410 Egret Run",
+} as const;
+
+/**
+ * The past Board Meeting's agenda: a fictional, ordinary meeting.
+ * Ticket 05 corrects its Notice at R−38 (a room change).
+ */
+const PAST_BOARD_MEETING_AGENDA = [
+  { title: "Call to order" },
+  { title: "Approval of the minutes of the previous Board Meeting" },
+  { title: "Monthly financial statement" },
+  {
+    title: "Property and liability insurance renewal",
+    description: "Review of the renewal quotes for the policies that expire next month.",
+  },
+  { title: "Owner comments" },
+  { title: "Adjournment" },
+];
+
+/**
+ * The draft Board Meeting's agenda at R+7 (D-155), as plain items. The landscape
+ * Bid Request item goes fourth when ticket 23 adds Bid Request items; the draft
+ * minutes and financial statement go in the Board Packet only.
+ */
+function nextBoardMeetingAgenda(pastMeetingDate: string) {
+  return [
+    { title: "Call to order" },
+    { title: `Approval of the minutes of the ${formatCalendarDate(pastMeetingDate)} Board Meeting` },
+    { title: "Monthly financial statement" },
+    {
+      title: "Lake and wetland maintenance contract: renewal discussion",
+      description: "Whether to renew the Estero Aquatic contract or re-bid the work before it ends.",
+    },
+    { title: "Owner comments" },
+    { title: "Adjournment" },
+  ];
+}
 
 /** R shifted by whole days in US Eastern time, keeping its wall-clock time. */
 export function relativeToR(resetMoment: Date, days: number): Date {
@@ -180,6 +226,22 @@ export async function seedHeronReach({
     previousWebsite: { kind: "none" },
   });
 
+  // The past Board Meeting, published on time (D-155).
+  const meetingDay = (days: number) => localDate(relativeToR(resetMoment, days), HERON_REACH_TIME_ZONE);
+  const pastMeetingDate = meetingDay(HERON_REACH_TIMELINE.pastBoardMeeting);
+  at(HERON_REACH_TIMELINE.pastBoardMeetingPublished);
+  const past = await draftBoardMeeting(run, associationId, pastMeetingDate, PAST_BOARD_MEETING_AGENDA);
+  await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: past });
+
+  // The next Board Meeting, a draft waiting to be published (N1).
+  at(HERON_REACH_TIMELINE.nextBoardMeetingDrafted);
+  await draftBoardMeeting(
+    run,
+    associationId,
+    meetingDay(HERON_REACH_TIMELINE.nextBoardMeeting),
+    nextBoardMeetingAgenda(pastMeetingDate),
+  );
+
   let presenterId: string | null = null;
   if (presenter) {
     clock.set(resetMoment);
@@ -187,6 +249,22 @@ export async function seedHeronReach({
   }
 
   return { associationId, presenterId };
+}
+
+/** Dana drafts a Board Meeting Notice, with Marjorie Keane as its authorising director. */
+async function draftBoardMeeting(
+  run: ReturnType<typeof createCommandRunner>,
+  associationId: string,
+  meetingDate: string,
+  agenda: { title: string; description?: string }[],
+): Promise<string> {
+  const { noticeId } = await run(createNotice, DANA_WHITFIELD, {
+    associationId,
+    meetingType: "board_meeting",
+    details: { meetingDate, ...HERON_REACH_BOARD_MEETINGS, authorisingDirector: MARJORIE_KEANE },
+  });
+  for (const item of agenda) await run(addAgendaItem, DANA_WHITFIELD, { associationId, noticeId, ...item });
+  return noticeId;
 }
 
 /** Sends a file to a one-time upload address, as the browser does. */

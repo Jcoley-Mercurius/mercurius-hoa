@@ -23,9 +23,23 @@ export type JsonPrimitive = boolean | number | string | null;
 
 export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
+export type MeetingKind = "adjourned" | "annual" | "emergency" | "regular" | "special";
+
+export type MeetingType = "board_meeting" | "members_meeting";
+
 export type SiteStatusChange = "launched" | "taken_offline";
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
+
+export interface AgendaItem {
+  associationId: string;
+  createdAt: Timestamp;
+  description: string | null;
+  id: string;
+  noticeId: string;
+  position: number | null;
+  title: string;
+}
 
 export interface Association {
   boardMeetingBylawsOwnRule: Generated<boolean>;
@@ -111,6 +125,50 @@ export interface ManagerRole {
   id: Generated<string>;
   invitationId: string | null;
   personId: string;
+}
+
+export interface Notice {
+  associationId: string;
+  authorisingDirector: string | null;
+  createdAt: Timestamp;
+  id: string;
+  meetingDate: string;
+  meetingKind: MeetingKind;
+  meetingType: MeetingType;
+  otherInformation: string | null;
+  place: string;
+  remoteJoining: string | null;
+  startTime: string;
+}
+
+export interface NoticeVersion {
+  associationId: string;
+  authorisingDirector: string;
+  id: string;
+  late: boolean;
+  meetingDate: string;
+  meetingKind: MeetingKind;
+  meetingType: MeetingType;
+  noticeId: string;
+  otherInformation: string | null;
+  place: string;
+  publishedAt: Timestamp;
+  publisherId: string;
+  publisherName: string;
+  remoteJoining: string | null;
+  startTime: string;
+  timeZone: string;
+  version: number;
+  websiteDeadline: Timestamp | null;
+}
+
+export interface NoticeVersionAgendaItem {
+  agendaItemId: string;
+  associationId: string;
+  description: string | null;
+  noticeVersionId: string;
+  position: number;
+  title: string;
 }
 
 export interface PeopleAccount {
@@ -201,6 +259,7 @@ export interface StoredFile {
 }
 
 export interface DB {
+  agendaItem: AgendaItem;
   association: Association;
   associationBudget: AssociationBudget;
   auditLog: AuditLog;
@@ -208,6 +267,9 @@ export interface DB {
   emailMessage: EmailMessage;
   managerInvitation: ManagerInvitation;
   managerRole: ManagerRole;
+  notice: Notice;
+  noticeVersion: NoticeVersion;
+  noticeVersionAgendaItem: NoticeVersionAgendaItem;
   "people.account": PeopleAccount;
   "people.attempt": PeopleAttempt;
   "people.session": PeopleSession;

@@ -7,16 +7,18 @@ import { usePathname } from "next/navigation";
 export function WorkspaceNav({ associationId }: { associationId: string }) {
   const pathname = usePathname();
   const base = `/associations/${associationId}`;
-  const links = [
+  const links: { href: string; label: string; within?: boolean }[] = [
     { href: base, label: "Needs attention" },
     { href: `${base}/record`, label: "Association record" },
     { href: `${base}/homepage`, label: "Homepage" },
+    { href: `${base}/notices`, label: "Notices", within: true },
   ];
   return (
     <nav aria-label="Workspace" className="border-t border-border">
       <ul className="mx-auto flex max-w-5xl flex-wrap gap-x-8 gap-y-2 px-6 py-3">
         {links.map((link) => {
-          const current = pathname === link.href;
+          // A screen's own pages, such as one Notice, still mark it current.
+          const current = pathname === link.href || (link.within === true && pathname.startsWith(`${link.href}/`));
           return (
             <li key={link.href}>
               <Link
@@ -24,7 +26,7 @@ export function WorkspaceNav({ associationId }: { associationId: string }) {
                 // Every Workspace page is private and rendered per request; prefetching
                 // them all from every page only adds load.
                 prefetch={false}
-                aria-current={current ? "page" : undefined}
+                aria-current={pathname === link.href ? "page" : current ? "true" : undefined}
                 className={current ? "font-semibold no-underline" : undefined}
               >
                 {link.label}
