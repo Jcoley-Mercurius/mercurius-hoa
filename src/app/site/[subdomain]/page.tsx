@@ -1,10 +1,12 @@
 import Link from "next/link";
 
-import { publicSite } from "./load";
+import { MEETING_TYPE_NAMES, meetingWhen } from "@/lib/meetings";
+import { publicNotices, publicSite } from "./load";
 
 /** The fixed-template homepage (D-066). */
 export default async function Homepage({ params }: { params: Promise<{ subdomain: string }> }) {
   const site = await publicSite((await params).subdomain);
+  const { next } = await publicNotices(site);
   const { firm } = site;
   return (
     <main className="mx-auto max-w-3xl px-6 py-10">
@@ -24,7 +26,17 @@ export default async function Homepage({ params }: { params: Promise<{ subdomain
         <h2 id="notices-heading" className="text-2xl font-semibold">
           Meeting notices
         </h2>
-        <p className="mt-2">No upcoming meetings have been noticed.</p>
+        {next ? (
+          <div className="mt-2">
+            <h3 className="text-lg font-semibold">Next meeting</h3>
+            <p className="mt-1 text-lg">
+              {MEETING_TYPE_NAMES[next.meetingType]}: {meetingWhen(next)}
+            </p>
+            <p className="whitespace-pre-line">{next.place}</p>
+          </div>
+        ) : (
+          <p className="mt-2">No upcoming meetings have been noticed.</p>
+        )}
         <Link
           href="/notices"
           className="mt-4 inline-block rounded-md bg-primary px-5 py-3 text-lg font-semibold text-primary-foreground no-underline"

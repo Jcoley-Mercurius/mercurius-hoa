@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { addBusinessDays, addDays, isBusinessDay } from "@/server/clock/calendar";
+import { addBusinessDays, addDays, isBusinessDay, localDate, localInstant } from "@/server/clock/calendar";
 import { FakeClock } from "@/server/clock/clock";
 
 const EASTERN = "America/New_York";
@@ -30,6 +30,26 @@ describe("addDays", () => {
     // 2026-11-01 is the autumn change in US Eastern: 18:30 EDT is 22:30Z, 18:30 EST is 23:30Z.
     expect(addDays(new Date("2026-10-30T22:30:00Z"), 3, EASTERN).toISOString()).toBe("2026-11-02T23:30:00.000Z");
     expect(addDays(new Date("2026-11-16T19:00:00Z"), -90, EASTERN).toISOString()).toBe("2026-08-18T18:00:00.000Z");
+  });
+});
+
+describe("localInstant", () => {
+  it.each([
+    ["an evening in EST", "2026-11-23", "18:30", EASTERN, "2026-11-23T23:30:00.000Z"],
+    ["an evening in EDT", "2026-07-15", "19:00", EASTERN, "2026-07-15T23:00:00.000Z"],
+    ["an evening in CST", "2026-11-23", "18:30", "America/Chicago", "2026-11-24T00:30:00.000Z"],
+    // 2:30 am on 8 March 2026 is skipped in US Eastern; it reads as 3:30 am EDT.
+    ["a time the spring change skips", "2026-03-08", "02:30", EASTERN, "2026-03-08T07:30:00.000Z"],
+    // 1:30 am on 1 November 2026 happens twice; it reads as the first, in EDT.
+    ["a time the autumn change repeats", "2026-11-01", "01:30", EASTERN, "2026-11-01T05:30:00.000Z"],
+  ])("%s", (_label, date, time, zone, expected) => {
+    expect(localInstant(date, time, zone).toISOString()).toBe(expected);
+  });
+
+  it("localDate reads the date back in the zone, not in UTC", () => {
+    // 00:30Z on the 24th is still the evening of the 23rd in Florida.
+    expect(localDate(new Date("2026-11-24T00:30:00Z"), EASTERN)).toBe("2026-11-23");
+    expect(localDate(new Date("2026-11-24T05:30:00Z"), EASTERN)).toBe("2026-11-24");
   });
 });
 
