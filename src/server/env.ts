@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+
 /** The local Supabase database started by `npm run db:start`. */
 export const LOCAL_DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:54422/postgres";
 
@@ -37,6 +39,13 @@ export function workspaceOrigin(): string {
   return `http://app.${domain}:${process.env.HOA_PORT || "3000"}`;
 }
 
+/** An Association's Public Site origin at its Mercurius subdomain, for links from the Workspace. */
+export function siteOrigin(subdomain: string): string {
+  const domain = hoaDomain();
+  if (servedSecurely(domain)) return `https://${subdomain}.${domain}`;
+  return `http://${subdomain}.${domain}:${process.env.HOA_PORT || "3000"}`;
+}
+
 /** Signs and encrypts the People logins' cookies and second factors. */
 export function peopleAuthSecret(): string {
   return required("PEOPLE_AUTH_SECRET", LOCAL_AUTH_SECRET);
@@ -69,4 +78,29 @@ export function mercuriusEmailDomains(): string[] {
     .split(",")
     .map((domain) => domain.trim().toLowerCase())
     .filter(Boolean);
+}
+
+/** The local Supabase stack's default JWT secret, which signs its Storage keys. */
+const LOCAL_SUPABASE_JWT_SECRET = "super-secret-jwt-token-with-at-least-32-characters-long";
+
+/**
+ * The Supabase project whose Storage holds the files (D-123). Server code calls it
+ * with the service key, and the browser uploads to it through one-time signed
+ * addresses, so it must be reachable from both.
+ */
+export function supabaseUrl(): string {
+  return required("SUPABASE_URL", "http://127.0.0.1:54421").replace(/\/+$/, "");
+}
+
+/** Storage's service key. Locally it is signed with the local stack's default secret. */
+export function supabaseServiceRoleKey(): string {
+  return required("SUPABASE_SERVICE_ROLE_KEY", localSupabaseServiceRoleKey());
+}
+
+/** A service-role key for the local Supabase stack, which accepts any key its default secret signs. */
+export function localSupabaseServiceRoleKey(): string {
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const unsigned = `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ iss: "supabase-demo", role: "service_role", exp: 4102444800 })}`;
+  const signature = createHmac("sha256", LOCAL_SUPABASE_JWT_SECRET).update(unsigned).digest("base64url");
+  return `${unsigned}.${signature}`;
 }

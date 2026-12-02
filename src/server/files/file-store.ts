@@ -1,0 +1,148 @@
+import { createHash, randomUUID } from "node:crypto";
+
+import type { Tx } from "@/server/db/database";
+import { CONTENT_TYPES, describeTypes, detectFileType, type FileType } from "./file-types";
+import { supabaseObjectStorage, type ObjectStorage } from "./object-storage";
+
+/**
+ * The file-store module (D-123). Every upload takes the same path:
+ *
+ *   1. The server hands the browser a one-time signed address in quarantine.
+ *   2. The browser PUTs the file there directly.
+ *   3. A command keeps it: the server checks its real type and size, moves it into
+ *      records under a new key, and records it in the same transaction as the
+ *      change that uses it.
+ *
+ * Nothing here deletes a kept file, and a kept file is never overwritten.
+ */
+
+/** The most any one file may be (D-123). */
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+
+export interface StoredFile {
+  id: string;
+  associationId: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+  storedAt: Date;
+}
+
+/** An upload address handed to the browser, and the id a command keeps it by. */
+export interface Upload {
+  uploadId: string;
+  url: string;
+}
+
+/** An upload a command will not keep. The message says why, for the person uploading. */
+export class FileRefused extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FileRefused";
+  }
+}
+
+export interface KeepRequest {
+  associationId: string;
+  uploadId: string;
+  /** The types this use accepts. */
+  types: readonly FileType[];
+  /** At most MAX_FILE_BYTES. */
+  maxBytes: number;
+  now: Date;
+}
+
+export interface FileStore {
+  /** A one-time address in quarantine for the browser to upload one file to. */
+  beginUpload(associationId: string): Promise<Upload>;
+  /** Checks a quarantined upload, moves it into records under a new key and records it. */
+  keep(tx: Tx, request: KeepRequest): Promise<StoredFile>;
+  /** A kept file of the transaction's Association, with its bytes, or null. */
+  read(tx: Tx, fileId: string): Promise<{ file: StoredFile; bytes: Uint8Array } | null>;
+}
+
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+export function createFileStore(storage: ObjectStorage = supabaseObjectStorage()): FileStore {
+  return {
+    async beginUpload(associationId) {
+      // The quarantine key names the Association, so an upload can only ever be
+      // kept for the Association it was begun for.
+      const uploadId = `${associationId}/${randomUUID()}`;
+      return { uploadId, url: await storage.signUpload("quarantine", uploadId) };
+    },
+
+    async keep(tx, { associationId, uploadId, types, maxBytes, now }) {
+      if (!new RegExp(`^${associationId}/${UUID}$`).test(uploadId)) {
+        throw new FileRefused("That upload doesn't belong to this Association.");
+      }
+      const bytes = await storage.read("quarantine", uploadId);
+      if (!bytes) throw new FileRefused("The upload didn't arrive, or was already used. Choose the file again.");
+      if (bytes.length === 0) throw new FileRefused("The file is empty.");
+      const limit = Math.min(maxBytes, MAX_FILE_BYTES);
+      if (bytes.length > limit) {
+        throw new FileRefused(
+          `The file is ${megabytes(bytes.length, "up")}; the most allowed is ${megabytes(limit, "down")}.`,
+        );
+      }
+      const type = detectFileType(bytes);
+      if (!type || !types.includes(type)) throw new FileRefused(`The file must be ${describeTypes(types)}.`);
+
+      const file: StoredFile = {
+        id: randomUUID(),
+        associationId,
+        contentType: CONTENT_TYPES[type],
+        sizeBytes: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        storedAt: now,
+      };
+      const storageKey = `${associationId}/${file.id}`;
+      await storage.move({ bucket: "quarantine", key: uploadId }, { bucket: "records", key: storageKey });
+      await tx.insertInto("storedFile").values({ ...file, storageKey }).execute();
+      return file;
+    },
+
+    async read(tx, fileId) {
+      if (!new RegExp(`^${UUID}$`).test(fileId)) return null;
+      const row = await tx.selectFrom("storedFile").selectAll().where("id", "=", fileId).executeTakeFirst();
+      if (!row) return null;
+      const bytes = await storage.read("records", row.storageKey);
+      if (!bytes) throw new Error(`Stored file ${row.id} is missing from records.`);
+      const file: StoredFile = {
+        id: row.id,
+        associationId: row.associationId,
+        contentType: row.contentType,
+        sizeBytes: Number(row.sizeBytes),
+        sha256: row.sha256,
+        storedAt: row.storedAt,
+      };
+      return { file, bytes };
+    },
+  };
+}
+
+/**
+ * How a kept file is served (D-123): with its recorded type, never sniffed, and
+ * downloaded rather than opened, except PDFs. An image still shows in an <img>.
+ */
+export function fileResponse(file: StoredFile, bytes: Uint8Array, { cache }: { cache: "private" | "public" }): Response {
+  const inline = file.contentType === CONTENT_TYPES.pdf;
+  return new Response(new Uint8Array(bytes), {
+    headers: {
+      "Content-Type": file.contentType,
+      "Content-Length": String(bytes.length),
+      "Content-Disposition": inline ? "inline" : "attachment",
+      "X-Content-Type-Options": "nosniff",
+      // Protected files are never cached (D-119). Public ones are rechecked on each
+      // use, so a site taken offline stops serving them at once.
+      "Cache-Control": cache === "private" ? "private, no-store" : "public, no-cache",
+      ETag: `"${file.sha256}"`,
+    },
+  });
+}
+
+/** To one decimal place, rounded so a file just over a limit never reads as equal to it. */
+function megabytes(bytes: number, rounding: "up" | "down"): string {
+  const tenths = (rounding === "up" ? Math.ceil : Math.floor)((bytes / (1024 * 1024)) * 10) / 10;
+  return `${String(tenths)} MB`;
+}

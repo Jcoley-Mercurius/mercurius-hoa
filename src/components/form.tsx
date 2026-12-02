@@ -93,3 +93,114 @@ export function SubmitButton({ children, className }: { children: React.ReactNod
     </button>
   );
 }
+
+const CONTROL = "mt-2 block w-full max-w-md rounded-md border-2 border-foreground/60 bg-white px-3 py-2 text-lg";
+
+function Labelled({
+  label,
+  hint,
+  className,
+  children,
+}: {
+  label: string;
+  hint?: React.ReactNode;
+  className?: string;
+  children: (ids: { id: string; describedBy: string | undefined }) => React.ReactNode;
+}) {
+  const id = useId();
+  const hintId = `${id}-hint`;
+  return (
+    <div className={cn("mb-5", className)}>
+      <label htmlFor={id} className="block font-semibold">
+        {label}
+      </label>
+      {hint && (
+        <p id={hintId} className="mt-1 max-w-prose text-muted-foreground">
+          {hint}
+        </p>
+      )}
+      {children({ id, describedBy: hint ? hintId : undefined })}
+    </div>
+  );
+}
+
+export function TextAreaField({
+  label,
+  hint,
+  className,
+  ...textarea
+}: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { label: string; hint?: React.ReactNode }) {
+  return (
+    <Labelled label={label} hint={hint} className={className}>
+      {({ id, describedBy }) => (
+        <textarea id={id} aria-describedby={describedBy} rows={4} className={cn(CONTROL, "max-w-xl")} {...textarea} />
+      )}
+    </Labelled>
+  );
+}
+
+export function SelectField({
+  label,
+  hint,
+  className,
+  options,
+  ...select
+}: React.ComponentProps<"select"> & {
+  label: string;
+  hint?: React.ReactNode;
+  options: readonly { value: string; label: string }[];
+}) {
+  return (
+    <Labelled label={label} hint={hint} className={className}>
+      {({ id, describedBy }) => (
+        <select id={id} aria-describedby={describedBy} className={CONTROL} {...select}>
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      )}
+    </Labelled>
+  );
+}
+
+export function CheckboxField({
+  label,
+  hint,
+  className,
+  ...input
+}: Omit<React.InputHTMLAttributes<HTMLInputElement>, "type"> & { label: string; hint?: React.ReactNode }) {
+  const id = useId();
+  const hintId = `${id}-hint`;
+  return (
+    <div className={cn("mb-5 flex items-start gap-3", className)}>
+      <input
+        id={id}
+        type="checkbox"
+        aria-describedby={hint ? hintId : undefined}
+        className="mt-1 size-6 shrink-0 accent-primary"
+        {...input}
+      />
+      <div>
+        <label htmlFor={id} className="font-semibold">
+          {label}
+        </label>
+        {hint && (
+          <p id={hintId} className="mt-1 max-w-prose text-muted-foreground">
+            {hint}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A quiet confirmation after a save, announced to screen readers. */
+export function SavedStatus({ message }: { message: string | null | undefined }) {
+  return (
+    <p role="status" className="mt-3 min-h-6 font-semibold text-success">
+      {message}
+    </p>
+  );
+}

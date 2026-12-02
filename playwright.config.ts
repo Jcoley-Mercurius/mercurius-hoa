@@ -1,5 +1,6 @@
 import { defineConfig } from "@playwright/test";
 
+import { localSupabaseServiceRoleKey } from "./src/server/env";
 import { E2E_PORT } from "./tests/e2e/addresses";
 
 // Invitation links made in the test process point at the test server.
@@ -33,6 +34,9 @@ export default defineConfig({
       PEOPLE_AUTH_SECRET: "end-to-end-test-secret-not-for-any-deployment",
       // The test server has no Resend key; it logs any e-mail it would send.
       HOA_ALLOW_UNSENT_EMAIL: "1",
+      // The local stack's Storage (`npm run db:start`).
+      SUPABASE_URL: "http://127.0.0.1:54421",
+      SUPABASE_SERVICE_ROLE_KEY: localSupabaseServiceRoleKey(),
     },
   },
 });

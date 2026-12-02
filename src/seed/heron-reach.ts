@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
 import { TZDate } from "@date-fns/tz";
 
 import {
@@ -5,13 +8,14 @@ import {
   editAssociationRecord,
   launchSite,
   recordBudget,
+  setHomepagePhoto,
 } from "@/server/associations/commands";
-import { randomUUID } from "node:crypto";
 
 import { addDays } from "@/server/clock/calendar";
 import type { FakeClock } from "@/server/clock/clock";
 import { createCommandRunner, type Actor } from "@/server/commands/command";
 import type { Database } from "@/server/db/database";
+import { createFileStore, type FileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
 
@@ -73,6 +77,12 @@ export const HERON_REACH = {
   homepageDescription:
     "Heron Reach is a community of 120 homes around two lakes in Lee County. " +
     "This website carries the Association's meeting notices and, for parcel owners, its official documents.",
+  /** An illustration, not a photograph: Heron Reach is fictional. */
+  homepagePhoto: {
+    file: new URL("./files/heron-reach-homepage.jpg", import.meta.url),
+    contentType: "image/jpeg",
+    altText: "Illustration of a heron standing in the lake at sunrise, with homes and palms along the far shore.",
+  },
 } as const;
 
 /** The story's milestones, in days from R. */
@@ -93,10 +103,13 @@ export async function seedHeronReach({
   resetMoment,
   subdomain = HERON_REACH_SUBDOMAIN,
   presenter,
+  files = createFileStore(),
 }: {
   database: Database;
   clock: FakeClock;
   resetMoment: Date;
+  /** Where the seed's files go: the configured Storage unless given. */
+  files?: FileStore;
   /** Further demo Associations each take their own subdomain (D-150). */
   subdomain?: string;
   presenter?: Presenter;
@@ -104,7 +117,7 @@ export async function seedHeronReach({
   // The seed e-mails nobody: every message it sends stays in memory, and its
   // copy is kept like any other (D-151).
   const mailer = new MemoryTransport();
-  const run = createCommandRunner({ database, clock, mailer });
+  const run = createCommandRunner({ database, clock, mailer, files });
   const at = (days: number) => clock.set(relativeToR(resetMoment, days));
   const year = new TZDate(resetMoment, HERON_REACH_TIME_ZONE).getFullYear();
 
@@ -134,10 +147,20 @@ export async function seedHeronReach({
       ...HERON_REACH.firm,
       homepageDescription: HERON_REACH.homepageDescription,
       membersMeetingNoticeDays: 14,
-      bylawsSetOwnNoticeRule: false,
+      membersMeetingBylawsOwnRule: false,
+      boardMeetingBylawsOwnRule: false,
       websiteNoticeRuleAdoptedOn: null,
+      financialReportBylawsDate: null,
       longerRetentionYears: null,
     },
+  });
+  // Uploaded the way the browser does it: to a one-time address, then kept.
+  const upload = await files.beginUpload(associationId);
+  await putUpload(upload.url, await readFile(HERON_REACH.homepagePhoto.file), HERON_REACH.homepagePhoto.contentType);
+  await run(setHomepagePhoto, DANA_WHITFIELD, {
+    associationId,
+    uploadId: upload.uploadId,
+    altText: HERON_REACH.homepagePhoto.altText,
   });
   await run(recordBudget, DANA_WHITFIELD, {
     associationId,
@@ -164,6 +187,12 @@ export async function seedHeronReach({
   }
 
   return { associationId, presenterId };
+}
+
+/** Sends a file to a one-time upload address, as the browser does. */
+export async function putUpload(url: string, bytes: Uint8Array, contentType: string): Promise<void> {
+  const response = await fetch(url, { method: "PUT", headers: { "Content-Type": contentType }, body: new Uint8Array(bytes) });
+  if (!response.ok) throw new Error(`The upload failed (${response.status}): ${await response.text()}`);
 }
 
 /** Invites the presenter as Morgan Reyes would and accepts on their behalf with their chosen password. */
