@@ -112,7 +112,9 @@ port = 54424
 # sender_name = "Admin"
 
 [storage]
-enabled = false
+# Files live in private buckets behind the file-store module (D-123). The buckets
+# themselves are made by a migration, so deployed projects get them too.
+enabled = true
 # The maximum file size allowed (e.g. "5MB", "500KB").
 file_size_limit = "50MiB"
 

@@ -13,6 +13,7 @@
   --color-notice-foreground: hsl(30 60% 14%);
   --color-problem: hsl(0 70% 32%);
   --color-problem-background: hsl(0 80% 97%);
+  --color-success: hsl(145 60% 24%);
 }
 
 @layer base {

@@ -20,14 +20,33 @@ export interface AssociationRecord {
   firmEmail: string | null;
   homepageDescription: string | null;
   membersMeetingNoticeDays: number;
-  bylawsSetOwnNoticeRule: boolean;
+  membersMeetingBylawsOwnRule: boolean;
+  boardMeetingBylawsOwnRule: boolean;
+  boardMeetingBylawsRuleSummary: string | null;
   websiteNoticeRuleAdoptedOn: string | null;
+  /** The bylaws' annual financial-report date, or null for 90 days after the fiscal year (D-094). */
+  financialReportBylawsDate: { month: number; day: number } | null;
   longerRetentionYears: number | null;
-  /** The latest budget recorded for each fiscal year, newest year first. */
-  budgets: { fiscalYear: number; amountCents: number }[];
+  /** The homepage photo, or null (D-066). */
+  homepagePhoto: { fileId: string; altText: string } | null;
+  /** Each fiscal year's budget, newest year first: the latest figure, then earlier ones, newest first. */
+  budgets: BudgetYear[];
+  /** Parcels on the Roster, or null while there is no Roster (ticket 11 adds it; D-070). */
+  rosterParcelCount: number | null;
   siteStatus: SiteStatus;
   /** The Previous website recorded at the latest launch: an address, "none", or null if not recorded. */
   previousWebsite: string | null;
+}
+
+export interface BudgetFigure {
+  amountCents: number;
+  recordedAt: Date;
+}
+
+export interface BudgetYear extends BudgetFigure {
+  fiscalYear: number;
+  /** Figures recorded for the year before the current one, newest first. */
+  earlier: BudgetFigure[];
 }
 
 export async function getAssociationRecord(
@@ -37,16 +56,29 @@ export async function getAssociationRecord(
   return database.inAssociation(associationId, async (tx) => {
     const row = await tx.selectFrom("association").selectAll().where("id", "=", associationId).executeTakeFirst();
     if (!row) return null;
+    const {
+      financialReportBylawsMonth: month,
+      financialReportBylawsDay: day,
+      homepagePhotoFileId: fileId,
+      homepagePhotoAltText: altText,
+      ...fields
+    } = row;
 
     const budgetRows = await tx
       .selectFrom("associationBudget")
-      .select(["fiscalYear", "amountCents"])
-      .distinctOn("fiscalYear")
+      .select(["fiscalYear", "amountCents", "recordedAt"])
       .where("associationId", "=", associationId)
       .orderBy("fiscalYear", "desc")
       .orderBy("recordedAt", "desc")
       .orderBy("sequence", "desc")
       .execute();
+    const budgets: BudgetYear[] = [];
+    for (const budget of budgetRows) {
+      const figure = { amountCents: Number(budget.amountCents), recordedAt: budget.recordedAt };
+      const year = budgets.at(-1);
+      if (year?.fiscalYear === budget.fiscalYear) year.earlier.push(figure);
+      else budgets.push({ fiscalYear: budget.fiscalYear, ...figure, earlier: [] });
+    }
 
     const launch = await tx
       .selectFrom("siteStatusEvent")
@@ -59,8 +91,11 @@ export async function getAssociationRecord(
       .executeTakeFirst();
 
     return {
-      ...row,
-      budgets: budgetRows.map((b) => ({ fiscalYear: b.fiscalYear, amountCents: Number(b.amountCents) })),
+      ...fields,
+      financialReportBylawsDate: month !== null && day !== null ? { month, day } : null,
+      homepagePhoto: fileId && altText ? { fileId, altText } : null,
+      budgets,
+      rosterParcelCount: null,
       siteStatus: await siteStatus(tx, associationId),
       previousWebsite: launch?.previousWebsite ?? null,
     };

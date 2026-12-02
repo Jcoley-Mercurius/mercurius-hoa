@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { requireManagerOf } from "../../session";
 import { SignOutButton } from "../../sign-out-button";
+import { WorkspaceNav } from "./nav";
 
 type Props = { params: Promise<{ associationId: string }>; children: React.ReactNode };
 
@@ -44,6 +45,7 @@ export default async function AssociationLayout({ params, children }: Props) {
             <SignOutButton />
           </div>
         </div>
+        <WorkspaceNav associationId={association.id} />
       </header>
       {children}
     </>

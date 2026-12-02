@@ -1,6 +1,7 @@
 import type { Clock } from "@/server/clock/clock";
 import type { Database, Tx } from "@/server/db/database";
 import type { Json } from "@/server/db/schema.generated";
+import type { FileStore, KeepRequest, StoredFile } from "@/server/files/file-store";
 import { deliverEmails, recordEmail, type EmailToSend, type PendingEmail } from "@/server/mail/outbox";
 import type { MailTransport } from "@/server/mail/transport";
 
@@ -32,6 +33,11 @@ export interface CommandContext {
   associationId: string;
   /** Records an e-mail from this Association; it is sent once the command commits. */
   sendEmail(email: EmailToSend): Promise<void>;
+  /**
+   * Keeps an upload for this Association: checks it, moves it into records and
+   * records it in this transaction. Throws FileRefused if it can't be kept.
+   */
+  keepUpload(request: Omit<KeepRequest, "associationId" | "now">): Promise<StoredFile>;
 }
 
 export interface CommandResult<Output> {
@@ -74,11 +80,14 @@ export function createCommandRunner({
   database,
   clock,
   mailer,
+  files,
 }: {
   database: Database;
   clock: Clock;
   /** Where e-mail goes. A runner without one refuses any command that sends e-mail. */
   mailer?: MailTransport;
+  /** Where uploads are kept. A runner without one refuses any command that keeps a file. */
+  files?: FileStore;
 }): RunCommand {
   return async (command, actor, input) => {
     if (!command.actors.includes(actor.kind)) {
@@ -104,7 +113,15 @@ export function createCommandRunner({
         if (message) pending.push(message);
       };
 
-      const { output, audit } = await command.execute({ tx, actor, now, associationId, sendEmail }, input);
+      const keepUpload = async (request: Omit<KeepRequest, "associationId" | "now">) => {
+        if (!files) throw new Error(`${command.name} keeps a file, but this command runner has no file store.`);
+        return files.keep(tx, { ...request, associationId, now });
+      };
+
+      const { output, audit } = await command.execute(
+        { tx, actor, now, associationId, sendEmail, keepUpload },
+        input,
+      );
       await tx
         .insertInto("auditLog")
         .values({

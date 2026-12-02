@@ -4,6 +4,7 @@ import { createAssociation } from "@/server/associations/commands";
 import type { Clock } from "@/server/clock/clock";
 import { createCommandRunner, type Actor, type RunCommand } from "@/server/commands/command";
 import type { Database } from "@/server/db/database";
+import type { FileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
 import type { AcceptanceServices } from "@/server/people/accept";
 import { createPeopleAuth } from "@/server/people/auth";
@@ -73,4 +74,20 @@ export async function invitedManager(
     newLogin: { name, camLicenceNumber: "CAM 12345", password: PASSWORD },
   });
   return { kind: "manager", id, name, email };
+}
+
+/**
+ * Uploads bytes the way the browser does: to a one-time address in quarantine.
+ * Returns the upload id a command keeps it by.
+ */
+export async function upload(
+  files: FileStore,
+  associationId: string,
+  bytes: Uint8Array,
+  contentType = "application/octet-stream",
+): Promise<string> {
+  const { uploadId, url } = await files.beginUpload(associationId);
+  const response = await fetch(url, { method: "PUT", headers: { "Content-Type": contentType }, body: new Uint8Array(bytes) });
+  if (!response.ok) throw new Error(`The upload failed (${response.status}): ${await response.text()}`);
+  return uploadId;
 }

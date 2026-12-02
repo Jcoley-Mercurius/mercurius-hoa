@@ -61,7 +61,12 @@ describe("create Association", () => {
       displayName: null,
       fiscalYearStartMonth: 1,
       membersMeetingNoticeDays: 14,
-      bylawsSetOwnNoticeRule: false,
+      membersMeetingBylawsOwnRule: false,
+      boardMeetingBylawsOwnRule: false,
+      boardMeetingBylawsRuleSummary: null,
+      financialReportBylawsDate: null,
+      homepagePhoto: null,
+      rosterParcelCount: null,
       websiteNoticeRuleAdoptedOn: null,
       siteStatus: "not_launched",
       budgets: [],
@@ -157,14 +162,28 @@ describe("edit the Association record", () => {
   });
 
   it("keeps every budget figure and reads the latest per fiscal year", async () => {
+    clock.set(new Date("2026-11-16T15:00:00Z"));
     const { associationId, manager } = await managed();
     await run(recordBudget, manager, { associationId, fiscalYear: 2026, amountCents: 400_000_00 });
     await run(recordBudget, manager, { associationId, fiscalYear: 2026, amountCents: 412_000_00 });
     await run(recordBudget, manager, { associationId, fiscalYear: 2025, amountCents: 398_500_00 });
 
-    expect((await getAssociationRecord(database, associationId))?.budgets).toEqual([
-      { fiscalYear: 2026, amountCents: 412_000_00 },
-      { fiscalYear: 2025, amountCents: 398_500_00 },
+    clock.set(new Date("2026-11-17T15:00:00Z"));
+    await run(recordBudget, manager, { associationId, fiscalYear: 2026, amountCents: 415_000_00 });
+
+    // The latest figure per year, newest year first, with the earlier figures kept.
+    const budgets = (await getAssociationRecord(database, associationId))?.budgets;
+    expect(budgets).toEqual([
+      {
+        fiscalYear: 2026,
+        amountCents: 415_000_00,
+        recordedAt: new Date("2026-11-17T15:00:00Z"),
+        earlier: [
+          { amountCents: 412_000_00, recordedAt: new Date("2026-11-16T15:00:00Z") },
+          { amountCents: 400_000_00, recordedAt: new Date("2026-11-16T15:00:00Z") },
+        ],
+      },
+      { fiscalYear: 2025, amountCents: 398_500_00, recordedAt: new Date("2026-11-16T15:00:00Z"), earlier: [] },
     ]);
     const budgetEntries = (await listAuditEntries(database, associationId)).filter(
       (entry) => entry.command === "association.record_budget",
@@ -173,6 +192,7 @@ describe("edit the Association record", () => {
       { fiscalYear: 2026, amountCents: 400_000_00, previousAmountCents: null },
       { fiscalYear: 2026, amountCents: 412_000_00, previousAmountCents: 400_000_00 },
       { fiscalYear: 2025, amountCents: 398_500_00, previousAmountCents: null },
+      { fiscalYear: 2026, amountCents: 415_000_00, previousAmountCents: 412_000_00 },
     ]);
   });
 });
@@ -191,6 +211,7 @@ describe("launch and the Public Site", () => {
     expect(await loadPublicSite(database, subdomain)).toEqual({
       displayName: "Test Lakes",
       description: "A test community.",
+      photo: null,
       demo: false,
       firm: { name: "Test Management", address: null, phone: "(239) 555-0100", email: null },
     });
@@ -206,7 +227,7 @@ describe("launch and the Public Site", () => {
   it("refuses launch until the homepage fields are filled", async () => {
     const { associationId, manager } = await managed();
     await expect(run(launchSite, manager, { associationId, authorisingDirector: "Pat Director" })).rejects.toThrow(
-      /the display name, the Management Firm's name, a Management Firm telephone or e-mail/,
+      /the name on the website, the Management Firm's name, a Management Firm telephone or e-mail/,
     );
   });
 

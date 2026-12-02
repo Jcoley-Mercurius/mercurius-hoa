@@ -1,0 +1,174 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+
+import { formatInstant } from "@/lib/format";
+import { formatDollars } from "@/lib/money";
+import { fiscalYearMonths, fiscalYearOf } from "@/server/associations/fiscal-year";
+import { parcelCountNotes } from "@/server/associations/parcel-count";
+import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
+import { peopleServices } from "@/server/people/runtime";
+import { requireManagerOf } from "../../../session";
+import { ChangeHistory } from "../change-history";
+import {
+  BudgetForm,
+  FiscalYearForm,
+  NamesForm,
+  NoticeSettingsForm,
+  ParcelsForm,
+  PlaceForm,
+  RecordsSettingsForm,
+} from "../record-forms";
+
+type Props = { params: Promise<{ associationId: string }> };
+
+export const metadata: Metadata = { title: "Association record" };
+
+/** The Association record (D-069, D-070, D-079, D-089, D-094). */
+export default async function AssociationRecordPage({ params }: Props) {
+  const { associationId } = await params;
+  await requireManagerOf(associationId);
+  const { database, clock } = peopleServices();
+  const record = await getAssociationRecord(database, associationId);
+  if (!record) notFound();
+  const history = (await listAuditEntries(database, associationId))
+    .filter((entry) => entry.command.startsWith("association."))
+    .reverse()
+    .slice(0, 15);
+
+  const currentYear = fiscalYearOf(clock.now(), record.fiscalYearStartMonth, record.timeZone);
+  const years = [...new Set([currentYear + 1, currentYear, currentYear - 1, currentYear - 2, ...record.budgets.map((b) => b.fiscalYear)])]
+    .sort((a, b) => b - a)
+    .map((year) => ({ value: String(year), label: `${year} (${fiscalYearMonths(year, record.fiscalYearStartMonth)})` }));
+  const notes = parcelCountNotes({ declared: record.declaredParcelCount, onRoster: record.rosterParcelCount });
+
+  return (
+    <main className="mx-auto max-w-5xl px-6 py-10">
+      <h1 className="text-3xl font-semibold">Association record</h1>
+      <p className="mt-4 max-w-prose">
+        The facts deadlines and checks are worked out from. Each part saves on its own, and every change is recorded
+        with who made it and when. The homepage&apos;s name, photo, description and Management Firm contact are on the{" "}
+        <Link href={`/associations/${associationId}/homepage`}>Homepage</Link> screen.
+      </p>
+
+      <Section id="names" title="Legal name">
+        <NamesForm associationId={associationId} legalName={record.legalName} />
+      </Section>
+
+      <Section id="place" title="County and time zone">
+        <PlaceForm associationId={associationId} county={record.county} timeZone={record.timeZone} />
+      </Section>
+
+      <Section id="fiscal" title="Fiscal year and budget">
+        <FiscalYearForm associationId={associationId} startMonth={record.fiscalYearStartMonth} />
+        <h3 className="mt-6 text-xl font-semibold">Annual budget, including reserves</h3>
+        {record.budgets.length === 0 ? (
+          <p className="mt-2">No budget recorded yet.</p>
+        ) : (
+          <table className="mt-3 w-full max-w-3xl border-collapse text-left">
+            <caption className="sr-only">Annual budget by fiscal year, newest first</caption>
+            <thead>
+              <tr className="border-b-2 border-foreground/60">
+                <th scope="col" className="py-2 pr-4">Fiscal year</th>
+                <th scope="col" className="py-2 pr-4">Budget</th>
+                <th scope="col" className="py-2">Recorded</th>
+              </tr>
+            </thead>
+            <tbody>
+              {record.budgets.map((budget) => (
+                <tr key={budget.fiscalYear} className="border-b border-border align-top">
+                  <th scope="row" className="py-2 pr-4 font-normal">
+                    {budget.fiscalYear}
+                    <span className="block text-muted-foreground">
+                      {fiscalYearMonths(budget.fiscalYear, record.fiscalYearStartMonth)}
+                    </span>
+                  </th>
+                  <td className="py-2 pr-4 font-semibold">{formatDollars(budget.amountCents)}</td>
+                  <td className="py-2">
+                    {formatInstant(budget.recordedAt, record.timeZone)}
+                    {budget.earlier.length > 0 && (
+                      <details className="mt-1">
+                        <summary className="cursor-pointer underline underline-offset-4">
+                          Earlier figures ({budget.earlier.length})
+                        </summary>
+                        <ul className="mt-1 text-muted-foreground">
+                          {budget.earlier.map((figure, i) => (
+                            <li key={i}>
+                              {formatDollars(figure.amountCents)}, recorded {formatInstant(figure.recordedAt, record.timeZone)}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <div className="mt-6">
+          <BudgetForm associationId={associationId} years={years} defaultYear={currentYear} />
+        </div>
+      </Section>
+
+      <Section id="parcels" title="Parcels">
+        <dl className="mb-4 grid max-w-md grid-cols-[auto_1fr] gap-x-6 gap-y-1">
+          <dt className="font-semibold">Declared</dt>
+          <dd>{record.declaredParcelCount ?? "Not entered"}</dd>
+          <dt className="font-semibold">On the Roster</dt>
+          <dd>{record.rosterParcelCount ?? "No Roster yet"}</dd>
+        </dl>
+        {notes.map((note) =>
+          note.kind === "roster_differs" ? (
+            <p key={note.kind} className="mb-4 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
+              <strong>The counts differ.</strong> The Roster has {note.onRoster} parcels; the declared count is{" "}
+              {note.declared}. Check the Roster or the declared count. Nothing is held up meanwhile.
+            </p>
+          ) : (
+            <p key={note.kind} className="mb-4 max-w-prose rounded-md border-2 border-border p-4">
+              With fewer than 100 parcels, the website is voluntary for this Association (§ 720.303(4)(b)1). Everything
+              works the same.
+            </p>
+          ),
+        )}
+        <ParcelsForm associationId={associationId} declared={record.declaredParcelCount} />
+      </Section>
+
+      <Section id="notices" title="Notice settings">
+        <NoticeSettingsForm
+          associationId={associationId}
+          settings={{
+            membersMeetingNoticeDays: record.membersMeetingNoticeDays,
+            membersMeetingBylawsOwnRule: record.membersMeetingBylawsOwnRule,
+            boardMeetingBylawsOwnRule: record.boardMeetingBylawsOwnRule,
+            boardMeetingBylawsRuleSummary: record.boardMeetingBylawsRuleSummary,
+            websiteNoticeRuleAdoptedOn: record.websiteNoticeRuleAdoptedOn,
+          }}
+        />
+      </Section>
+
+      <Section id="records" title="Records">
+        <RecordsSettingsForm
+          associationId={associationId}
+          financialReportBylawsDate={record.financialReportBylawsDate}
+          longerRetentionYears={record.longerRetentionYears}
+        />
+      </Section>
+
+      <Section id="history" title="Recent changes">
+        <ChangeHistory entries={history} timeZone={record.timeZone} />
+      </Section>
+    </main>
+  );
+}
+
+function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
+  return (
+    <section aria-labelledby={`${id}-heading`} className="mt-12 border-t border-border pt-8">
+      <h2 id={`${id}-heading`} className="mb-4 text-2xl font-semibold">
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}

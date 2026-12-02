@@ -5,6 +5,7 @@ import { cookies, headers } from "next/headers";
 import { systemClock } from "@/server/clock/clock";
 import { createCommandRunner } from "@/server/commands/command";
 import { getDatabase } from "@/server/db/database";
+import { getFileStore } from "@/server/files/runtime";
 import { defaultTransport } from "@/server/mail/transport";
 import type { AcceptanceServices } from "./accept";
 import { createPeopleAuth } from "./auth";
@@ -25,7 +26,7 @@ export function peopleServices(): AcceptanceServices {
       clock,
       auth: createPeopleAuth({ database, mailer, clock }),
       throttle: createThrottle({ database, clock }),
-      run: createCommandRunner({ database, clock, mailer }),
+      run: createCommandRunner({ database, clock, mailer, files: getFileStore() }),
     };
   }
   return globalForPeople.__hoaPeople;

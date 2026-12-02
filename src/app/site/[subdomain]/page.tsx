@@ -9,6 +9,15 @@ export default async function Homepage({ params }: { params: Promise<{ subdomain
   return (
     <main className="mx-auto max-w-3xl px-6 py-10">
       <h1 className="text-4xl font-semibold">{site.displayName}</h1>
+      {site.photo && (
+        // A plain <img>: the photo is served by this site's own route, which checks it is live.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={`/photo/${site.photo.fileId}`}
+          alt={site.photo.altText}
+          className="mt-6 aspect-[16/9] w-full rounded-lg object-cover"
+        />
+      )}
       {site.description && <p className="mt-4 max-w-prose text-lg">{site.description}</p>}
 
       <section aria-labelledby="notices-heading" className="mt-10 rounded-lg border-2 border-primary p-6">

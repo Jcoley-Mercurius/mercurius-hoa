@@ -3,10 +3,11 @@ import { afterAll, describe, expect, it } from "vitest";
 import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
-import { loadPublicSite } from "@/server/site/public-site";
+import { createFileStore } from "@/server/files/file-store";
+import { loadPublicPhoto, loadPublicSite } from "@/server/site/public-site";
 import { managedAssociations } from "@/server/people/invitations";
 import { signIn } from "@/server/people/sign-in";
-import { DANA_WHITFIELD, DANA_WHITFIELD_EMAIL, MORGAN_REYES, seedHeronReach } from "@/seed/heron-reach";
+import { DANA_WHITFIELD, DANA_WHITFIELD_EMAIL, HERON_REACH, MORGAN_REYES, seedHeronReach } from "@/seed/heron-reach";
 import { PASSWORD, testServices, uniqueEmail, uniqueSubdomain } from "./support";
 
 const database = createDatabase();
@@ -36,9 +37,13 @@ describe("Heron Reach seed", () => {
       firmName: "Bayline Community Management",
       firmEmail: "office@bayline.example.com",
       membersMeetingNoticeDays: 14,
-      bylawsSetOwnNoticeRule: false,
+      membersMeetingBylawsOwnRule: false,
+      boardMeetingBylawsOwnRule: false,
       websiteNoticeRuleAdoptedOn: null,
+      financialReportBylawsDate: null,
       longerRetentionYears: null,
+      homepageDescription: HERON_REACH.homepageDescription,
+      homepagePhoto: { altText: HERON_REACH.homepagePhoto.altText },
       subdomain,
       demo: true,
       siteStatus: "live",
@@ -51,13 +56,27 @@ describe("Heron Reach seed", () => {
       ["association.create", MORGAN_REYES.name, "2026-07-19T18:00:00.000Z"],
       ["demo.add_fictional_manager", MORGAN_REYES.name, "2026-07-19T18:00:00.000Z"],
       ["association.edit_record", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
+      ["association.set_homepage_photo", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
       ["association.record_budget", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
       ["association.record_budget", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
       ["association.launch", DANA_WHITFIELD.name, "2026-08-18T18:00:00.000Z"],
     ]);
     expect(audit.at(-1)?.detail).toEqual({ authorisingDirector: "Marjorie Keane", previousWebsite: "none" });
 
-    expect(await loadPublicSite(database, subdomain)).toMatchObject({ displayName: "Heron Reach", demo: true });
+    // The homepage's two-sentence description and photo, set through the Manager's commands.
+    const site = await loadPublicSite(database, subdomain);
+    expect(site).toMatchObject({
+      displayName: "Heron Reach",
+      description: HERON_REACH.homepageDescription,
+      photo: { altText: HERON_REACH.homepagePhoto.altText },
+      demo: true,
+    });
+    const photo = await loadPublicPhoto(database, createFileStore(), subdomain, site!.photo!.fileId);
+    expect(photo?.file.contentType).toBe("image/jpeg");
+    const description = audit.find((e) => e.command === "association.edit_record")?.detail as {
+      changes: { homepageDescription: { to: string } };
+    };
+    expect(description.changes.homepageDescription.to).toBe(HERON_REACH.homepageDescription);
   });
 
   it("makes Dana Whitfield the Manager actor, who can't sign in", async () => {

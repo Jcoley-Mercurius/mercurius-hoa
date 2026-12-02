@@ -6,7 +6,10 @@ import { subdomainProblem } from "@/lib/routing/address";
 import { CommandRefused, defineCommand } from "@/server/commands/command";
 import type { Tx } from "@/server/db/database";
 import type { Json } from "@/server/db/schema.generated";
-import { defaultTimeZone, floridaCounty } from "./florida-counties";
+import { FileRefused } from "@/server/files/file-store";
+import { MAX_PHOTO_BYTES, PHOTO_TYPES } from "@/server/files/file-types";
+import { defaultTimeZone, floridaCounty, type FloridaCounty } from "./florida-counties";
+import { monthName } from "./fiscal-year";
 import { siteStatus } from "./site-status";
 
 /**
@@ -75,6 +78,7 @@ async function subdomainTaken(tx: Tx, subdomain: string): Promise<boolean> {
 export interface AssociationRecordChanges {
   legalName?: string;
   displayName?: string | null;
+  /** Changing the county without giving a time zone sets the county's default one. */
   county?: string;
   timeZone?: string;
   fiscalYearStartMonth?: number;
@@ -86,11 +90,17 @@ export interface AssociationRecordChanges {
   homepageDescription?: string | null;
   /** The bylaws' Members' Meeting notice period in days (L-12). */
   membersMeetingNoticeDays?: number;
-  /** Whether the bylaws set their own notice rule (L-15). */
-  bylawsSetOwnNoticeRule?: boolean;
+  /** Whether the bylaws set their own Members' Meeting notice rule (L-15). */
+  membersMeetingBylawsOwnRule?: boolean;
+  /** Whether the bylaws set their own Board Meeting notice rule (D-079). Needs a summary while on. */
+  boardMeetingBylawsOwnRule?: boolean;
+  /** That rule in brief; it replaces the statutory lines on the notice checklist (D-079). */
+  boardMeetingBylawsRuleSummary?: string | null;
   /** When the § 720.303(2)(c)1 website-notice rule was adopted, as YYYY-MM-DD, or null if not (L-5). */
   websiteNoticeRuleAdoptedOn?: string | null;
-  /** A retention period longer than 7 years, if the Association keeps one (D-089). */
+  /** The bylaws' annual financial-report date, or null for 90 days after the fiscal year (D-094). */
+  financialReportBylawsDate?: { month: number; day: number } | null;
+  /** The governing documents' longer retention period, over 7 years, or null (D-089). */
   longerRetentionYears?: number | null;
 }
 
@@ -110,6 +120,28 @@ export const editAssociationRecord = defineCommand<
     if (!current) throw new CommandRefused(this.name, "There is no such Association.");
 
     const next = normalise(this.name, changes);
+    if (next.county !== undefined && changes.timeZone === undefined && next.county !== current.county) {
+      next.timeZone = defaultTimeZone(next.county);
+    }
+    const boardRule = next.boardMeetingBylawsOwnRule ?? current.boardMeetingBylawsOwnRule;
+    if (boardRule) {
+      const summary = next.boardMeetingBylawsRuleSummary !== undefined
+        ? next.boardMeetingBylawsRuleSummary
+        : current.boardMeetingBylawsRuleSummary;
+      if (!summary) {
+        throw new CommandRefused(this.name, "Summarise the bylaws' Board Meeting notice rule.");
+      }
+    } else if (next.boardMeetingBylawsRuleSummary !== undefined || current.boardMeetingBylawsRuleSummary !== null) {
+      // The summary means something only while the bylaws' own rule applies.
+      next.boardMeetingBylawsRuleSummary = null;
+    }
+
+    // A live homepage keeps the fields launch required, or the Public Site would vanish (D-071).
+    const missing = missingHomepageFields({ ...current, ...next });
+    if (missing.length > 0 && (await siteStatus(tx, associationId)) === "live") {
+      throw new CommandRefused(this.name, `The live homepage needs ${missing.join(", ")}.`);
+    }
+
     const changed: Record<string, Json> = {};
     for (const [field, value] of Object.entries(next) as [keyof typeof next, Json][]) {
       const before = current[field] as Json;
@@ -128,7 +160,7 @@ function normalise(command: string, changes: AssociationRecordChanges) {
   const out: Partial<{
     legalName: string;
     displayName: string | null;
-    county: string;
+    county: FloridaCounty;
     timeZone: string;
     fiscalYearStartMonth: number;
     declaredParcelCount: number | null;
@@ -138,8 +170,12 @@ function normalise(command: string, changes: AssociationRecordChanges) {
     firmEmail: string | null;
     homepageDescription: string | null;
     membersMeetingNoticeDays: number;
-    bylawsSetOwnNoticeRule: boolean;
+    membersMeetingBylawsOwnRule: boolean;
+    boardMeetingBylawsOwnRule: boolean;
+    boardMeetingBylawsRuleSummary: string | null;
     websiteNoticeRuleAdoptedOn: string | null;
+    financialReportBylawsMonth: number | null;
+    financialReportBylawsDay: number | null;
     longerRetentionYears: number | null;
   }> = {};
 
@@ -164,7 +200,14 @@ function normalise(command: string, changes: AssociationRecordChanges) {
         ? null
         : wholeNumber(command, "The declared parcel count", changes.declaredParcelCount, 0);
   }
-  for (const field of ["displayName", "firmName", "firmAddress", "firmPhone", "homepageDescription"] as const) {
+  for (const field of [
+    "displayName",
+    "firmName",
+    "firmAddress",
+    "firmPhone",
+    "homepageDescription",
+    "boardMeetingBylawsRuleSummary",
+  ] as const) {
     if (changes[field] !== undefined) out[field] = optionalText(changes[field]);
   }
   if (changes.firmEmail !== undefined) {
@@ -182,12 +225,34 @@ function normalise(command: string, changes: AssociationRecordChanges) {
       1,
     );
   }
-  if (changes.bylawsSetOwnNoticeRule !== undefined) out.bylawsSetOwnNoticeRule = changes.bylawsSetOwnNoticeRule;
+  if (changes.membersMeetingBylawsOwnRule !== undefined) {
+    out.membersMeetingBylawsOwnRule = changes.membersMeetingBylawsOwnRule;
+  }
+  if (changes.boardMeetingBylawsOwnRule !== undefined) out.boardMeetingBylawsOwnRule = changes.boardMeetingBylawsOwnRule;
   if (changes.websiteNoticeRuleAdoptedOn !== undefined) {
+    if (changes.websiteNoticeRuleAdoptedOn?.trim() === "") {
+      throw new CommandRefused(command, "Enter the date the (2)(c)1 rule was adopted.");
+    }
     if (changes.websiteNoticeRuleAdoptedOn !== null && !isCalendarDate(changes.websiteNoticeRuleAdoptedOn)) {
       throw new CommandRefused(command, "The (2)(c)1 adoption date must be a date such as 2026-03-14.");
     }
     out.websiteNoticeRuleAdoptedOn = changes.websiteNoticeRuleAdoptedOn;
+  }
+  if (changes.financialReportBylawsDate !== undefined) {
+    const date = changes.financialReportBylawsDate;
+    if (date === null) {
+      out.financialReportBylawsMonth = null;
+      out.financialReportBylawsDay = null;
+    } else {
+      out.financialReportBylawsMonth = wholeNumber(command, "The financial report's month", date.month, 1, 12);
+      out.financialReportBylawsDay = wholeNumber(
+        command,
+        `The financial report's day in ${monthName(date.month)}`,
+        date.day,
+        1,
+        DAYS_IN_MONTH[date.month - 1],
+      );
+    }
   }
   if (changes.longerRetentionYears !== undefined) {
     out.longerRetentionYears =
@@ -197,6 +262,94 @@ function normalise(command: string, changes: AssociationRecordChanges) {
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// The homepage photo (Manager)
+// ---------------------------------------------------------------------------
+
+/**
+ * Sets the homepage photo (D-066) from an upload, or changes the current photo's
+ * description. The description is what a screen reader says in its place, so a
+ * photo always has one (D-158). The old photo's file is kept.
+ */
+export const setHomepagePhoto = defineCommand<
+  { associationId: string; uploadId?: string; altText: string },
+  { fileId: string }
+>({
+  name: "association.set_homepage_photo",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, associationId, keepUpload }, input) {
+    const altText = requiredText(this.name, "The photo's description", input.altText);
+    const current = await tx
+      .selectFrom("association")
+      .select(["homepagePhotoFileId", "homepagePhotoAltText"])
+      .where("id", "=", associationId)
+      .executeTakeFirst();
+    if (!current) throw new CommandRefused(this.name, "There is no such Association.");
+    if (!input.uploadId && !current.homepagePhotoFileId) {
+      throw new CommandRefused(this.name, "Choose a photo to upload.");
+    }
+
+    let photo: Json | undefined;
+    let fileId = current.homepagePhotoFileId!;
+    if (input.uploadId) {
+      try {
+        const file = await keepUpload({ uploadId: input.uploadId, types: PHOTO_TYPES, maxBytes: MAX_PHOTO_BYTES });
+        fileId = file.id;
+        photo = {
+          from: current.homepagePhotoFileId,
+          to: file.id,
+          contentType: file.contentType,
+          sizeBytes: file.sizeBytes,
+          sha256: file.sha256,
+        };
+      } catch (error) {
+        if (error instanceof FileRefused) throw new CommandRefused(this.name, error.message);
+        throw error;
+      }
+    } else if (altText === current.homepagePhotoAltText) {
+      throw new CommandRefused(this.name, "Nothing would change.");
+    }
+
+    await tx
+      .updateTable("association")
+      .set({ homepagePhotoFileId: fileId, homepagePhotoAltText: altText })
+      .where("id", "=", associationId)
+      .execute();
+    return {
+      output: { fileId },
+      audit: {
+        photo,
+        altText: altText === current.homepagePhotoAltText ? undefined : { from: current.homepagePhotoAltText, to: altText },
+      },
+    };
+  },
+});
+
+/** Takes the photo off the homepage. Its file is kept. */
+export const removeHomepagePhoto = defineCommand<{ associationId: string }, void>({
+  name: "association.remove_homepage_photo",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, associationId }) {
+    const current = await tx
+      .selectFrom("association")
+      .select(["homepagePhotoFileId", "homepagePhotoAltText"])
+      .where("id", "=", associationId)
+      .executeTakeFirst();
+    if (!current?.homepagePhotoFileId) throw new CommandRefused(this.name, "The homepage has no photo.");
+    await tx
+      .updateTable("association")
+      .set({ homepagePhotoFileId: null, homepagePhotoAltText: null })
+      .where("id", "=", associationId)
+      .execute();
+    return {
+      output: undefined,
+      audit: { fileId: current.homepagePhotoFileId, altText: current.homepagePhotoAltText },
+    };
+  },
+});
 
 // ---------------------------------------------------------------------------
 // Budget per fiscal year, with history (Manager)
@@ -262,11 +415,7 @@ export const launchSite = defineCommand<
       .where("id", "=", associationId)
       .executeTakeFirst();
     if (!homepage) throw new CommandRefused(this.name, "There is no such Association.");
-    const missing = [
-      !homepage.displayName && "the display name",
-      !homepage.firmName && "the Management Firm's name",
-      !homepage.firmPhone && !homepage.firmEmail && "a Management Firm telephone or e-mail",
-    ].filter(Boolean);
+    const missing = missingHomepageFields(homepage);
     if (missing.length > 0) {
       throw new CommandRefused(this.name, `Fill in the homepage first: ${missing.join(", ")}.`);
     }
@@ -301,6 +450,20 @@ export const takeSiteOffline = defineCommand<
   },
 });
 
+/** The homepage fields a launch requires (D-071) that are empty. */
+function missingHomepageFields(homepage: {
+  displayName: string | null;
+  firmName: string | null;
+  firmPhone: string | null;
+  firmEmail: string | null;
+}): string[] {
+  return [
+    !homepage.displayName && "the name on the website",
+    !homepage.firmName && "the Management Firm's name",
+    !homepage.firmPhone && !homepage.firmEmail && "a Management Firm telephone or e-mail",
+  ].filter((field): field is string => Boolean(field));
+}
+
 function previousWebsiteValue(command: string, previous: PreviousWebsite | undefined): string | null {
   if (!previous) return null;
   if (previous.kind === "none") return "none";
@@ -329,6 +492,9 @@ function wholeNumber(command: string, label: string, value: number, min: number,
   }
   return value;
 }
+
+// February has 28: a date that comes round every year.
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 function isTimeZone(value: string): boolean {
   try {

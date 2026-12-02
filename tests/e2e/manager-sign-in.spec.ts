@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import AxeBuilder from "@axe-core/playwright";
-import { expect as baseExpect, test, type Page } from "@playwright/test";
+import { test } from "@playwright/test";
 
 import { createAssociation, editAssociationRecord } from "@/server/associations/commands";
 import { FakeClock, systemClock } from "@/server/clock/clock";
@@ -10,8 +9,8 @@ import { createDatabase } from "@/server/db/database";
 import { MemoryTransport } from "@/server/mail/transport";
 import { acceptManagerInvitation, inviteManager, resendManagerInvitation } from "@/server/people/invitations";
 import { invitedManager, PASSWORD, STAFF, uniqueEmail, uniqueSubdomain } from "../integration/support";
-import { totpCode } from "../support/totp";
 import { address } from "./addresses";
+import { acceptAndEnrol, expect, expectAxeClean, signIn } from "./workspace";
 
 /**
  * Ticket 02: a Manager accepts an invitation, enrols an authenticator with the
@@ -20,9 +19,6 @@ import { address } from "./addresses";
  * the e-mail kept in memory.
  */
 
-// Each step here hashes or checks a password with scrypt on the server, so it
-// is slower than a page view; allow for a busy machine.
-const expect = baseExpect.configure({ timeout: 30_000 });
 test.describe.configure({ timeout: 240_000 });
 
 const database = createDatabase();
@@ -30,13 +26,6 @@ test.afterAll(() => database.close());
 
 const mailer = new MemoryTransport();
 const run: RunCommand = createCommandRunner({ database, clock: systemClock, mailer });
-
-async function expectAxeClean(page: Page) {
-  const results = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-    .analyze();
-  expect(results.violations).toEqual([]);
-}
 
 async function association(name: string, runner: RunCommand = run) {
   const { associationId } = await runner(createAssociation, STAFF, {
@@ -54,43 +43,6 @@ function latestLink(email: string): string {
   const link = mailer.linksTo(email).find((url) => url.includes("/invitation/"));
   if (!link) throw new Error(`No invitation reached ${email}.`);
   return link;
-}
-
-/** Puts `text` on the clipboard and pastes it into the focused field, as a person would. */
-async function pasteInto(page: Page, label: string, text: string) {
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.evaluate((value) => navigator.clipboard.writeText(value), text);
-  await page.getByLabel(label).focus();
-  await page.keyboard.press("ControlOrMeta+V");
-  await expect(page.getByLabel(label)).toHaveValue(text);
-}
-
-/** Accepts an invitation with a new login and enrols; returns the authenticator's key. */
-async function acceptAndEnrol(page: Page, link: string, name: string): Promise<string> {
-  await page.goto(link);
-  await page.getByLabel("Your name").fill(name);
-  await page.getByLabel("CAM licence number").fill("CAM 77001");
-  await page.getByLabel("Choose a password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Accept and continue" }).click();
-
-  await expect(page.getByRole("heading", { name: "Set up your authenticator app" })).toBeVisible();
-  const setupKey = (await page.getByTestId("setup-key").textContent())!.trim();
-  await expect(page.getByRole("list", { name: "Backup codes" }).getByRole("listitem")).toHaveCount(10);
-  await expectAxeClean(page);
-
-  await pasteInto(page, "Authentication code", totpCode(setupKey));
-  await page.getByRole("button", { name: "Finish setting up" }).click();
-  return setupKey;
-}
-
-async function signIn(page: Page, email: string, setupKey: string) {
-  await page.getByLabel("E-mail address").fill(email);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Enter your code" })).toBeVisible();
-  // The next 30-second code: Better Auth accepts the previous, current and next.
-  await pasteInto(page, "Authentication code", totpCode(setupKey, new Date(), 1));
-  await page.getByRole("button", { name: "Continue" }).click();
 }
 
 test("invite → accept → enrol with a pasted code → Workspace", async ({ page, context }) => {

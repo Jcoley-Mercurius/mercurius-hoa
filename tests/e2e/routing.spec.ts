@@ -18,6 +18,10 @@ test.describe("Heron Reach Public Site", () => {
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
     await expect(page.getByText("Bayline Community Management")).toBeVisible();
     await expect(page.getByRole("link", { name: "office@bayline.example.com" })).toBeVisible();
+    // The seed's description and photo (ticket 03).
+    await expect(page.getByText("Heron Reach is a community of 120 homes")).toBeVisible();
+    const photo = page.getByRole("img", { name: /heron standing in the lake at sunrise/ });
+    await expect.poll(() => photo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
     await expectAxeClean(page);
 
     await page.getByRole("link", { name: "Notices", exact: true }).click();

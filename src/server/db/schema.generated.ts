@@ -28,21 +28,27 @@ export type SiteStatusChange = "launched" | "taken_offline";
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface Association {
-  bylawsSetOwnNoticeRule: Generated<boolean>;
+  boardMeetingBylawsOwnRule: Generated<boolean>;
+  boardMeetingBylawsRuleSummary: string | null;
   county: string;
   createdAt: Timestamp;
   declaredParcelCount: number | null;
   demo: boolean;
   displayName: string | null;
+  financialReportBylawsDay: number | null;
+  financialReportBylawsMonth: number | null;
   firmAddress: string | null;
   firmEmail: string | null;
   firmName: string | null;
   firmPhone: string | null;
   fiscalYearStartMonth: Generated<number>;
   homepageDescription: string | null;
+  homepagePhotoAltText: string | null;
+  homepagePhotoFileId: string | null;
   id: string;
   legalName: string;
   longerRetentionYears: number | null;
+  membersMeetingBylawsOwnRule: Generated<boolean>;
   membersMeetingNoticeDays: Generated<number>;
   subdomain: string;
   timeZone: string;
@@ -184,6 +190,16 @@ export interface SiteStatusEvent {
   sequence: Generated<Int8>;
 }
 
+export interface StoredFile {
+  associationId: string;
+  contentType: string;
+  id: string;
+  sha256: string;
+  sizeBytes: Int8;
+  storageKey: string;
+  storedAt: Timestamp;
+}
+
 export interface DB {
   association: Association;
   associationBudget: AssociationBudget;
@@ -199,4 +215,5 @@ export interface DB {
   "people.user": PeopleUser;
   "people.verification": PeopleVerification;
   siteStatusEvent: SiteStatusEvent;
+  storedFile: StoredFile;
 }
