@@ -2,20 +2,23 @@
 
 import { useActionState } from "react";
 
-import { CheckboxField, Field, FormProblem, SavedStatus, SubmitButton, TextAreaField } from "@/components/form";
+import { CheckboxField, Field, FormProblem, SavedStatus, SelectField, SubmitButton, TextAreaField } from "@/components/form";
 import type { FormState } from "../act";
 import {
   addAgendaItemAction,
   arrangeAgendaItemAction,
   createNoticeAction,
+  discardNoticeChangesAction,
   editAgendaItemAction,
   publishNoticeAction,
   saveMeetingAction,
+  setRelatedNoticeAction,
+  withdrawNoticeAction,
 } from "./actions";
 
 /**
- * The Board Meeting Notice forms (D-075). Every input is uncontrolled: after a
- * problem each takes back what was typed, otherwise the saved value.
+ * The Board Meeting Notice forms (D-075, D-081). Every input is uncontrolled:
+ * after a problem each takes back what was typed, otherwise the saved value.
  */
 
 const EMPTY: FormState = { problem: null };
@@ -257,51 +260,140 @@ function EditItemForm({ associationId, noticeId, item }: { associationId: string
   );
 }
 
+/** Links a related Notice, such as the organisational Board Meeting after an annual Members' Meeting (D-075). */
+export function RelatedNoticeForm({
+  associationId,
+  noticeId,
+  relatedNoticeId,
+  options,
+}: {
+  associationId: string;
+  noticeId: string;
+  relatedNoticeId: string | null;
+  /** The Association's other Notices. */
+  options: { value: string; label: string }[];
+}) {
+  const [state, action] = useActionState(setRelatedNoticeAction.bind(null, associationId, noticeId), EMPTY);
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <SelectField
+        label="Related Notice (optional)"
+        hint="For example, the organisational Board Meeting after an annual Members' Meeting. The Notices Page links each to the other."
+        name="relatedNoticeId"
+        defaultValue={typed(state, "relatedNoticeId", relatedNoticeId)}
+        options={[{ value: "", label: "None" }, ...options]}
+      />
+      <SubmitButton>Save related Notice</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
 /**
- * Publish (D-010, D-075, D-077). A late Notice shows its warning and needs it
- * acknowledged; nothing else stands in the way.
+ * Publish (D-010, D-075, D-077), or publish a correction (D-081). A late Notice
+ * shows its warning and needs it acknowledged; nothing else stands in the way.
  */
 export function PublishForm({
   associationId,
   noticeId,
   lateDeadline,
   authorisingDirector,
+  correction,
 }: {
   associationId: string;
   noticeId: string;
   /** The missed deadline, formatted, if publishing now would be late. */
   lateDeadline: string | null;
   authorisingDirector: string | null;
+  /**
+   * For a published Notice: the version this would be and what it changes, such
+   * as "place and agenda", or that the working copy matches the published version.
+   */
+  correction: { version: number; changes: string } | "nothing to publish" | null;
 }) {
   const [state, action] = useActionState(publishNoticeAction.bind(null, associationId, noticeId), EMPTY);
+  if (correction === "nothing to publish") {
+    return (
+      <>
+        <p className="max-w-prose">Change the meeting, agenda or related Notice above to publish a correction.</p>
+        <SavedStatus message={state.saved} />
+      </>
+    );
+  }
+  const director = authorisingDirector ? (
+    <>
+      <strong>{authorisingDirector}</strong> as the authorising director
+    </>
+  ) : (
+    "the authorising director, whose name you type under Meeting"
+  );
   return (
     <form action={action} noValidate>
       <FormProblem message={state.problem} />
       {lateDeadline && (
         <div className="mb-5 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
           <p>
-            <strong>This Notice is late.</strong> The calculated deadline was {lateDeadline}. You can still publish it.
-            The warning stays on this Notice in the Workspace and never appears on the Notices Page.
+            <strong>{correction ? "This correction is late." : "This Notice is late."}</strong> The calculated deadline
+            was {lateDeadline}. You can still publish it. The warning stays on this Notice in the Workspace and never
+            appears on the Notices Page.
           </p>
           <CheckboxField
             className="mt-4 mb-0"
-            label="I understand this Notice is late, and I want to publish it"
+            label={
+              correction
+                ? "I understand this correction is late, and I want to publish it"
+                : "I understand this Notice is late, and I want to publish it"
+            }
             name="acknowledgeLate"
           />
         </div>
       )}
-      <p className="mb-5 max-w-prose">
-        Publishing puts this Notice on the Notices Page straight away and records you as its publisher, the time, and{" "}
-        {authorisingDirector ? (
-          <>
-            <strong>{authorisingDirector}</strong> as the authorising director
-          </>
-        ) : (
-          "the authorising director, whose name you type under Meeting"
-        )}
-        . After that it is no longer a draft.
-      </p>
-      <SubmitButton>Publish Notice</SubmitButton>
+      {correction ? (
+        <p className="mb-5 max-w-prose">
+          Publishing the correction makes it version {correction.version}, changing the {correction.changes}. The
+          Notices Page shows it straight away as corrected, with every earlier version and its publish time. You are
+          recorded as its publisher, with the time and {director}.
+        </p>
+      ) : (
+        <p className="mb-5 max-w-prose">
+          Publishing puts this Notice on the Notices Page straight away and records you as its publisher, the time, and{" "}
+          {director}. After that it is no longer a draft: any change is published as a correction.
+        </p>
+      )}
+      <SubmitButton>{correction ? "Publish correction" : "Publish Notice"}</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** Puts the working copy back to the published version. */
+export function DiscardChangesForm({ associationId, noticeId }: { associationId: string; noticeId: string }) {
+  const [state, action] = useActionState(discardNoticeChangesAction.bind(null, associationId, noticeId), EMPTY);
+  return (
+    <form action={action} noValidate className="mt-4">
+      <FormProblem message={state.problem} />
+      <SubmitButton className="border-2 border-foreground/60 bg-white text-foreground">Discard changes</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** Withdraws a published Notice, with the reason the Notices Page shows (D-011, D-081). */
+export function WithdrawForm({ associationId, noticeId }: { associationId: string; noticeId: string }) {
+  const [state, action] = useActionState(withdrawNoticeAction.bind(null, associationId, noticeId), EMPTY);
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <TextAreaField
+        label="Reason"
+        hint="Shown on the Notices Page with the date, such as “The Board will meet on December 14 instead.”"
+        name="reason"
+        rows={2}
+        defaultValue={typed(state, "reason", null)}
+        required
+      />
+      <SubmitButton>Withdraw Notice</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
   );

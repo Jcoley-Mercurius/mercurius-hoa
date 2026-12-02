@@ -1,17 +1,26 @@
 import { siteStatus, type SiteStatus } from "@/server/associations/site-status";
 import { clockTime } from "@/server/clock/calendar";
-import type { Database, Tx } from "@/server/db/database";
+import type { Database } from "@/server/db/database";
 import type { MeetingKind, MeetingType } from "@/server/db/schema.generated";
+import {
+  changedParts,
+  publishedVersions,
+  withdrawals,
+  workingContent,
+  type AgendaEntry,
+  type NoticeContent,
+  type NoticePart,
+  type VersionRow,
+  type WithdrawalRow,
+} from "./content";
 import type { NoticeSettings } from "./deadline";
 
-/** What the Workspace shows of Notices: drafts, and the publication record of each version. */
+export type { AgendaEntry, NoticeContent, NoticePart } from "./content";
 
-export interface AgendaEntry {
-  id: string;
-  position: number;
-  title: string;
-  description: string | null;
-}
+/**
+ * What the Workspace shows of Notices: each working copy, every published
+ * version with its publication record, and any withdrawal (D-010, D-011, D-081).
+ */
 
 /** A Publish, as the Workspace records it (D-010, D-077). */
 export interface PublishedVersion {
@@ -25,22 +34,44 @@ export interface PublishedVersion {
   late: boolean;
 }
 
+/** A published version: its publication record and what it said. */
+export interface NoticeVersionRecord extends PublishedVersion {
+  content: NoticeContent;
+}
+
+/** A withdrawal and who made it (D-011). Who withdrew it stays in the Workspace. */
+export interface NoticeWithdrawal {
+  withdrawnAt: Date;
+  withdrawnBy: { id: string; name: string };
+  reason: string;
+}
+
 export interface NoticeSummary {
   id: string;
   meetingType: MeetingType;
   meetingKind: MeetingKind;
+  /** The working copy's meeting: the published one, unless a correction is waiting. */
   meetingDate: string;
   startTime: string;
   place: string;
   /** The latest version, or null while the Notice is a draft. */
   published: PublishedVersion | null;
+  /** When version 1 was published, or null while the Notice is a draft. */
+  firstPublishedAt: Date | null;
+  withdrawal: NoticeWithdrawal | null;
+  /** What the working copy changes from the latest version, waiting to be published as a correction. */
+  unpublishedChanges: NoticePart[];
 }
 
 export interface NoticeDetail extends NoticeSummary {
   remoteJoining: string | null;
   otherInformation: string | null;
   authorisingDirector: string | null;
+  relatedNoticeId: string | null;
+  /** The working copy's agenda. */
   agenda: AgendaEntry[];
+  /** Every published version, oldest first. */
+  versions: NoticeVersionRecord[];
   /** The Association's facts the deadline is worked out from. */
   timeZone: string;
   settings: NoticeSettings;
@@ -52,18 +83,20 @@ export async function listNotices(database: Database, associationId: string): Pr
   return database.inAssociation(associationId, async (tx) => {
     const notices = await tx
       .selectFrom("notice")
-      .select(["id", "meetingType", "meetingKind", "meetingDate", "startTime", "place"])
+      .select("id")
       .where("associationId", "=", associationId)
       .orderBy("meetingDate", "desc")
       .orderBy("startTime", "desc")
       .orderBy("createdAt", "desc")
       .execute();
-    const versions = await latestVersions(tx, associationId);
-    return notices.map((notice) => ({
-      ...notice,
-      startTime: clockTime(notice.startTime),
-      published: versions.get(notice.id) ?? null,
-    }));
+    const versions = await publishedVersions(tx, associationId);
+    const withdrawn = await withdrawals(tx, associationId);
+    const summaries: NoticeSummary[] = [];
+    for (const { id } of notices) {
+      const working = (await workingContent(tx, id))!;
+      summaries.push(summary(working, versions.get(id) ?? [], withdrawn.get(id)));
+    }
+    return summaries;
   });
 }
 
@@ -73,45 +106,10 @@ export async function getNotice(
   noticeId: string,
 ): Promise<NoticeDetail | null> {
   return database.inAssociation(associationId, async (tx) => {
-    const notice = await tx
-      .selectFrom("notice")
-      .select([
-        "id",
-        "meetingType",
-        "meetingKind",
-        "meetingDate",
-        "startTime",
-        "place",
-        "remoteJoining",
-        "otherInformation",
-        "authorisingDirector",
-      ])
-      .where("id", "=", noticeId)
-      .executeTakeFirst();
-    if (!notice) return null;
-
-    const versions = await latestVersions(tx, associationId, noticeId);
-    const published = versions.get(noticeId) ?? null;
-
-    // A published Notice shows its agenda as published; a draft shows the working copy.
-    const agenda = published
-      ? await tx
-          .selectFrom("noticeVersionAgendaItem as item")
-          .innerJoin("noticeVersion as version", "version.id", "item.noticeVersionId")
-          .select(["item.agendaItemId as id", "item.position", "item.title", "item.description"])
-          .where("version.noticeId", "=", noticeId)
-          .where("version.version", "=", published.version)
-          .orderBy("item.position")
-          .execute()
-      : (
-          await tx
-            .selectFrom("agendaItem")
-            .select(["id", "position", "title", "description"])
-            .where("noticeId", "=", noticeId)
-            .where("position", "is not", null)
-            .orderBy("position")
-            .execute()
-        ).map((item) => ({ ...item, position: item.position! }));
+    const working = await workingContent(tx, noticeId);
+    if (!working) return null;
+    const versions = (await publishedVersions(tx, associationId, noticeId)).get(noticeId) ?? [];
+    const withdrawal = (await withdrawals(tx, associationId, noticeId)).get(noticeId);
 
     const association = await tx
       .selectFrom("association")
@@ -120,10 +118,13 @@ export async function getNotice(
       .executeTakeFirstOrThrow();
 
     return {
-      ...notice,
-      startTime: clockTime(notice.startTime),
-      published,
-      agenda,
+      ...summary(working, versions, withdrawal),
+      remoteJoining: working.remoteJoining,
+      otherInformation: working.otherInformation,
+      authorisingDirector: working.authorisingDirector,
+      relatedNoticeId: working.relatedNoticeId,
+      agenda: working.agenda,
+      versions: versions.map((row) => ({ ...publicationRecord(row), content: row.content })),
       timeZone: association.timeZone,
       settings: {
         membersMeetingNoticeDays: association.membersMeetingNoticeDays,
@@ -134,35 +135,40 @@ export async function getNotice(
   });
 }
 
-/** Each published Notice's latest version, by Notice id. */
-async function latestVersions(tx: Tx, associationId: string, noticeId?: string): Promise<Map<string, PublishedVersion>> {
-  let query = tx
-    .selectFrom("noticeVersion")
-    .select([
-      "noticeId",
-      "version",
-      "publishedAt",
-      "publisherId",
-      "publisherName",
-      "authorisingDirector",
-      "websiteDeadline",
-      "late",
-    ])
-    .where("associationId", "=", associationId)
-    .orderBy("noticeId")
-    .orderBy("version", "desc");
-  if (noticeId) query = query.where("noticeId", "=", noticeId);
-  const latest = new Map<string, PublishedVersion>();
-  for (const row of await query.execute()) {
-    if (latest.has(row.noticeId)) continue;
-    latest.set(row.noticeId, {
-      version: row.version,
-      publishedAt: row.publishedAt,
-      publisher: { id: row.publisherId, name: row.publisherName },
-      authorisingDirector: row.authorisingDirector,
-      websiteDeadline: row.websiteDeadline,
-      late: row.late,
-    });
-  }
-  return latest;
+function summary(
+  working: NoticeContent & { id: string },
+  versions: VersionRow[],
+  withdrawal: WithdrawalRow | undefined,
+): NoticeSummary {
+  const latest = versions.at(-1);
+  return {
+    id: working.id,
+    meetingType: working.meetingType,
+    meetingKind: working.meetingKind,
+    meetingDate: working.meetingDate,
+    startTime: clockTime(working.startTime),
+    place: working.place,
+    published: latest ? publicationRecord(latest) : null,
+    firstPublishedAt: versions[0]?.publishedAt ?? null,
+    withdrawal: withdrawal
+      ? {
+          withdrawnAt: withdrawal.withdrawnAt,
+          withdrawnBy: { id: withdrawal.withdrawnById, name: withdrawal.withdrawnByName },
+          reason: withdrawal.reason,
+        }
+      : null,
+    // A withdrawn Notice takes no more changes, so nothing is waiting.
+    unpublishedChanges: latest && !withdrawal ? changedParts(latest.content, working) : [],
+  };
+}
+
+function publicationRecord(row: VersionRow): PublishedVersion {
+  return {
+    version: row.version,
+    publishedAt: row.publishedAt,
+    publisher: { id: row.publisherId, name: row.publisherName },
+    authorisingDirector: row.authorisingDirector,
+    websiteDeadline: row.websiteDeadline,
+    late: row.late,
+  };
 }

@@ -17,7 +17,7 @@ import { createCommandRunner, type Actor } from "@/server/commands/command";
 import type { Database } from "@/server/db/database";
 import { createFileStore, type FileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
-import { addAgendaItem, createNotice, publishNotice } from "@/server/notices/commands";
+import { addAgendaItem, createNotice, editNotice, publishNotice } from "@/server/notices/commands";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
 
 /**
@@ -27,7 +27,7 @@ import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/s
  * in US Eastern time; the fiscal year is the calendar year.
  *
  * Later tickets extend it with the Roster, documents, Contracts, the landscape
- * Bid Request, the past Members' Meeting and the Notice correction (D-153 to D-155).
+ * Bid Request and the past Members' Meeting (D-153 to D-155).
  */
 
 export const HERON_REACH_TIME_ZONE = "America/New_York";
@@ -92,6 +92,7 @@ export const HERON_REACH_TIMELINE = {
   recordKept: -119,
   launched: -90,
   pastBoardMeetingPublished: -40,
+  pastBoardMeetingCorrected: -38,
   pastBoardMeeting: -35,
   nextBoardMeetingDrafted: -2,
   nextBoardMeeting: 7,
@@ -103,10 +104,10 @@ export const HERON_REACH_BOARD_MEETINGS = {
   place: "Heron Reach Clubhouse, 4410 Egret Run",
 } as const;
 
-/**
- * The past Board Meeting's agenda: a fictional, ordinary meeting.
- * Ticket 05 corrects its Notice at R−38 (a room change).
- */
+/** The past Board Meeting moved rooms after its Notice was published, so the Notice was corrected (D-155). */
+export const PAST_BOARD_MEETING_CORRECTED_PLACE = "Heron Reach Clubhouse, Card Room, 4410 Egret Run";
+
+/** The past Board Meeting's agenda: a fictional, ordinary meeting. */
 const PAST_BOARD_MEETING_AGENDA = [
   { title: "Call to order" },
   { title: "Approval of the minutes of the previous Board Meeting" },
@@ -226,11 +227,19 @@ export async function seedHeronReach({
     previousWebsite: { kind: "none" },
   });
 
-  // The past Board Meeting, published on time (D-155).
+  // The past Board Meeting, published on time, then corrected for a room change,
+  // still on time (D-155): "Corrected" and the earlier version show.
   const meetingDay = (days: number) => localDate(relativeToR(resetMoment, days), HERON_REACH_TIME_ZONE);
   const pastMeetingDate = meetingDay(HERON_REACH_TIMELINE.pastBoardMeeting);
   at(HERON_REACH_TIMELINE.pastBoardMeetingPublished);
   const past = await draftBoardMeeting(run, associationId, pastMeetingDate, PAST_BOARD_MEETING_AGENDA);
+  await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: past });
+  at(HERON_REACH_TIMELINE.pastBoardMeetingCorrected);
+  await run(editNotice, DANA_WHITFIELD, {
+    associationId,
+    noticeId: past,
+    changes: { place: PAST_BOARD_MEETING_CORRECTED_PLACE },
+  });
   await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: past });
 
   // The next Board Meeting, a draft waiting to be published (N1).

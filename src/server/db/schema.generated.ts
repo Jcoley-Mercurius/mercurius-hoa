@@ -137,6 +137,7 @@ export interface Notice {
   meetingType: MeetingType;
   otherInformation: string | null;
   place: string;
+  relatedNoticeId: string | null;
   remoteJoining: string | null;
   startTime: string;
 }
@@ -155,6 +156,7 @@ export interface NoticeVersion {
   publishedAt: Timestamp;
   publisherId: string;
   publisherName: string;
+  relatedNoticeId: string | null;
   remoteJoining: string | null;
   startTime: string;
   timeZone: string;
@@ -169,6 +171,15 @@ export interface NoticeVersionAgendaItem {
   noticeVersionId: string;
   position: number;
   title: string;
+}
+
+export interface NoticeWithdrawal {
+  associationId: string;
+  noticeId: string;
+  reason: string;
+  withdrawnAt: Timestamp;
+  withdrawnById: string;
+  withdrawnByName: string;
 }
 
 export interface PeopleAccount {
@@ -270,6 +281,7 @@ export interface DB {
   notice: Notice;
   noticeVersion: NoticeVersion;
   noticeVersionAgendaItem: NoticeVersionAgendaItem;
+  noticeWithdrawal: NoticeWithdrawal;
   "people.account": PeopleAccount;
   "people.attempt": PeopleAttempt;
   "people.session": PeopleSession;

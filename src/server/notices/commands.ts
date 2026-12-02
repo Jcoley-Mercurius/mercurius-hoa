@@ -2,21 +2,26 @@ import { randomUUID } from "node:crypto";
 
 import { formatInstant } from "@/lib/format";
 import { siteStatus } from "@/server/associations/site-status";
-import { clockTime, localInstant } from "@/server/clock/calendar";
+import { localInstant } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand } from "@/server/commands/command";
 import { isCalendarDate, isClockTime, optionalText, requiredText } from "@/server/commands/fields";
 import type { Tx } from "@/server/db/database";
 import type { Json } from "@/server/db/schema.generated";
+import { changedParts, publishedVersions, withdrawals, workingContent } from "./content";
 import { noticeDeadline } from "./deadline";
 
 /**
- * Drafting and publishing a Board Meeting Notice (D-010, D-025, D-075, D-077).
+ * Drafting, publishing, correcting and withdrawing a Board Meeting Notice (D-010,
+ * D-011, D-025, D-075, D-077, D-081).
  *
- * A draft edits freely. Publish writes an insert-only version carrying who
- * published it, when, the typed authorising director and the late check made at
- * that moment. A late Publish needs its warning acknowledged and then succeeds;
- * the only refusal is a Public Site that isn't live. Corrections, withdrawal,
- * flags, emergencies and Members' Meetings come with later tickets.
+ * A Notice's working copy edits freely. Publish writes an insert-only version
+ * carrying who published it, when, the typed authorising director and the late
+ * check made at that moment. A published Notice is never edited in place: its
+ * working copy takes the changes, and publishing them is a correction, the next
+ * version, checked for lateness at its own publish time. A late Publish needs its
+ * warning acknowledged and then succeeds; the only refusal is a Public Site that
+ * isn't live. A withdrawal needs a reason and ends all changes. Flags,
+ * emergencies and Members' Meetings come with later tickets.
  */
 
 /** What a Notice says about its meeting (D-075). */
@@ -73,7 +78,7 @@ export const editNotice = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx }, { noticeId, changes }) {
-    const current = await draftNotice(tx, this.name, noticeId);
+    const current = await workingNotice(tx, this.name, noticeId);
     const next = meetingDetails(this.name, { ...current, ...changes });
 
     const changed: Record<string, Json> = {};
@@ -120,10 +125,10 @@ export const addAgendaItem = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx, now, associationId }, input) {
-    await draftNotice(tx, this.name, input.noticeId);
+    await workingNotice(tx, this.name, input.noticeId);
     const title = requiredText(this.name, "The item's title", input.title);
     const description = optionalText(input.description);
-    const position = (await draftAgenda(tx, input.noticeId)).length + 1;
+    const position = (await workingAgenda(tx, input.noticeId)).length + 1;
     const agendaItemId = randomUUID();
     await tx
       .insertInto("agendaItem")
@@ -141,7 +146,7 @@ export const editAgendaItem = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx }, input) {
-    const item = await draftItem(tx, this.name, input.noticeId, input.agendaItemId);
+    const item = await workingItem(tx, this.name, input.noticeId, input.agendaItemId);
     const title = requiredText(this.name, "The item's title", input.title);
     const description = optionalText(input.description);
     const changed: Record<string, Json> = {};
@@ -162,8 +167,8 @@ export const moveAgendaItem = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx }, input) {
-    const item = await draftItem(tx, this.name, input.noticeId, input.agendaItemId);
-    const agenda = await draftAgenda(tx, input.noticeId);
+    const item = await workingItem(tx, this.name, input.noticeId, input.agendaItemId);
+    const agenda = await workingAgenda(tx, input.noticeId);
     const index = agenda.findIndex((other) => other.id === item.id);
     const neighbour = agenda[input.direction === "up" ? index - 1 : index + 1];
     if (!neighbour) {
@@ -188,9 +193,9 @@ export const removeAgendaItem = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx }, input) {
-    const item = await draftItem(tx, this.name, input.noticeId, input.agendaItemId);
+    const item = await workingItem(tx, this.name, input.noticeId, input.agendaItemId);
     await tx.updateTable("agendaItem").set({ position: null }).where("id", "=", item.id).execute();
-    for (const later of (await draftAgenda(tx, input.noticeId)).filter((other) => other.position > item.position)) {
+    for (const later of (await workingAgenda(tx, input.noticeId)).filter((other) => other.position > item.position)) {
       await tx.updateTable("agendaItem").set({ position: later.position - 1 }).where("id", "=", later.id).execute();
     }
     return {
@@ -200,8 +205,37 @@ export const removeAgendaItem = defineCommand<
   },
 });
 
+
 // ---------------------------------------------------------------------------
-// Publish (D-010, D-025, D-075, D-077)
+// Related Notices (D-075)
+// ---------------------------------------------------------------------------
+
+/**
+ * Links the working copy to a related Notice, or unlinks it with null. On a
+ * published Notice the link reaches the Notices Page with the next correction.
+ */
+export const setRelatedNotice = defineCommand<
+  { associationId: string; noticeId: string; relatedNoticeId: string | null },
+  void
+>({
+  name: "notice.set_related",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx }, { noticeId, relatedNoticeId }) {
+    const notice = await workingNotice(tx, this.name, noticeId);
+    if (relatedNoticeId === noticeId) throw new CommandRefused(this.name, "A Notice can't be related to itself.");
+    if (relatedNoticeId) {
+      const related = await tx.selectFrom("notice").select("id").where("id", "=", relatedNoticeId).executeTakeFirst();
+      if (!related) throw new CommandRefused(this.name, "There is no such related Notice.");
+    }
+    if (notice.relatedNoticeId === relatedNoticeId) throw new CommandRefused(this.name, "Nothing would change.");
+    await tx.updateTable("notice").set({ relatedNoticeId }).where("id", "=", noticeId).execute();
+    return { output: undefined, audit: { noticeId, from: notice.relatedNoticeId, to: relatedNoticeId } };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Publish and correct (D-010, D-011, D-025, D-075, D-077, D-081)
 // ---------------------------------------------------------------------------
 
 export interface PublishOutput {
@@ -210,6 +244,11 @@ export interface PublishOutput {
   late: boolean;
 }
 
+/**
+ * Publishes the working copy as the Notice's next version: the first Publish, or
+ * a correction. A correction must change something the Notice says, and its late
+ * check is its own, made now against the meeting as corrected (D-081).
+ */
 export const publishNotice = defineCommand<
   { associationId: string; noticeId: string; acknowledgeLate?: boolean },
   PublishOutput
@@ -218,7 +257,7 @@ export const publishNotice = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx, now, actor, associationId }, input) {
-    const notice = await draftNotice(tx, this.name, input.noticeId);
+    const notice = await workingNotice(tx, this.name, input.noticeId);
 
     // The one refusal (D-075): nothing is published while the Public Site isn't live.
     const status = await siteStatus(tx, associationId);
@@ -233,8 +272,19 @@ export const publishNotice = defineCommand<
     if (!notice.authorisingDirector) {
       throw new CommandRefused(this.name, "Type the authorising director's name before publishing.");
     }
-    const agenda = await draftAgenda(tx, notice.id);
-    if (agenda.length === 0) throw new CommandRefused(this.name, "Add at least one Agenda Item before publishing.");
+    if (notice.agenda.length === 0) {
+      throw new CommandRefused(this.name, "Add at least one Agenda Item before publishing.");
+    }
+
+    // A correction changes what the Notice says, not only its publication record.
+    const latest = (await publishedVersions(tx, associationId, notice.id)).get(notice.id)?.at(-1);
+    const changes = latest ? changedParts(latest.content, notice) : null;
+    if (latest && changes?.length === 0) {
+      throw new CommandRefused(
+        this.name,
+        `Nothing on this Notice has changed since version ${latest.version} was published.`,
+      );
+    }
 
     const association = await tx
       .selectFrom("association")
@@ -258,7 +308,7 @@ export const publishNotice = defineCommand<
     }
 
     const versionId = randomUUID();
-    const version = 1;
+    const version = (latest?.version ?? 0) + 1;
     await tx
       .insertInto("noticeVersion")
       .values({
@@ -278,6 +328,7 @@ export const publishNotice = defineCommand<
         place: notice.place,
         remoteJoining: notice.remoteJoining,
         otherInformation: notice.otherInformation,
+        relatedNoticeId: notice.relatedNoticeId,
         websiteDeadline,
         late,
       })
@@ -285,7 +336,7 @@ export const publishNotice = defineCommand<
     await tx
       .insertInto("noticeVersionAgendaItem")
       .values(
-        agenda.map((item) => ({
+        notice.agenda.map((item) => ({
           associationId,
           noticeVersionId: versionId,
           agendaItemId: item.id,
@@ -301,6 +352,7 @@ export const publishNotice = defineCommand<
       audit: {
         noticeId: notice.id,
         version,
+        changes: changes ?? undefined,
         authorisingDirector: notice.authorisingDirector,
         websiteDeadline: websiteDeadline.toISOString(),
         late,
@@ -310,41 +362,124 @@ export const publishNotice = defineCommand<
   },
 });
 
+/** Puts a published Notice's working copy back to its latest version, dropping unpublished changes. */
+export const discardNoticeChanges = defineCommand<{ associationId: string; noticeId: string }, void>({
+  name: "notice.discard_changes",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, associationId }, { noticeId }) {
+    const notice = await workingNotice(tx, this.name, noticeId);
+    const latest = (await publishedVersions(tx, associationId, noticeId)).get(noticeId)?.at(-1);
+    if (!latest) throw new CommandRefused(this.name, "A draft has no published version to go back to.");
+    const changes = changedParts(latest.content, notice);
+    const directorChanged = notice.authorisingDirector !== latest.authorisingDirector;
+    if (changes.length === 0 && !directorChanged) {
+      throw new CommandRefused(this.name, "There are no unpublished changes to discard.");
+    }
+
+    const { content } = latest;
+    await tx
+      .updateTable("notice")
+      .set({
+        meetingKind: content.meetingKind,
+        meetingDate: content.meetingDate,
+        startTime: content.startTime,
+        place: content.place,
+        remoteJoining: content.remoteJoining,
+        otherInformation: content.otherInformation,
+        relatedNoticeId: content.relatedNoticeId,
+        authorisingDirector: latest.authorisingDirector,
+      })
+      .where("id", "=", noticeId)
+      .execute();
+    // Every item comes off the agenda, then the published ones go back as published.
+    // The positions' uniqueness is checked at commit.
+    await tx.updateTable("agendaItem").set({ position: null }).where("noticeId", "=", noticeId).execute();
+    for (const item of content.agenda) {
+      await tx
+        .updateTable("agendaItem")
+        .set({ position: item.position, title: item.title, description: item.description })
+        .where("id", "=", item.id)
+        .execute();
+    }
+    return {
+      output: undefined,
+      audit: { noticeId, version: latest.version, discarded: directorChanged ? [...changes, "authorisingDirector"] : changes },
+    };
+  },
+});
+
 // ---------------------------------------------------------------------------
-// Reading the draft
+// Withdraw (D-011, D-081)
 // ---------------------------------------------------------------------------
 
-/** A Notice that is still a draft. A published one changes only by correction (D-081). */
-async function draftNotice(tx: Tx, command: string, noticeId: string) {
-  const notice = await tx
-    .selectFrom("notice")
-    .select([
-      "id",
-      "meetingType",
-      "meetingKind",
-      "meetingDate",
-      "startTime",
-      "place",
-      "remoteJoining",
-      "otherInformation",
-      "authorisingDirector",
-    ])
-    .where("id", "=", noticeId)
-    .executeTakeFirst();
+/**
+ * Withdraws a published Notice, with a stated reason. It stays on the Notices
+ * Page, marked withdrawn, until the meeting date, and can't be changed again.
+ * Once the meeting has started there is nothing left to withdraw.
+ */
+export const withdrawNotice = defineCommand<{ associationId: string; noticeId: string; reason: string }, void>({
+  name: "notice.withdraw",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId }, input) {
+    const notice = await tx.selectFrom("notice").select("id").where("id", "=", input.noticeId).executeTakeFirst();
+    if (!notice) throw new CommandRefused(this.name, "There is no such Notice.");
+    if ((await withdrawals(tx, associationId, notice.id)).has(notice.id)) {
+      throw new CommandRefused(this.name, "This Notice has already been withdrawn.");
+    }
+    const latest = (await publishedVersions(tx, associationId, notice.id)).get(notice.id)?.at(-1);
+    if (!latest) throw new CommandRefused(this.name, "Only a published Notice can be withdrawn.");
+
+    const { timeZone } = await tx
+      .selectFrom("association")
+      .select("timeZone")
+      .where("id", "=", associationId)
+      .executeTakeFirstOrThrow();
+    if (localInstant(latest.content.meetingDate, latest.content.startTime, timeZone) <= now) {
+      throw new CommandRefused(this.name, "The meeting has already started, so its Notice can't be withdrawn.");
+    }
+    const reason = optionalText(input.reason);
+    if (!reason) throw new CommandRefused(this.name, "Give the reason for withdrawing this Notice.");
+
+    await tx
+      .insertInto("noticeWithdrawal")
+      .values({
+        associationId,
+        noticeId: notice.id,
+        withdrawnAt: now,
+        withdrawnById: actor.id,
+        withdrawnByName: actor.name,
+        reason,
+      })
+      .execute();
+    return { output: undefined, audit: { noticeId: notice.id, version: latest.version, reason } };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Reading the working copy
+// ---------------------------------------------------------------------------
+
+/**
+ * A Notice whose working copy can still change: a draft, or a published Notice
+ * taking a correction. A withdrawn Notice never changes again (D-081).
+ */
+async function workingNotice(tx: Tx, command: string, noticeId: string) {
+  const notice = await workingContent(tx, noticeId);
   if (!notice) throw new CommandRefused(command, "There is no such Notice.");
   if (notice.meetingType !== "board_meeting") throw new CommandRefused(command, "Only Board Meeting Notices can be drafted yet.");
-  const published = await tx
-    .selectFrom("noticeVersion")
-    .select("id")
+  const withdrawn = await tx
+    .selectFrom("noticeWithdrawal")
+    .select("noticeId")
     .where("noticeId", "=", noticeId)
-    .limit(1)
     .executeTakeFirst();
-  if (published) throw new CommandRefused(command, "This Notice is published, so it is no longer a draft.");
-  return { ...notice, meetingType: notice.meetingType, startTime: clockTime(notice.startTime) };
+  if (withdrawn) throw new CommandRefused(command, "This Notice has been withdrawn, so it can't be changed.");
+  return { ...notice, meetingType: notice.meetingType };
 }
 
-/** The draft's agenda, in order. */
-async function draftAgenda(tx: Tx, noticeId: string) {
+/** The working copy's agenda, in order. */
+async function workingAgenda(tx: Tx, noticeId: string) {
   const rows = await tx
     .selectFrom("agendaItem")
     .select(["id", "position", "title", "description"])
@@ -355,9 +490,9 @@ async function draftAgenda(tx: Tx, noticeId: string) {
   return rows.map((row) => ({ ...row, position: row.position! }));
 }
 
-async function draftItem(tx: Tx, command: string, noticeId: string, agendaItemId: string) {
-  await draftNotice(tx, command, noticeId);
-  const item = (await draftAgenda(tx, noticeId)).find((other) => other.id === agendaItemId);
+async function workingItem(tx: Tx, command: string, noticeId: string, agendaItemId: string) {
+  await workingNotice(tx, command, noticeId);
+  const item = (await workingAgenda(tx, noticeId)).find((other) => other.id === agendaItemId);
   if (!item) throw new CommandRefused(command, "That item is not on this Notice's agenda.");
   return item;
 }

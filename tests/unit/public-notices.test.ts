@@ -2,13 +2,23 @@ import { describe, expect, it } from "vitest";
 
 import { arrangeNotices, type PublicNotice } from "@/server/site/public-site";
 
-/** "Upcoming" and "Past notices" on the Notices Page, and the homepage's next meeting (D-081). */
+/**
+ * "Upcoming" and "Past notices" on the Notices Page, and the homepage's next
+ * meeting (D-081): withdrawn Notices until the meeting date, others for 12 months
+ * after it, and related Notices linked both ways (D-075).
+ */
 
 const EASTERN = "America/New_York";
 
-function notice(noticeId: string, meetingDate: string, startTime = "18:30"): PublicNotice {
+function notice(
+  noticeId: string,
+  meetingDate: string,
+  startTime = "18:30",
+  more: Partial<PublicNotice> = {},
+): PublicNotice {
   return {
     noticeId,
+    version: 1,
     meetingType: "board_meeting",
     meetingKind: "regular",
     meetingDate,
@@ -17,9 +27,16 @@ function notice(noticeId: string, meetingDate: string, startTime = "18:30"): Pub
     remoteJoining: null,
     otherInformation: null,
     publishedAt: new Date("2026-10-01T12:00:00Z"),
+    firstPublishedAt: new Date("2026-10-01T12:00:00Z"),
+    previousVersions: [],
+    withdrawal: null,
+    relatedNoticeId: null,
     agenda: [],
+    ...more,
   };
 }
+
+const ids = (notices: { noticeId: string }[]) => notices.map((n) => n.noticeId);
 
 const NOTICES = [
   notice("december", "2026-12-14"),
@@ -52,5 +69,40 @@ describe("arrangeNotices", () => {
   it("has no next meeting when nothing is upcoming", () => {
     expect(arrangeNotices(NOTICES, new Date("2027-01-01T12:00:00Z"), EASTERN).next).toBeNull();
     expect(arrangeNotices([], new Date("2026-11-23T17:00:00Z"), EASTERN)).toEqual({ upcoming: [], past: [], next: null });
+  });
+
+  it("drops a Notice from Past notices 12 months after its meeting", () => {
+    // 11:59 pm EST on 12 October 2027 still shows the 12 October 2026 meeting...
+    const lastDay = arrangeNotices(NOTICES, new Date("2027-10-13T03:59:00Z"), EASTERN);
+    expect(ids(lastDay.past)).toEqual(["december", "today-evening", "today-morning", "yesterday", "october"]);
+    // ...and midnight takes it off.
+    const gone = arrangeNotices(NOTICES, new Date("2027-10-13T04:00:00Z"), EASTERN);
+    expect(ids(gone.past)).toEqual(["december", "today-evening", "today-morning", "yesterday"]);
+  });
+
+  it("shows a withdrawn Notice under Upcoming through its meeting date, never as the next meeting", () => {
+    const withdrawal = { withdrawnAt: new Date("2026-11-20T12:00:00Z"), reason: "Postponed." };
+    const notices = [notice("withdrawn", "2026-11-23", "09:00", { withdrawal }), notice("december", "2026-12-14")];
+
+    const onTheDay = arrangeNotices(notices, new Date("2026-11-23T17:00:00Z"), EASTERN);
+    expect(ids(onTheDay.upcoming)).toEqual(["withdrawn", "december"]);
+    expect(onTheDay.next?.noticeId).toBe("december");
+
+    const dayAfter = arrangeNotices(notices, new Date("2026-11-24T05:00:00Z"), EASTERN);
+    expect(ids(dayAfter.upcoming)).toEqual(["december"]);
+    expect(dayAfter.past).toEqual([]);
+  });
+
+  it("links related Notices both ways while both are shown", () => {
+    const notices = [
+      notice("annual", "2026-12-14", "18:30"),
+      notice("organisational", "2026-12-14", "20:00", { relatedNoticeId: "annual" }),
+      notice("old", "2025-10-01", "18:30", { relatedNoticeId: "annual" }),
+    ];
+    const { upcoming } = arrangeNotices(notices, new Date("2026-11-23T17:00:00Z"), EASTERN);
+    expect(upcoming.map((n) => [n.noticeId, ids(n.related)])).toEqual([
+      ["annual", ["organisational"]],
+      ["organisational", ["annual"]],
+    ]);
   });
 });

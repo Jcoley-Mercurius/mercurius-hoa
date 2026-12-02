@@ -16,6 +16,7 @@ import {
   HERON_REACH,
   MARJORIE_KEANE,
   MORGAN_REYES,
+  PAST_BOARD_MEETING_CORRECTED_PLACE,
   seedHeronReach,
 } from "@/seed/heron-reach";
 import { PASSWORD, testServices, uniqueEmail, uniqueSubdomain } from "./support";
@@ -90,7 +91,7 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     expect(description.changes.homepageDescription.to).toBe(HERON_REACH.homepageDescription);
   });
 
-  it("publishes the past Board Meeting and drafts the next one at R+7 (D-155)", async () => {
+  it("publishes and corrects the past Board Meeting and drafts the next one at R+7 (D-155)", async () => {
     const subdomain = uniqueSubdomain("heronreach");
     const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
 
@@ -98,8 +99,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     expect(notices.map((n) => [n.meetingDate, n.startTime, n.place, n.published?.publishedAt.toISOString() ?? null])).toEqual([
       // R+7: Monday 23 November 2026, a draft.
       ["2026-11-23", "18:30", "Heron Reach Clubhouse, 4410 Egret Run", null],
-      // R−35, held on Monday 12 October; published at R−40, 2:00 pm EDT.
-      ["2026-10-12", "18:30", "Heron Reach Clubhouse, 4410 Egret Run", "2026-10-07T18:00:00.000Z"],
+      // R−35, held on Monday 12 October; published at R−40 and corrected at R−38, 2:00 pm EDT.
+      ["2026-10-12", "18:30", "Heron Reach Clubhouse, Card Room, 4410 Egret Run", "2026-10-09T18:00:00.000Z"],
     ]);
 
     const [draft, past] = notices;
@@ -123,18 +124,39 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     });
     expect(due).toEqual({ websiteDeadline: new Date("2026-11-21T23:30:00.000Z"), late: false });
 
+    // Published at R−40, then corrected for a room change at R−38, both on time.
+    expect(past?.firstPublishedAt).toEqual(new Date("2026-10-07T18:00:00.000Z"));
     expect(past?.published).toMatchObject({
-      version: 1,
+      version: 2,
       publisher: { name: DANA_WHITFIELD.name },
       authorisingDirector: MARJORIE_KEANE,
       websiteDeadline: new Date("2026-10-10T22:30:00.000Z"),
       late: false,
     });
+    const corrected = await getNotice(database, associationId, past!.id);
+    expect(corrected?.versions.map((v) => [v.version, v.content.place, v.late])).toEqual([
+      [1, "Heron Reach Clubhouse, 4410 Egret Run", false],
+      [2, PAST_BOARD_MEETING_CORRECTED_PLACE, false],
+    ]);
 
-    // On the Notices Page at R, the past meeting is under Past notices and nothing is upcoming yet.
+    // On the Notices Page at R, the past meeting is under Past notices, corrected,
+    // with its earlier version; nothing is upcoming yet.
     const arranged = arrangeNotices(await loadPublicNotices(database, associationId), R, "America/New_York");
     expect(arranged.upcoming).toEqual([]);
-    expect(arranged.past.map((n) => [n.meetingDate, n.agenda.length])).toEqual([["2026-10-12", 6]]);
+    expect(
+      arranged.past.map((n) => [n.meetingDate, n.agenda.length, n.place, n.publishedAt, n.firstPublishedAt]),
+    ).toEqual([
+      [
+        "2026-10-12",
+        6,
+        PAST_BOARD_MEETING_CORRECTED_PLACE,
+        new Date("2026-10-09T18:00:00.000Z"),
+        new Date("2026-10-07T18:00:00.000Z"),
+      ],
+    ]);
+    expect(arranged.past[0]?.previousVersions.map((v) => [v.version, v.place, v.publishedAt])).toEqual([
+      [1, "Heron Reach Clubhouse, 4410 Egret Run", new Date("2026-10-07T18:00:00.000Z")],
+    ]);
   });
 
   it("makes Dana Whitfield the Manager actor, who can't sign in", async () => {

@@ -3,28 +3,40 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { formatInstant } from "@/lib/format";
-import { MEETING_TYPE_NAMES, meetingWhen } from "@/lib/meetings";
+import { listParts, MEETING_TYPE_NAMES, meetingWhen } from "@/lib/meetings";
 import { localInstant } from "@/server/clock/calendar";
 import { noticeDeadline } from "@/server/notices/deadline";
-import { getNotice } from "@/server/notices/queries";
+import { getNotice, listNotices, type NoticeContent } from "@/server/notices/queries";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../session";
-import { AgendaEditor, MeetingForm, PublishForm } from "../forms";
+import { AgendaEditor, DiscardChangesForm, MeetingForm, PublishForm, RelatedNoticeForm, WithdrawForm } from "../forms";
 
 type Props = { params: Promise<{ associationId: string; noticeId: string }> };
 
 export const metadata: Metadata = { title: "Board Meeting Notice" };
 
-/** One Notice: its calculated deadline, the draft's details and agenda, and Publish (D-075, D-077). */
+/**
+ * One Notice (D-075, D-077, D-081): its calculated deadline, and then by state:
+ * a draft's details, agenda and Publish; a published Notice's versions, the
+ * correction being prepared and Withdraw; a withdrawn Notice's reason.
+ */
 export default async function NoticePage({ params }: Props) {
   const { associationId, noticeId } = await params;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
-  const notice = await getNotice(database, associationId, noticeId);
+  const [notice, notices] = await Promise.all([
+    getNotice(database, associationId, noticeId),
+    listNotices(database, associationId),
+  ]);
   if (!notice) notFound();
 
-  const { timeZone, published } = notice;
+  const { timeZone, published, withdrawal, versions, unpublishedChanges } = notice;
+  const current = versions.at(-1)?.content ?? null;
   const now = clock.now();
+  const at = (instant: Date) => formatInstant(instant, timeZone);
+  const title = `${MEETING_TYPE_NAMES[notice.meetingType]} Notice`;
+
+  // The working copy's deadline: the one a Publish or correction would be checked against now.
   const { websiteDeadline, late } = noticeDeadline({
     meetingType: "board_meeting",
     startsAt: localInstant(notice.meetingDate, notice.startTime, timeZone),
@@ -32,8 +44,18 @@ export default async function NoticePage({ params }: Props) {
     settings: notice.settings,
     publishAt: now,
   });
-  const at = (instant: Date) => formatInstant(instant, timeZone);
-  const title = `${MEETING_TYPE_NAMES[notice.meetingType]} Notice`;
+  const correcting = published !== null && withdrawal === null && unpublishedChanges.length > 0;
+  const shownDeadline = published && !correcting ? published.websiteDeadline : websiteDeadline;
+
+  const noticeLabel = (id: string | null) => {
+    const other = notices.find((n) => n.id === id);
+    return other && `${MEETING_TYPE_NAMES[other.meetingType]}: ${meetingWhen(other)}`;
+  };
+  const relatedOptions = notices
+    .filter((other) => other.id !== noticeId)
+    .map((other) => ({ value: other.id, label: noticeLabel(other.id)! }));
+  const meetingStarted =
+    current !== null && localInstant(current.meetingDate, current.startTime, timeZone).getTime() <= now.getTime();
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
@@ -43,80 +65,120 @@ export default async function NoticePage({ params }: Props) {
         </Link>
       </p>
       <h1 className="mt-4 text-3xl font-semibold">{title}</h1>
-      <p className="mt-2 text-xl">{meetingWhen(notice)}</p>
-      <p className="mt-4 inline-block rounded-md border-2 border-border px-3 py-1 font-semibold">
-        {published ? `Published ${at(published.publishedAt)}` : "Draft: not on the Public Site"}
-      </p>
+      <p className="mt-2 text-xl">{meetingWhen(current ?? notice)}</p>
+      <ul aria-label="Status" className="mt-4 flex flex-wrap gap-3">
+        {!published && <Badge>Draft: not on the Public Site</Badge>}
+        {notice.firstPublishedAt && <Badge>Published {at(notice.firstPublishedAt)}</Badge>}
+        {published && published.version > 1 && <Badge>Corrected {at(published.publishedAt)}</Badge>}
+        {withdrawal && <Badge>Withdrawn {at(withdrawal.withdrawnAt)}</Badge>}
+        {correcting && <Badge>Unpublished changes</Badge>}
+      </ul>
+
+      {withdrawal && (
+        <Section id="withdrawn" title="Withdrawn">
+          <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+            <dt className="font-semibold">Withdrawn</dt>
+            <dd>{at(withdrawal.withdrawnAt)}</dd>
+            <dt className="font-semibold">Withdrawn by</dt>
+            <dd>{withdrawal.withdrawnBy.name}</dd>
+            <dt className="font-semibold">Reason</dt>
+            <dd className="whitespace-pre-line">{withdrawal.reason}</dd>
+          </dl>
+          <p className="mt-4 max-w-prose">
+            The Notices Page shows it marked withdrawn, with the date and reason, until the meeting date; then it leaves
+            the Public Site. It stays here, and can no longer be corrected.
+          </p>
+        </Section>
+      )}
 
       <Section id="deadline" title="Calculated deadline (working reading)">
-        <p className="text-xl font-semibold">{at(published?.websiteDeadline ?? websiteDeadline)}</p>
+        {shownDeadline && <p className="text-xl font-semibold">{at(shownDeadline)}</p>}
         <p className="mt-2 max-w-prose">
           48 hours before the meeting starts, counted by clock time in the Association&apos;s time zone. The app works
           this out as a working reading; confirm it against your bylaws&apos; notice period.
+          {correcting && " A correction is checked against the meeting as corrected, at the time it is published."}
           {notice.settings.boardMeetingBylawsOwnRule &&
             " The Association record says the bylaws set their own Board Meeting notice rule."}
         </p>
-        {published?.late && published.websiteDeadline && (
+        {versions
+          .filter((version) => version.late && version.websiteDeadline)
+          .map((version) => (
+            <p key={version.version} className="mt-4 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
+              <strong>{version.version === 1 ? "Published late." : `Version ${version.version} published late.`}</strong>{" "}
+              The calculated deadline was {at(version.websiteDeadline!)}, and it was published {at(version.publishedAt)},
+              after the late warning was acknowledged. This warning stays here and never appears on the Notices Page.
+            </p>
+          ))}
+        {(!published || correcting) && late && (
           <p className="mt-4 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
-            <strong>Published late.</strong> The calculated deadline was {at(published.websiteDeadline)}, and the Notice
-            was published {at(published.publishedAt)}, after the late warning was acknowledged. This warning stays here
-            and never appears on the Notices Page.
-          </p>
-        )}
-        {!published && late && (
-          <p className="mt-4 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
-            <strong>Publishing now would be late.</strong> You can still publish it; you&apos;ll be asked to acknowledge
-            the warning.
+            <strong>{published ? "Publishing the correction now would be late." : "Publishing now would be late."}</strong>{" "}
+            You can still publish it; you&apos;ll be asked to acknowledge the warning.
           </p>
         )}
       </Section>
 
-      {published ? (
+      {published && current && (
         <>
-          <Section id="publication" title="Publication">
-            <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-6 gap-y-2">
-              <dt className="font-semibold">Published</dt>
-              <dd>{at(published.publishedAt)}</dd>
-              <dt className="font-semibold">Published by</dt>
-              <dd>{published.publisher.name}</dd>
-              <dt className="font-semibold">Authorising director</dt>
-              <dd>{published.authorisingDirector}</dd>
-            </dl>
+          <Section id="history" title="Publication history">
+            <table className="w-full border-collapse text-left">
+              <caption className="sr-only">Every published version, oldest first</caption>
+              <thead>
+                <tr className="border-b-2 border-foreground/60">
+                  <th scope="col" className="py-2 pr-4">Version</th>
+                  <th scope="col" className="py-2 pr-4">Published</th>
+                  <th scope="col" className="py-2 pr-4">Published by</th>
+                  <th scope="col" className="py-2 pr-4">Authorising director</th>
+                  <th scope="col" className="py-2">Late check</th>
+                </tr>
+              </thead>
+              <tbody>
+                {versions.map((version) => (
+                  <tr key={version.version} className="border-b border-border align-top">
+                    <th scope="row" className="py-3 pr-4 font-normal">
+                      {version.version === 1 ? "1 (original)" : `${version.version} (correction)`}
+                    </th>
+                    <td className="py-3 pr-4">{at(version.publishedAt)}</td>
+                    <td className="py-3 pr-4">{version.publisher.name}</td>
+                    <td className="py-3 pr-4">{version.authorisingDirector}</td>
+                    <td className="py-3">{version.late ? <strong>Published late</strong> : "On time"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
             <p className="mt-4 max-w-prose text-muted-foreground">
-              Who published it and the authorising director are recorded here only; the Notices Page never shows them.
+              The Notices Page shows every version with its publish time. Who published each one, the authorising
+              director and the late check are recorded here only.
             </p>
           </Section>
-          <Section id="meeting" title="Meeting">
-            <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-6 gap-y-2">
-              <dt className="font-semibold">Place</dt>
-              <dd className="whitespace-pre-line">{notice.place}</dd>
-              {notice.remoteJoining && (
-                <>
-                  <dt className="font-semibold">Joining remotely</dt>
-                  <dd className="whitespace-pre-line">{notice.remoteJoining}</dd>
-                </>
-              )}
-              {notice.otherInformation && (
-                <>
-                  <dt className="font-semibold">Other information</dt>
-                  <dd className="whitespace-pre-line">{notice.otherInformation}</dd>
-                </>
-              )}
-            </dl>
-          </Section>
-          <Section id="agenda" title="Agenda">
-            <ol className="list-decimal space-y-2 pl-6">
-              {notice.agenda.map((item) => (
-                <li key={item.id}>
-                  <span className="font-semibold">{item.title}</span>
-                  {item.description && <p className="whitespace-pre-line">{item.description}</p>}
-                </li>
-              ))}
-            </ol>
+
+          <Section id="current" title={`As published (version ${published.version})`}>
+            <PublishedContent content={current} relatedLabel={noticeLabel(current.relatedNoticeId) ?? null} />
           </Section>
         </>
-      ) : (
+      )}
+
+      {!withdrawal && (
         <>
+          {published && (
+            <Section id="correct" title="Correct this Notice">
+              <p className="max-w-prose">
+                A published Notice is never edited in place. Change the meeting, agenda or related Notice below, then
+                publish the changes as a correction: a new version with its own publish time and late check. The
+                earlier versions stay on the Notices Page.
+              </p>
+              {correcting ? (
+                <>
+                  <p className="mt-4 max-w-prose font-semibold">
+                    Unpublished changes to the {listParts(unpublishedChanges)}. The Notices Page still shows version{" "}
+                    {published.version}.
+                  </p>
+                  <DiscardChangesForm associationId={associationId} noticeId={noticeId} />
+                </>
+              ) : (
+                <p className="mt-4 max-w-prose">No unpublished changes.</p>
+              )}
+            </Section>
+          )}
           <Section id="meeting" title="Meeting">
             <MeetingForm
               associationId={associationId}
@@ -134,27 +196,108 @@ export default async function NoticePage({ params }: Props) {
           <Section id="agenda" title="Agenda">
             <AgendaEditor associationId={associationId} noticeId={noticeId} items={notice.agenda} />
           </Section>
-          <Section id="publish" title="Publish">
-            {notice.siteStatus === "live" ? (
+          <Section id="related" title="Related Notice">
+            {relatedOptions.length === 0 ? (
+              <p className="max-w-prose">There are no other Notices to link yet.</p>
+            ) : (
+              <RelatedNoticeForm
+                associationId={associationId}
+                noticeId={noticeId}
+                relatedNoticeId={notice.relatedNoticeId}
+                options={relatedOptions}
+              />
+            )}
+          </Section>
+          <Section id="publish" title={published ? "Publish correction" : "Publish"}>
+            {notice.siteStatus !== "live" ? (
+              <p className="max-w-prose rounded-md border-2 border-border p-4">
+                {notice.siteStatus === "offline"
+                  ? "The Public Site is offline, so nothing can be published until it is live again."
+                  : "The Public Site hasn't launched yet, so this Notice can't be published until it has."}{" "}
+                You can keep editing.
+              </p>
+            ) : (
+              // Kept mounted once there is nothing left to publish, so its confirmation stays.
               <PublishForm
                 associationId={associationId}
                 noticeId={noticeId}
                 lateDeadline={late ? at(websiteDeadline) : null}
                 authorisingDirector={notice.authorisingDirector}
+                correction={
+                  published
+                    ? correcting
+                      ? { version: published.version + 1, changes: listParts(unpublishedChanges) }
+                      : "nothing to publish"
+                    : null
+                }
               />
-            ) : (
-              <p className="max-w-prose rounded-md border-2 border-border p-4">
-                {notice.siteStatus === "offline"
-                  ? "The Public Site is offline, so this Notice can't be published until it is live again."
-                  : "The Public Site hasn't launched yet, so this Notice can't be published until it has."}{" "}
-                You can keep editing the draft.
-              </p>
             )}
           </Section>
+          {published && (
+            <Section id="withdraw" title="Withdraw">
+              {meetingStarted ? (
+                <p className="max-w-prose">The meeting has started, so this Notice can no longer be withdrawn.</p>
+              ) : (
+                <>
+                  <p className="mb-5 max-w-prose">
+                    Withdrawing keeps the Notice on the Notices Page, marked withdrawn with the date and your reason,
+                    until the meeting date. It can&apos;t be undone, and a withdrawn Notice can&apos;t be corrected. To
+                    move the meeting, correct the date instead.
+                  </p>
+                  <WithdrawForm associationId={associationId} noticeId={noticeId} />
+                </>
+              )}
+            </Section>
+          )}
         </>
       )}
     </main>
   );
+}
+
+/** What the current version says, read-only. */
+function PublishedContent({ content, relatedLabel }: { content: NoticeContent; relatedLabel: string | null }) {
+  return (
+    <>
+      <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+        <dt className="font-semibold">Meeting</dt>
+        <dd>{meetingWhen(content)}</dd>
+        <dt className="font-semibold">Place</dt>
+        <dd className="whitespace-pre-line">{content.place}</dd>
+        {content.remoteJoining && (
+          <>
+            <dt className="font-semibold">Joining remotely</dt>
+            <dd className="whitespace-pre-line">{content.remoteJoining}</dd>
+          </>
+        )}
+        {content.otherInformation && (
+          <>
+            <dt className="font-semibold">Other information</dt>
+            <dd className="whitespace-pre-line">{content.otherInformation}</dd>
+          </>
+        )}
+        {relatedLabel && (
+          <>
+            <dt className="font-semibold">Related Notice</dt>
+            <dd>{relatedLabel}</dd>
+          </>
+        )}
+      </dl>
+      <h3 className="mt-6 mb-2 text-xl font-semibold">Agenda as published</h3>
+      <ol className="list-decimal space-y-2 pl-6">
+        {content.agenda.map((item) => (
+          <li key={item.id}>
+            <span className="font-semibold">{item.title}</span>
+            {item.description && <p className="whitespace-pre-line">{item.description}</p>}
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+function Badge({ children }: { children: React.ReactNode }) {
+  return <li className="inline-block rounded-md border-2 border-border px-3 py-1 font-semibold">{children}</li>;
 }
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {

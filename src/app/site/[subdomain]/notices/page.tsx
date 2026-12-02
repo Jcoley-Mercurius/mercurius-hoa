@@ -5,7 +5,10 @@ import { PublicNoticeArticle } from "../notice";
 
 export const metadata: Metadata = { title: "Notices" };
 
-/** The Notices Page (D-081): "Upcoming" and "Past notices". */
+/**
+ * The Notices Page (D-081): "Upcoming", withdrawn Notices included until the
+ * meeting date, and "Past notices" for 12 months after the meeting.
+ */
 export default async function NoticesPage({ params }: { params: Promise<{ subdomain: string }> }) {
   const site = await publicSite((await params).subdomain);
   const { upcoming, past } = await publicNotices(site);
