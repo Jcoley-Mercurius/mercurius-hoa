@@ -66,7 +66,9 @@ test.describe("app. and staff.", () => {
     const workspace = await page.goto(address("app"));
     expect(workspace?.status()).toBe(200);
     expect(workspace?.headers()["x-robots-tag"]).toContain("noindex");
-    await expect(page.getByRole("heading", { level: 1, name: "Mercurius HOA Workspace" })).toBeVisible();
+    // Nobody is signed in, so the Workspace asks for sign-in.
+    await expect(page).toHaveURL(address("app", "/sign-in"));
+    await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
 
     const staff = await page.goto(address("staff"));
     expect(staff?.status()).toBe(200);
@@ -77,11 +79,9 @@ test.describe("app. and staff.", () => {
     await page.goto(address("app"));
     await page.goto(address("staff"));
 
+    // The Workspace sets its session cookie only at sign-in (manager-sign-in.spec.ts).
     const cookies = await context.cookies();
-    expect(cookies.map((c) => [c.name, c.domain]).sort()).toEqual([
-      ["hoa-staff-session", "staff.localhost"],
-      ["hoa-workspace-session", "app.localhost"],
-    ]);
+    expect(cookies.map((c) => [c.name, c.domain]).sort()).toEqual([["hoa-staff-session", "staff.localhost"]]);
 
     // allHeaders() includes the Cookie header the browser's network stack adds.
     const cookieSentTo = async (label: string) =>
@@ -92,7 +92,7 @@ test.describe("app. and staff.", () => {
       "heronreach-demo.localhost": await cookieSentTo("heronreach-demo"),
     };
 
-    expect(sent["app.localhost"]).toMatch(/^hoa-workspace-session=[^;]+$/);
+    expect(sent["app.localhost"]).toBe("");
     expect(sent["staff.localhost"]).toMatch(/^hoa-staff-session=[^;]+$/);
     expect(sent["heronreach-demo.localhost"]).toBe("");
   });

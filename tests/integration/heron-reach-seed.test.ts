@@ -4,8 +4,10 @@ import { getAssociationRecord, listAuditEntries } from "@/server/associations/qu
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
 import { loadPublicSite } from "@/server/site/public-site";
-import { DANA_WHITFIELD, MORGAN_REYES, seedHeronReach } from "@/seed/heron-reach";
-import { uniqueSubdomain } from "./support";
+import { managedAssociations } from "@/server/people/invitations";
+import { signIn } from "@/server/people/sign-in";
+import { DANA_WHITFIELD, DANA_WHITFIELD_EMAIL, MORGAN_REYES, seedHeronReach } from "@/seed/heron-reach";
+import { PASSWORD, testServices, uniqueEmail, uniqueSubdomain } from "./support";
 
 const database = createDatabase();
 afterAll(() => database.close());
@@ -47,6 +49,7 @@ describe("Heron Reach seed", () => {
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
       ["association.create", MORGAN_REYES.name, "2026-07-19T18:00:00.000Z"],
+      ["demo.add_fictional_manager", MORGAN_REYES.name, "2026-07-19T18:00:00.000Z"],
       ["association.edit_record", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
       ["association.record_budget", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
       ["association.record_budget", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
@@ -55,5 +58,38 @@ describe("Heron Reach seed", () => {
     expect(audit.at(-1)?.detail).toEqual({ authorisingDirector: "Marjorie Keane", previousWebsite: "none" });
 
     expect(await loadPublicSite(database, subdomain)).toMatchObject({ displayName: "Heron Reach", demo: true });
+  });
+
+  it("makes Dana Whitfield the Manager actor, who can't sign in", async () => {
+    const clock = new FakeClock(R);
+    const { associationId } = await seedHeronReach({ database, clock, resetMoment: R, subdomain: uniqueSubdomain("heronreach") });
+    expect(await managedAssociations(database, DANA_WHITFIELD.id)).toContainEqual({
+      id: associationId,
+      name: "Heron Reach",
+      demo: true,
+    });
+    const outcome = await signIn(testServices({ database, clock }), { headers: new Headers(), source: "seed-test" }, {
+      email: DANA_WHITFIELD_EMAIL,
+      password: PASSWORD,
+    });
+    expect(outcome.kind).toBe("refused");
+  });
+
+  it("can add a presenter's Manager login, who then signs in and must enrol an authenticator", async () => {
+    const clock = new FakeClock(R);
+    const email = uniqueEmail("presenter", "mercuriusmarketplace.com");
+    const { associationId, presenterId } = await seedHeronReach({
+      database,
+      clock,
+      resetMoment: R,
+      subdomain: uniqueSubdomain("heronreach"),
+      presenter: { name: "Pat Presenter", email, password: PASSWORD },
+    });
+    expect(await managedAssociations(database, presenterId!)).toEqual([{ id: associationId, name: "Heron Reach", demo: true }]);
+    const outcome = await signIn(testServices({ database, clock }), { headers: new Headers(), source: "seed-test-2" }, {
+      email,
+      password: PASSWORD,
+    });
+    expect(outcome.kind).toBe("enrol");
   });
 });

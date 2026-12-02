@@ -17,6 +17,12 @@ export type Tx = Transaction<DB>;
 export interface Database {
   /** Runs `work` in one transaction scoped to one Association. */
   inAssociation<T>(associationId: string, work: (tx: Tx) => Promise<T>): Promise<T>;
+  /**
+   * Runs `work` in one transaction scoped to no Association: it sees no
+   * Association's rows, only what the definer functions and unscoped tables
+   * (logins, attempts, e-mail that belongs to no Association) let it.
+   */
+  outsideAssociation<T>(work: (tx: Tx) => Promise<T>): Promise<T>;
   /** Which Association an address's subdomain names, if any. */
   associationIdForSubdomain(subdomain: string): Promise<string | null>;
   close(): Promise<void>;
@@ -43,6 +49,8 @@ export function createDatabase(connectionString: string = databaseUrl()): Databa
 
   return {
     inAssociation: (associationId, work) => asAppRole(associationId, work),
+
+    outsideAssociation: (work) => asAppRole(null, work),
 
     associationIdForSubdomain: (subdomain) =>
       asAppRole(null, async (tx) => {

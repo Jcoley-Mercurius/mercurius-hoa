@@ -69,6 +69,110 @@ export interface AuditLog {
   occurredAt: Timestamp;
 }
 
+export interface EmailDelivery {
+  associationId: string | null;
+  attemptedAt: Timestamp;
+  detail: string | null;
+  id: Generated<Int8>;
+  messageId: string;
+  outcome: string;
+}
+
+export interface EmailMessage {
+  associationId: string | null;
+  body: string;
+  createdAt: Timestamp;
+  id: Generated<string>;
+  kind: string;
+  recipients: string[];
+  subject: string;
+  withheld: string | null;
+}
+
+export interface ManagerInvitation {
+  associationId: string;
+  email: string;
+  expiresAt: Timestamp;
+  id: Generated<string>;
+  invitedAt: Timestamp;
+  sequence: Generated<Int8>;
+  tokenHash: string;
+}
+
+export interface ManagerRole {
+  associationId: string;
+  grantedAt: Timestamp;
+  id: Generated<string>;
+  invitationId: string | null;
+  personId: string;
+}
+
+export interface PeopleAccount {
+  accessToken: string | null;
+  accessTokenExpiresAt: Timestamp | null;
+  accountId: string;
+  createdAt: Generated<Timestamp>;
+  id: Generated<string>;
+  idToken: string | null;
+  password: string | null;
+  providerId: string;
+  refreshToken: string | null;
+  refreshTokenExpiresAt: Timestamp | null;
+  scope: string | null;
+  updatedAt: Generated<Timestamp>;
+  userId: string;
+}
+
+export interface PeopleAttempt {
+  attemptedAt: Timestamp;
+  id: Generated<Int8>;
+  keyHash: string;
+  succeeded: boolean;
+}
+
+export interface PeopleSession {
+  createdAt: Generated<Timestamp>;
+  expiresAt: Timestamp;
+  id: Generated<string>;
+  ipAddress: string | null;
+  token: string;
+  updatedAt: Generated<Timestamp>;
+  userAgent: string | null;
+  userId: string;
+}
+
+export interface PeopleTwoFactor {
+  backupCodes: string;
+  failedVerificationCount: Generated<number>;
+  id: Generated<string>;
+  lockedUntil: Timestamp | null;
+  secret: string;
+  userId: string;
+  verified: Generated<boolean>;
+}
+
+export interface PeopleUser {
+  camLicenceNumber: string | null;
+  createdAt: Generated<Timestamp>;
+  email: string;
+  emailVerified: Generated<boolean>;
+  id: Generated<string>;
+  image: string | null;
+  name: string;
+  signInDisabled: Generated<boolean>;
+  twoFactorEnabled: Generated<boolean>;
+  updatedAt: Generated<Timestamp>;
+}
+
+export interface PeopleVerification {
+  createdAt: Generated<Timestamp>;
+  expiresAt: Timestamp;
+  id: Generated<string>;
+  identifier: string;
+  updatedAt: Generated<Timestamp>;
+  value: string;
+}
+
 export interface SiteStatusEvent {
   associationId: string;
   authorisingDirector: string;
@@ -84,5 +188,15 @@ export interface DB {
   association: Association;
   associationBudget: AssociationBudget;
   auditLog: AuditLog;
+  emailDelivery: EmailDelivery;
+  emailMessage: EmailMessage;
+  managerInvitation: ManagerInvitation;
+  managerRole: ManagerRole;
+  "people.account": PeopleAccount;
+  "people.attempt": PeopleAttempt;
+  "people.session": PeopleSession;
+  "people.twoFactor": PeopleTwoFactor;
+  "people.user": PeopleUser;
+  "people.verification": PeopleVerification;
   siteStatusEvent: SiteStatusEvent;
 }

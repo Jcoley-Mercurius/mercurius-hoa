@@ -2,6 +2,9 @@ import { defineConfig } from "@playwright/test";
 
 import { E2E_PORT } from "./tests/e2e/addresses";
 
+// Invitation links made in the test process point at the test server.
+process.env.HOA_PORT = String(E2E_PORT);
+
 // Needs the local database (`npm run db:start`) and a build (`npm run build`).
 // Global setup resets the database and runs the Heron Reach seed with R pinned.
 export default defineConfig({
@@ -26,6 +29,10 @@ export default defineConfig({
     env: {
       DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:54422/postgres",
       HOA_DOMAIN: "localhost",
+      HOA_PORT: String(E2E_PORT),
+      PEOPLE_AUTH_SECRET: "end-to-end-test-secret-not-for-any-deployment",
+      // The test server has no Resend key; it logs any e-mail it would send.
+      HOA_ALLOW_UNSENT_EMAIL: "1",
     },
   },
 });

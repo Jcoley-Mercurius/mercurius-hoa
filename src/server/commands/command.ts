@@ -1,16 +1,23 @@
 import type { Clock } from "@/server/clock/clock";
 import type { Database, Tx } from "@/server/db/database";
 import type { Json } from "@/server/db/schema.generated";
+import { deliverEmails, recordEmail, type EmailToSend, type PendingEmail } from "@/server/mail/outbox";
+import type { MailTransport } from "@/server/mail/transport";
 
 /**
  * The command seam. Every state change is a named command that runs in one
  * transaction through the data module. It checks who is acting, writes its
- * records, and writes its audit entry in the same transaction (D-122).
+ * records, and writes its audit entry in the same transaction (D-122). E-mail it
+ * sends is recorded in that transaction and handed over only after it commits.
  */
 
-export type ActorKind = "staff" | "manager";
+/**
+ * Who can act: Mercurius Staff; a Manager, acting for an Association they hold the
+ * role on; or a person acting for themselves, such as when accepting an invitation.
+ */
+export type ActorKind = "staff" | "manager" | "person";
 
-/** Who is acting: a Mercurius Staff member or a Manager, named as they appear in the audit log. */
+/** Who is acting, named as they appear in the audit log. */
 export interface Actor {
   kind: ActorKind;
   id: string;
@@ -23,6 +30,8 @@ export interface CommandContext {
   /** The clock's "now" when the command started; every time it records is this one. */
   now: Date;
   associationId: string;
+  /** Records an e-mail from this Association; it is sent once the command commits. */
+  sendEmail(email: EmailToSend): Promise<void>;
 }
 
 export interface CommandResult<Output> {
@@ -61,15 +70,41 @@ export type RunCommand = <Input, Output>(
   input: Input,
 ) => Promise<Output>;
 
-export function createCommandRunner({ database, clock }: { database: Database; clock: Clock }): RunCommand {
+export function createCommandRunner({
+  database,
+  clock,
+  mailer,
+}: {
+  database: Database;
+  clock: Clock;
+  /** Where e-mail goes. A runner without one refuses any command that sends e-mail. */
+  mailer?: MailTransport;
+}): RunCommand {
   return async (command, actor, input) => {
     if (!command.actors.includes(actor.kind)) {
       throw new CommandRefused(command.name, `${describeKind(actor.kind)} may not run ${command.name}.`);
     }
     const associationId = command.associationId(input);
     const now = clock.now();
-    return database.inAssociation(associationId, async (tx) => {
-      const { output, audit } = await command.execute({ tx, actor, now, associationId }, input);
+    const pending: PendingEmail[] = [];
+
+    const output = await database.inAssociation(associationId, async (tx) => {
+      if (actor.kind === "manager" && !(await holdsManagerRole(tx, associationId, actor.id))) {
+        throw new CommandRefused(command.name, `${actor.name} is not a Manager of this Association.`);
+      }
+
+      const sendEmail = async (email: EmailToSend) => {
+        if (!mailer) throw new Error(`${command.name} sends e-mail, but this command runner has no mailer.`);
+        const association = await tx
+          .selectFrom("association")
+          .select("demo")
+          .where("id", "=", associationId)
+          .executeTakeFirstOrThrow();
+        const message = await recordEmail(tx, { associationId, demo: association.demo, now, email });
+        if (message) pending.push(message);
+      };
+
+      const { output, audit } = await command.execute({ tx, actor, now, associationId, sendEmail }, input);
       await tx
         .insertInto("auditLog")
         .values({
@@ -84,9 +119,29 @@ export function createCommandRunner({ database, clock }: { database: Database; c
         .execute();
       return output;
     });
+
+    if (mailer && pending.length > 0) await deliverEmails({ database, transport: mailer, clock }, pending);
+    return output;
   };
 }
 
+async function holdsManagerRole(tx: Tx, associationId: string, personId: string): Promise<boolean> {
+  const role = await tx
+    .selectFrom("managerRole")
+    .select("id")
+    .where("associationId", "=", associationId)
+    .where("personId", "=", personId)
+    .executeTakeFirst();
+  return role !== undefined;
+}
+
 function describeKind(kind: ActorKind): string {
-  return kind === "staff" ? "Mercurius Staff" : "A Manager";
+  switch (kind) {
+    case "staff":
+      return "Mercurius Staff";
+    case "manager":
+      return "A Manager";
+    case "person":
+      return "A person acting for themselves";
+  }
 }

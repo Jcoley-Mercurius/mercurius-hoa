@@ -2,13 +2,12 @@ import { execFileSync } from "node:child_process";
 
 import { createAssociation, editAssociationRecord, launchSite, takeSiteOffline } from "@/server/associations/commands";
 import { FakeClock } from "@/server/clock/clock";
-import { createCommandRunner, type Actor } from "@/server/commands/command";
+import { createCommandRunner } from "@/server/commands/command";
 import { createDatabase } from "@/server/db/database";
+import { MemoryTransport } from "@/server/mail/transport";
 import { seedHeronReach } from "@/seed/heron-reach";
+import { invitedManager, STAFF } from "../integration/support";
 import { NOT_LAUNCHED, OFFLINE, PINNED_R } from "./addresses";
-
-const STAFF: Actor = { kind: "staff", id: "00000000-0000-4000-8000-0000000e2e01", name: "E2E Staff" };
-const MANAGER: Actor = { kind: "manager", id: "00000000-0000-4000-8000-0000000e2e02", name: "E2E Manager" };
 
 /**
  * `supabase db reset` restarts the database container and can reconnect before
@@ -37,7 +36,8 @@ export default async function globalSetup() {
     await seedHeronReach({ database, clock, resetMoment: PINNED_R });
 
     clock.set(PINNED_R);
-    const run = createCommandRunner({ database, clock });
+    const mailer = new MemoryTransport();
+    const run = createCommandRunner({ database, clock, mailer });
     for (const subdomain of [NOT_LAUNCHED, OFFLINE]) {
       const { associationId } = await run(createAssociation, STAFF, {
         legalName: `${subdomain} Homeowners' Association, Inc.`,
@@ -45,6 +45,7 @@ export default async function globalSetup() {
         subdomain,
         demo: false,
       });
+      const MANAGER = await invitedManager({ run, mailer }, associationId);
       await run(editAssociationRecord, MANAGER, {
         associationId,
         changes: { displayName: `Hidden ${subdomain}`, firmName: "Hidden Firm", firmPhone: "(239) 555-0199" },

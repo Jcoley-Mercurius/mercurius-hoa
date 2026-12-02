@@ -1,16 +1,45 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = {
-  title: "Workspace · Mercurius HOA",
-  robots: { index: false, follow: false },
-};
+import { PageFrame } from "./page-frame";
+import { currentManager } from "./session";
+import { SignOutButton } from "./sign-out-button";
 
-// The Workspace's own address (D-119). Sign-in and the Association picker arrive with ticket 02.
-export default function Workspace() {
+export const metadata: Metadata = { title: "Choose an Association" };
+
+/**
+ * After sign-in: the Association picker (D-068). Every Workspace screen covers
+ * one Association, so a Manager of one goes straight to it.
+ */
+export default async function AssociationPicker() {
+  const { person, associations } = await currentManager();
+  if (associations.length === 1) redirect(`/associations/${associations[0]!.id}`);
+
   return (
-    <main className="mx-auto max-w-2xl px-6 py-16">
-      <h1 className="text-3xl font-semibold">Mercurius HOA Workspace</h1>
-      <p className="mt-4 text-muted-foreground">Sign-in for Managers is not available yet.</p>
-    </main>
+    <PageFrame title="Choose an Association">
+      {associations.length === 0 ? (
+        <p className="max-w-prose">
+          {person.name}, you aren&apos;t a Manager of any Association yet. When you accept an invitation, it will appear
+          here.
+        </p>
+      ) : (
+        <nav aria-label="Your Associations">
+          <ul className="space-y-3">
+            {associations.map((association) => (
+              <li key={association.id}>
+                <Link href={`/associations/${association.id}`} className="text-xl font-semibold">
+                  {association.name}
+                </Link>
+                {association.demo && <span className="ml-2 text-muted-foreground">(demonstration)</span>}
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
+      <div className="mt-10">
+        <SignOutButton />
+      </div>
+    </PageFrame>
   );
 }
