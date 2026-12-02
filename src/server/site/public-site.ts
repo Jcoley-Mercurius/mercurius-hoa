@@ -1,8 +1,10 @@
 import { siteStatus } from "@/server/associations/site-status";
-import { clockTime, localDate, localInstant } from "@/server/clock/calendar";
+import { localDate, localInstant } from "@/server/clock/calendar";
 import type { Database, Tx } from "@/server/db/database";
 import type { MeetingKind, MeetingType } from "@/server/db/schema.generated";
 import type { FileStore, StoredFile } from "@/server/files/file-store";
+import { publishedVersions, withdrawals, type VersionRow } from "@/server/notices/content";
+import { isShown } from "@/server/owner-area/visibility";
 
 /** What the Public Site shows of an Association (D-066, D-072). */
 export interface PublicSite {
@@ -88,17 +90,14 @@ async function liveHomepage(tx: Tx, associationId: string) {
     .executeTakeFirst();
 }
 
+
 // ---------------------------------------------------------------------------
-// Notices (D-077, D-081)
+// Notices (D-011, D-075, D-077, D-081)
 // ---------------------------------------------------------------------------
 
-/**
- * A Notice as the Notices Page shows it: its latest published version. It never
- * carries the publisher, the authorising director or any late warning (D-010,
- * D-077), so a page can't show them by mistake.
- */
-export interface PublicNotice {
-  noticeId: string;
+/** One published version of a Notice as the Notices Page shows it. */
+export interface PublicNoticeVersion {
+  version: number;
   meetingType: MeetingType;
   meetingKind: MeetingKind;
   meetingDate: string;
@@ -110,82 +109,114 @@ export interface PublicNotice {
   agenda: { position: number; title: string; description: string | null }[];
 }
 
-/** The cache tag of an Association's Notices Page data, purged on Publish (D-119). */
+/**
+ * A Notice as the Notices Page shows it: its current version, every earlier one
+ * with its own publish time, and any withdrawal with its reason. It never carries
+ * the publisher, the authorising director, who withdrew it or any late warning
+ * (D-010, D-077, D-081), so a page can't show them by mistake.
+ */
+export interface PublicNotice extends PublicNoticeVersion {
+  noticeId: string;
+  /** When version 1 was published: the original publish time (D-011). */
+  firstPublishedAt: Date;
+  /** Earlier versions, latest first. Empty unless the Notice has been corrected. */
+  previousVersions: PublicNoticeVersion[];
+  withdrawal: { withdrawnAt: Date; reason: string } | null;
+  /** The related Notice the current version links to (D-075). */
+  relatedNoticeId: string | null;
+}
+
+/** The cache tag of an Association's Notices Page data, purged on Publish and Withdraw (D-119). */
 export function publicNoticesTag(associationId: string): string {
   return `public-notices:${associationId}`;
 }
 
-/** The latest published version of each of a live Association's Notices. */
+/** Every published Notice of a live Association, with all its versions. */
 export async function loadPublicNotices(database: Database, associationId: string): Promise<PublicNotice[]> {
   return database.inAssociation(associationId, async (tx) => {
     if ((await siteStatus(tx, associationId)) !== "live") return [];
-    const rows = await tx
-      .selectFrom("noticeVersion as version")
-      .select([
-        "version.id",
-        "version.noticeId",
-        "version.meetingType",
-        "version.meetingKind",
-        "version.meetingDate",
-        "version.startTime",
-        "version.place",
-        "version.remoteJoining",
-        "version.otherInformation",
-        "version.publishedAt",
-      ])
-      .where("version.associationId", "=", associationId)
-      .where(({ not, exists, selectFrom }) =>
-        not(
-          exists(
-            selectFrom("noticeVersion as later")
-              .select("later.id")
-              .whereRef("later.noticeId", "=", "version.noticeId")
-              .whereRef("later.version", ">", "version.version"),
-          ),
-        ),
-      )
-      .execute();
-    if (rows.length === 0) return [];
-
-    const items = await tx
-      .selectFrom("noticeVersionAgendaItem")
-      .select(["noticeVersionId", "position", "title", "description"])
-      .where(
-        "noticeVersionId",
-        "in",
-        rows.map((row) => row.id),
-      )
-      .orderBy("position")
-      .execute();
-
-    return rows.map(({ id, startTime, ...row }) => ({
-      ...row,
-      startTime: clockTime(startTime),
-      agenda: items
-        .filter((item) => item.noticeVersionId === id)
-        .map(({ position, title, description }) => ({ position, title, description })),
-    }));
+    const versions = await publishedVersions(tx, associationId);
+    const withdrawn = await withdrawals(tx, associationId);
+    return [...versions].map(([noticeId, rows]) => {
+      const [current, ...previous] = rows.map(publicVersion).reverse();
+      const withdrawal = withdrawn.get(noticeId);
+      return {
+        noticeId,
+        ...current!,
+        firstPublishedAt: rows[0]!.publishedAt,
+        previousVersions: previous,
+        withdrawal: withdrawal ? { withdrawnAt: withdrawal.withdrawnAt, reason: withdrawal.reason } : null,
+        relatedNoticeId: rows.at(-1)!.content.relatedNoticeId,
+      };
+    });
   });
 }
 
+/** Only what the Notices Page shows of a version: nothing of who published or authorised it. */
+function publicVersion({ version, publishedAt, content }: VersionRow): PublicNoticeVersion {
+  return {
+    version,
+    meetingType: content.meetingType,
+    meetingKind: content.meetingKind,
+    meetingDate: content.meetingDate,
+    startTime: content.startTime,
+    place: content.place,
+    remoteJoining: content.remoteJoining,
+    otherInformation: content.otherInformation,
+    publishedAt,
+    agenda: content.agenda.map(({ position, title, description }) => ({ position, title, description })),
+  };
+}
+
+/** A related Notice, as the Notices Page links to it. */
+export interface RelatedNotice {
+  noticeId: string;
+  meetingType: MeetingType;
+  meetingDate: string;
+  startTime: string;
+}
+
+/** A Notice the Notices Page shows today, with its related Notices both ways (D-075). */
+export interface ShownNotice extends PublicNotice {
+  related: RelatedNotice[];
+}
+
 export interface ArrangedNotices {
-  /** Meetings from today on, soonest first. */
-  upcoming: PublicNotice[];
-  /** Meetings before today, latest first. Ticket 05 limits them to 12 months (D-081). */
-  past: PublicNotice[];
-  /** The homepage's next meeting: the earliest upcoming Notice (D-081). */
-  next: PublicNotice | null;
+  /** Meetings from today on, soonest first, withdrawn ones included and marked. */
+  upcoming: ShownNotice[];
+  /** Meetings before today, latest first, for 12 months after the meeting. */
+  past: ShownNotice[];
+  /** The homepage's next meeting: the earliest upcoming Notice not withdrawn (D-081). */
+  next: ShownNotice | null;
 }
 
 /**
- * Splits Notices into "Upcoming" and "Past notices" at the start of today in the
- * Association's time zone, so a meeting stays upcoming, with its joining details
- * at the top of the page, for the whole of its day.
+ * Arranges the Notices Page as of now (D-081). Which Notices are shown follows the
+ * Owner Area visibility rule: 12 months after the meeting, or until the meeting
+ * date for a withdrawn one. "Upcoming" and "Past notices" split at the start of
+ * today in the Association's time zone, so a meeting stays upcoming, with its
+ * joining details at the top of the page, for the whole of its day.
  */
 export function arrangeNotices(notices: PublicNotice[], now: Date, timeZone: string): ArrangedNotices {
   const today = localDate(now, timeZone);
+  const shownNotices = notices.filter((notice) =>
+    isShown({ kind: "notice", meetingDate: notice.meetingDate, withdrawn: notice.withdrawal !== null }, today),
+  );
+
+  // A link shows on both Notices, as long as both are on the page.
+  const shown: ShownNotice[] = shownNotices.map((notice) => ({
+    ...notice,
+    related: shownNotices
+      .filter(
+        (other) =>
+          other.noticeId !== notice.noticeId &&
+          (other.noticeId === notice.relatedNoticeId || other.relatedNoticeId === notice.noticeId),
+      )
+      .map(({ noticeId, meetingType, meetingDate, startTime }) => ({ noticeId, meetingType, meetingDate, startTime })),
+  }));
+
   const startsAt = (notice: PublicNotice) => localInstant(notice.meetingDate, notice.startTime, timeZone).getTime();
-  const upcoming = notices.filter((notice) => notice.meetingDate >= today).sort((a, b) => startsAt(a) - startsAt(b));
-  const past = notices.filter((notice) => notice.meetingDate < today).sort((a, b) => startsAt(b) - startsAt(a));
-  return { upcoming, past, next: upcoming[0] ?? null };
+  const upcoming = shown.filter((notice) => notice.meetingDate >= today).sort((a, b) => startsAt(a) - startsAt(b));
+  const past = shown.filter((notice) => notice.meetingDate < today).sort((a, b) => startsAt(b) - startsAt(a));
+  return { upcoming, past, next: upcoming.find((notice) => !notice.withdrawal) ?? null };
 }

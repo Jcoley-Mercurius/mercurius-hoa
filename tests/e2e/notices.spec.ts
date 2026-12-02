@@ -107,7 +107,7 @@ test("a Manager drafts and publishes Board Meeting Notices, on time and late", a
   const publish = page.getByRole("region", { name: "Publish" });
   await expect(publish).toContainText("Avery Director as the authorising director");
   await publish.getByRole("button", { name: "Publish Notice" }).click();
-  const publication = page.getByRole("region", { name: "Publication" });
+  const publication = page.getByRole("region", { name: "Publication history" });
   await expect(publication).toContainText("Sam Egret");
   await expect(publication).toContainText("Avery Director");
   await expect(page.getByText("Published late.")).toHaveCount(0);

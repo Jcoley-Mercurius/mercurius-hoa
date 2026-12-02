@@ -28,7 +28,8 @@ export default async function NoticesPage({ params }: Props) {
     <main className="mx-auto max-w-5xl px-6 py-10">
       <h1 className="text-3xl font-semibold">Notices</h1>
       <p className="mt-4 max-w-prose">
-        A Notice stays a draft here until you publish it. Publishing puts it on the Notices Page of the Public Site.
+        A Notice stays a draft here until you publish it. Publishing puts it on the Notices Page of the Public Site;
+        after that, any change is published as a correction.
       </p>
 
       <section aria-labelledby="list-heading" className="mt-12 border-t border-border pt-8">
@@ -59,8 +60,19 @@ export default async function NoticesPage({ params }: Props) {
                   <td className="py-3">
                     {notice.published ? (
                       <>
-                        Published {formatInstant(notice.published.publishedAt, timeZone)}
+                        Published {formatInstant(notice.firstPublishedAt!, timeZone)}
+                        {notice.published.version > 1 && (
+                          <span className="block">Corrected {formatInstant(notice.published.publishedAt, timeZone)}</span>
+                        )}
                         {notice.published.late && <span className="block font-semibold">Published late</span>}
+                        {notice.withdrawal && (
+                          <span className="block font-semibold">
+                            Withdrawn {formatInstant(notice.withdrawal.withdrawnAt, timeZone)}
+                          </span>
+                        )}
+                        {notice.unpublishedChanges.length > 0 && (
+                          <span className="block font-semibold">Unpublished changes</span>
+                        )}
                       </>
                     ) : (
                       <span className="font-semibold">Draft</span>

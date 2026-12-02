@@ -1,32 +1,95 @@
-import { formatInstant } from "@/lib/format";
+import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { MEETING_TYPE_NAMES, meetingWhen } from "@/lib/meetings";
-import type { PublicNotice } from "@/server/site/public-site";
+import { localDate } from "@/server/clock/calendar";
+import type { PublicNoticeVersion, ShownNotice } from "@/server/site/public-site";
 
 /**
- * One Notice as owners and the public read it: the meeting, its agenda and when
- * it was published. Never who published it or authorised it (D-010, D-081).
+ * One Notice as owners and the public read it: the meeting, its agenda, when it
+ * was published and corrected, every earlier version, any withdrawal with its
+ * reason, and related Notices. Never who published, authorised or withdrew it
+ * (D-010, D-011, D-075, D-081).
  */
-export function PublicNoticeArticle({ notice, timeZone }: { notice: PublicNotice; timeZone: string }) {
+export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice; timeZone: string }) {
   const headingId = `notice-${notice.noticeId}`;
+  const corrected = notice.previousVersions.length > 0;
   return (
     <article aria-labelledby={headingId} className="mt-6 rounded-lg border-2 border-border p-6">
       <h3 id={headingId} className="text-xl font-semibold">
         {MEETING_TYPE_NAMES[notice.meetingType]}: {meetingWhen(notice)}
       </h3>
+      {notice.withdrawal && (
+        <p className="mt-3 rounded-md bg-notice p-4 text-notice-foreground">
+          <strong>Withdrawn {formatCalendarDate(localDate(notice.withdrawal.withdrawnAt, timeZone))}:</strong>{" "}
+          <span className="whitespace-pre-line">{notice.withdrawal.reason}</span>
+        </p>
+      )}
+      {corrected && <p className="mt-2 font-semibold">Corrected {formatInstant(notice.publishedAt, timeZone)}</p>}
+
+      <VersionBody version={notice} level={4} />
+
+      {notice.related.length > 0 && (
+        <>
+          <h4 className="mt-5 text-lg font-semibold">Related notices</h4>
+          <ul className="mt-2 list-disc space-y-1 pl-6">
+            {notice.related.map((related) => (
+              <li key={related.noticeId}>
+                <a href={`#notice-${related.noticeId}`}>
+                  {MEETING_TYPE_NAMES[related.meetingType]}: {meetingWhen(related)}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      <p className="mt-5 text-muted-foreground">
+        {corrected ? "First published" : "Published"} {formatInstant(notice.firstPublishedAt, timeZone)}
+      </p>
+
+      {corrected && (
+        <details className="mt-3">
+          <summary className="cursor-pointer underline underline-offset-4">
+            Previous versions<span className="sr-only"> of this notice</span>
+          </summary>
+          <ol className="mt-3 space-y-4">
+            {notice.previousVersions.map((version) => (
+              <li key={version.version} className="rounded-md border-2 border-border p-4">
+                <h4 className="text-lg font-semibold">
+                  Version {version.version}, published {formatInstant(version.publishedAt, timeZone)}
+                </h4>
+                <p className="mt-1">
+                  {MEETING_TYPE_NAMES[version.meetingType]}: {meetingWhen(version)}
+                </p>
+                <VersionBody version={version} level={5} />
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+    </article>
+  );
+}
+
+/** What one version says: place, joining details, agenda and other information. */
+function VersionBody({ version, level }: { version: PublicNoticeVersion; level: 4 | 5 }) {
+  const Heading = level === 4 ? "h4" : "h5";
+  const headingClass = level === 4 ? "mt-5 text-lg font-semibold" : "mt-4 font-semibold";
+  return (
+    <>
       <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
         <dt className="font-semibold">Place</dt>
-        <dd className="whitespace-pre-line">{notice.place}</dd>
-        {notice.remoteJoining && (
+        <dd className="whitespace-pre-line">{version.place}</dd>
+        {version.remoteJoining && (
           <>
             <dt className="font-semibold">Joining remotely</dt>
-            <dd className="whitespace-pre-line">{notice.remoteJoining}</dd>
+            <dd className="whitespace-pre-line">{version.remoteJoining}</dd>
           </>
         )}
       </dl>
 
-      <h4 className="mt-5 text-lg font-semibold">Agenda</h4>
+      <Heading className={headingClass}>Agenda</Heading>
       <ol className="mt-2 list-decimal space-y-2 pl-6">
-        {notice.agenda.map((item) => (
+        {version.agenda.map((item) => (
           <li key={item.position}>
             <span className="font-semibold">{item.title}</span>
             {item.description && <p className="whitespace-pre-line">{item.description}</p>}
@@ -34,14 +97,12 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: PublicNotice
         ))}
       </ol>
 
-      {notice.otherInformation && (
+      {version.otherInformation && (
         <>
-          <h4 className="mt-5 text-lg font-semibold">Other information</h4>
-          <p className="mt-2 whitespace-pre-line">{notice.otherInformation}</p>
+          <Heading className={headingClass}>Other information</Heading>
+          <p className="mt-2 whitespace-pre-line">{version.otherInformation}</p>
         </>
       )}
-
-      <p className="mt-5 text-muted-foreground">Published {formatInstant(notice.publishedAt, timeZone)}</p>
-    </article>
+    </>
   );
 }

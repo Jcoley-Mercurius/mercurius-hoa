@@ -195,12 +195,17 @@ describe("publishing on time (D-010, D-081)", () => {
     expect(notices).toEqual([
       {
         noticeId,
+        version: 1,
         meetingType: "board_meeting",
         meetingKind: "regular",
         ...MEETING,
         remoteJoining: null,
         otherInformation: null,
         publishedAt: new Date("2026-11-17T15:00:00Z"),
+        firstPublishedAt: new Date("2026-11-17T15:00:00Z"),
+        previousVersions: [],
+        withdrawal: null,
+        relatedNoticeId: null,
         agenda: [
           { position: 1, title: "Call to order", description: null },
           { position: 2, title: "Pool resurfacing", description: null },
@@ -208,7 +213,7 @@ describe("publishing on time (D-010, D-081)", () => {
         ],
       },
     ]);
-    expect(JSON.stringify(notices)).not.toMatch(/Test Manager|Avery Director|late|deadline/i);
+    expect(JSON.stringify(notices)).not.toMatch(/Test Manager|Avery Director|"late"|lateWarning|deadline/i);
 
     const arranged = arrangeNotices(notices, clock.now(), "America/New_York");
     expect(arranged.upcoming.map((n) => n.noticeId)).toEqual([noticeId]);
@@ -216,22 +221,19 @@ describe("publishing on time (D-010, D-081)", () => {
     expect(arranged.next?.noticeId).toBe(noticeId);
   });
 
-  it("is no longer a draft: edits and a second Publish are refused", async () => {
+  it("is never edited in place: changes wait in the working copy, and Publish needs one (D-011)", async () => {
     const { associationId, manager } = await association();
-    const { noticeId, itemIds } = await draft(associationId, manager);
+    const { noticeId } = await draft(associationId, manager);
     await run(publishNotice, manager, { associationId, noticeId });
 
-    const refusal = "This Notice is published, so it is no longer a draft.";
-    await expect(run(publishNotice, manager, { associationId, noticeId })).rejects.toThrow(refusal);
-    await expect(
-      run(editNotice, manager, { associationId, noticeId, changes: { place: "Somewhere else" } }),
-    ).rejects.toThrow(refusal);
-    await expect(run(addAgendaItem, manager, { associationId, noticeId, title: "Late addition" })).rejects.toThrow(
-      refusal,
+    await expect(run(publishNotice, manager, { associationId, noticeId })).rejects.toThrow(
+      "Nothing on this Notice has changed since version 1 was published.",
     );
-    await expect(
-      run(removeAgendaItem, manager, { associationId, noticeId, agendaItemId: itemIds[0]! }),
-    ).rejects.toThrow(refusal);
+    await run(editNotice, manager, { associationId, noticeId, changes: { place: "Somewhere else" } });
+    expect((await loadPublicNotices(database, associationId)).map((n) => n.place)).toEqual([MEETING.place]);
+    expect((await getNotice(database, associationId, noticeId))?.versions.map((v) => v.content.place)).toEqual([
+      MEETING.place,
+    ]);
   });
 });
 
@@ -267,7 +269,7 @@ describe("a late Publish (D-025, D-077)", () => {
     // ...and never reaches the Notices Page.
     const notices = await loadPublicNotices(database, associationId);
     expect(notices.map((n) => n.noticeId)).toEqual([noticeId]);
-    expect(JSON.stringify(notices)).not.toMatch(/late|deadline|Avery Director/i);
+    expect(JSON.stringify(notices)).not.toMatch(/"late"|lateWarning|deadline|Avery Director/i);
   });
 });
 
