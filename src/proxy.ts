@@ -8,7 +8,11 @@ import { surfaceCookie } from "@/lib/routing/surface-cookie";
  * the surface its host names; an unrecognised host serves nothing.
  */
 export function proxy(request: NextRequest) {
-  const surface = surfaceForHost(request.headers.get("host"), hoaDomain());
+  // X-Forwarded-Host first: Vercel's edge sets it to the address the browser
+  // asked for, and Next sets it from Host before rendering a server action's
+  // redirect target through an internal request whose own Host has no surface.
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  const surface = surfaceForHost(host, hoaDomain());
   const url = request.nextUrl.clone();
   url.pathname = internalPath(surface, request.nextUrl.pathname);
   const response = NextResponse.rewrite(url);
@@ -18,9 +22,13 @@ export function proxy(request: NextRequest) {
     response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
 
-    const cookie = surfaceCookie(surface.kind, request.nextUrl.protocol === "https:");
-    if (!request.cookies.has(cookie.name)) {
-      response.cookies.set(cookie.name, crypto.randomUUID(), cookie.options);
+    // The Workspace's cookie is its People session, set only at sign-in. The
+    // Staff Console holds an anonymous id until staff sign-in (ticket 30).
+    if (surface.kind === "staff") {
+      const cookie = surfaceCookie(surface.kind, request.nextUrl.protocol === "https:");
+      if (!request.cookies.has(cookie.name)) {
+        response.cookies.set(cookie.name, crypto.randomUUID(), cookie.options);
+      }
     }
   }
   return response;

@@ -19,13 +19,14 @@
     "test:e2e": "playwright test",
     "db:start": "supabase start",
     "db:reset": "supabase db reset --local",
-    "db:types": "kysely-codegen --dialect postgres --camel-case --date-parser string --include-pattern \"public.*\" --url postgresql://postgres:postgres@127.0.0.1:54422/postgres --out-file src/server/db/schema.generated.ts",
+    "db:types": "kysely-codegen --dialect postgres --camel-case --date-parser string --include-pattern \"{public,people}.*\" --url postgresql://postgres:postgres@127.0.0.1:54422/postgres --out-file src/server/db/schema.generated.ts",
     "seed": "tsx scripts/seed.ts",
     "check": "npm run lint && npm run typecheck && npm run test && npm run test:db && npm run build && npm run test:e2e"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@date-fns/tz": "^1.5.0",
+    "better-auth": "^1.7.29",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
@@ -33,8 +34,11 @@
     "lucide-react": "^1.85.0",
     "next": "^16.3.4",
     "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "resend": "^6.41.0",
+    "server-only": "^0.0.1",
     "tailwind-merge": "^3.7.2"
   },
   "devDependencies": {
@@ -43,6 +47,7 @@
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.5",

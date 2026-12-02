@@ -12,11 +12,13 @@ import { FakeClock } from "@/server/clock/clock";
 import { CommandRefused, createCommandRunner } from "@/server/commands/command";
 import { createDatabase } from "@/server/db/database";
 import { loadPublicSite } from "@/server/site/public-site";
-import { MANAGER, STAFF, uniqueSubdomain } from "./support";
+import { MemoryTransport } from "@/server/mail/transport";
+import { invitedManager, STAFF, uniqueSubdomain } from "./support";
 
 const database = createDatabase();
 const clock = new FakeClock(new Date("2026-11-16T15:00:00Z"));
-const run = createCommandRunner({ database, clock });
+const mailer = new MemoryTransport();
+const run = createCommandRunner({ database, clock, mailer });
 
 afterAll(() => database.close());
 
@@ -28,6 +30,13 @@ async function created(subdomain = uniqueSubdomain()) {
     demo: false,
   });
   return { associationId, subdomain };
+}
+
+/** An Association with a Manager who accepted an invitation. */
+async function managed() {
+  const association = await created();
+  const manager = await invitedManager({ run, mailer }, association.associationId);
+  return { ...association, manager };
 }
 
 const HOMEPAGE = {
@@ -89,7 +98,7 @@ describe("create Association", () => {
   it("is refused to a Manager, and nothing is written", async () => {
     const subdomain = uniqueSubdomain();
     await expect(
-      run(createAssociation, MANAGER, { legalName: "X", county: "Lee", subdomain, demo: false }),
+      run(createAssociation, { kind: "manager", id: STAFF.id, name: "Not Staff" }, { legalName: "X", county: "Lee", subdomain, demo: false }),
     ).rejects.toThrow(CommandRefused);
     expect(await database.associationIdForSubdomain(subdomain)).toBeNull();
   });
@@ -114,8 +123,8 @@ describe("create Association", () => {
 
 describe("edit the Association record", () => {
   it("records each change with its old and new value", async () => {
-    const { associationId } = await created();
-    await run(editAssociationRecord, MANAGER, {
+    const { associationId, manager } = await managed();
+    await run(editAssociationRecord, manager, {
       associationId,
       changes: { displayName: "  Test Lakes ", declaredParcelCount: 120, websiteNoticeRuleAdoptedOn: "2025-03-14" },
     });
@@ -128,7 +137,7 @@ describe("edit the Association record", () => {
     });
     const last = (await listAuditEntries(database, associationId)).at(-1);
     expect(last).toMatchObject({
-      actor: MANAGER,
+      actor: { kind: manager.kind, id: manager.id, name: manager.name },
       command: "association.edit_record",
       detail: {
         changes: {
@@ -148,10 +157,10 @@ describe("edit the Association record", () => {
   });
 
   it("keeps every budget figure and reads the latest per fiscal year", async () => {
-    const { associationId } = await created();
-    await run(recordBudget, MANAGER, { associationId, fiscalYear: 2026, amountCents: 400_000_00 });
-    await run(recordBudget, MANAGER, { associationId, fiscalYear: 2026, amountCents: 412_000_00 });
-    await run(recordBudget, MANAGER, { associationId, fiscalYear: 2025, amountCents: 398_500_00 });
+    const { associationId, manager } = await managed();
+    await run(recordBudget, manager, { associationId, fiscalYear: 2026, amountCents: 400_000_00 });
+    await run(recordBudget, manager, { associationId, fiscalYear: 2026, amountCents: 412_000_00 });
+    await run(recordBudget, manager, { associationId, fiscalYear: 2025, amountCents: 398_500_00 });
 
     expect((await getAssociationRecord(database, associationId))?.budgets).toEqual([
       { fiscalYear: 2026, amountCents: 412_000_00 },
@@ -170,11 +179,11 @@ describe("edit the Association record", () => {
 
 describe("launch and the Public Site", () => {
   it("serves nothing until launch, serves the homepage when live, and nothing once offline", async () => {
-    const { associationId, subdomain } = await created();
-    await run(editAssociationRecord, MANAGER, { associationId, changes: HOMEPAGE });
+    const { associationId, subdomain, manager } = await managed();
+    await run(editAssociationRecord, manager, { associationId, changes: HOMEPAGE });
     expect(await loadPublicSite(database, subdomain)).toBeNull();
 
-    await run(launchSite, MANAGER, {
+    await run(launchSite, manager, {
       associationId,
       authorisingDirector: "Pat Director",
       previousWebsite: { kind: "address", address: "testlakes.example.com" },
@@ -190,21 +199,21 @@ describe("launch and the Public Site", () => {
       previousWebsite: "testlakes.example.com",
     });
 
-    await run(takeSiteOffline, MANAGER, { associationId, authorisingDirector: "Pat Director", reason: "Testing" });
+    await run(takeSiteOffline, manager, { associationId, authorisingDirector: "Pat Director", reason: "Testing" });
     expect(await loadPublicSite(database, subdomain)).toBeNull();
   });
 
   it("refuses launch until the homepage fields are filled", async () => {
-    const { associationId } = await created();
-    await expect(run(launchSite, MANAGER, { associationId, authorisingDirector: "Pat Director" })).rejects.toThrow(
+    const { associationId, manager } = await managed();
+    await expect(run(launchSite, manager, { associationId, authorisingDirector: "Pat Director" })).rejects.toThrow(
       /the display name, the Management Firm's name, a Management Firm telephone or e-mail/,
     );
   });
 
   it("refuses to take offline a site that isn't live", async () => {
-    const { associationId } = await created();
+    const { associationId, manager } = await managed();
     await expect(
-      run(takeSiteOffline, MANAGER, { associationId, authorisingDirector: "Pat Director", reason: "x" }),
+      run(takeSiteOffline, manager, { associationId, authorisingDirector: "Pat Director", reason: "x" }),
     ).rejects.toThrow(/not live/);
   });
 

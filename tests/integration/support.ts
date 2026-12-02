@@ -1,11 +1,76 @@
 import { randomUUID } from "node:crypto";
 
-import type { Actor } from "@/server/commands/command";
+import { createAssociation } from "@/server/associations/commands";
+import type { Clock } from "@/server/clock/clock";
+import { createCommandRunner, type Actor, type RunCommand } from "@/server/commands/command";
+import type { Database } from "@/server/db/database";
+import { MemoryTransport } from "@/server/mail/transport";
+import type { AcceptanceServices } from "@/server/people/accept";
+import { createPeopleAuth } from "@/server/people/auth";
+import { acceptManagerInvitation, inviteManager } from "@/server/people/invitations";
+import { createThrottle } from "@/server/people/throttle";
 
 export const STAFF: Actor = { kind: "staff", id: randomUUID(), name: "Test Staff" };
-export const MANAGER: Actor = { kind: "manager", id: randomUUID(), name: "Test Manager" };
 
 /** A subdomain no other test run has used. */
 export function uniqueSubdomain(prefix = "test"): string {
   return `${prefix}-${randomUUID().slice(0, 8)}`;
+}
+
+/** An address no other test run has used. */
+export function uniqueEmail(prefix = "manager", domain = "test.invalid"): string {
+  return `${prefix}-${randomUUID().slice(0, 8)}@${domain}`;
+}
+
+export const PASSWORD = "correct horse battery staple";
+
+/** Everything the People side needs, with e-mail kept in memory. */
+export function testServices({ database, clock }: { database: Database; clock: Clock }) {
+  const mailer = new MemoryTransport();
+  const services: AcceptanceServices = {
+    database,
+    clock,
+    auth: createPeopleAuth({ database, mailer, clock }),
+    throttle: createThrottle({ database, clock }),
+    run: createCommandRunner({ database, clock, mailer }),
+  };
+  return { ...services, mailer };
+}
+
+export async function createTestAssociation(run: RunCommand, { demo = false } = {}) {
+  const subdomain = uniqueSubdomain();
+  const { associationId } = await run(createAssociation, STAFF, {
+    legalName: "Test Lakes Homeowners' Association, Inc.",
+    county: "Lee",
+    subdomain,
+    demo,
+  });
+  return { associationId, subdomain };
+}
+
+/** The token in the latest invitation link e-mailed to an address. */
+export function invitationToken(mailer: MemoryTransport, email: string): string {
+  const link = mailer.linksTo(email).find((url) => url.includes("/invitation/"));
+  if (!link) throw new Error(`No invitation link was e-mailed to ${email}.`);
+  return link.slice(link.lastIndexOf("/") + 1);
+}
+
+/**
+ * A Manager of an Association, made the way real ones are: invited by staff and
+ * accepted with a new login. Returns the Manager as a command actor.
+ */
+export async function invitedManager(
+  { run, mailer }: { run: RunCommand; mailer: MemoryTransport },
+  associationId: string,
+  name = "Test Manager",
+): Promise<Actor & { email: string }> {
+  const email = uniqueEmail();
+  await run(inviteManager, STAFF, { associationId, email });
+  const id = randomUUID();
+  await run(acceptManagerInvitation, { kind: "person", id, name }, {
+    associationId,
+    token: invitationToken(mailer, email),
+    newLogin: { name, camLicenceNumber: "CAM 12345", password: PASSWORD },
+  });
+  return { kind: "manager", id, name, email };
 }

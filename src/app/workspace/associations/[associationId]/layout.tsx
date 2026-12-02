@@ -1,0 +1,51 @@
+import Link from "next/link";
+
+import { requireManagerOf } from "../../session";
+import { SignOutButton } from "../../sign-out-button";
+
+type Props = { params: Promise<{ associationId: string }>; children: React.ReactNode };
+
+/** Every Workspace screen covers one Association, named in the header with a switcher (D-068). */
+export default async function AssociationLayout({ params, children }: Props) {
+  const { associationId } = await params;
+  const { person, association, associations } = await requireManagerOf(associationId);
+  const others = associations.filter((a) => a.id !== association.id);
+
+  return (
+    <>
+      <header className="border-b border-border">
+        {association.demo && (
+          <p className="bg-notice px-6 py-2 text-center font-semibold text-notice-foreground">
+            Demonstration: not a real association
+          </p>
+        )}
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+          <p className="text-lg font-semibold">
+            <Link href={`/associations/${association.id}`} className="no-underline">
+              {association.name}
+            </Link>
+          </p>
+          <div className="flex flex-wrap items-center gap-6">
+            {others.length > 0 && (
+              <details className="relative">
+                <summary className="cursor-pointer underline underline-offset-4">Switch Association</summary>
+                <nav aria-label="Switch Association" className="absolute right-0 z-10 mt-2 w-72 rounded-md border border-border bg-background p-3 shadow">
+                  <ul className="space-y-2">
+                    {others.map((other) => (
+                      <li key={other.id}>
+                        <Link href={`/associations/${other.id}`}>{other.name}</Link>
+                      </li>
+                    ))}
+                  </ul>
+                </nav>
+              </details>
+            )}
+            <span>{person.name}</span>
+            <SignOutButton />
+          </div>
+        </div>
+      </header>
+      {children}
+    </>
+  );
+}
