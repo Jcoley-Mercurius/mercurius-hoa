@@ -1,0 +1,70 @@
+name: CI
+
+# The one gate (D-117): `npm run check` on a fresh local Supabase stack, for
+# every pull request and every push to main. It needs no secrets: the tests use
+# only the local stack and the test values already in the repo.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          # package.json pins engines to Node 24.
+          node-version: "24"
+          cache: npm
+
+      - run: npm ci
+
+      - name: Start the local Supabase stack
+        # Postgres and Storage only (supabase/config.toml), with the CLI version
+        # package.json pins. ghcr.io and public.ecr.aws have each refused image
+        # pulls with rate limits, so each attempt alternates between them.
+        run: |
+          for attempt in 1 2 3; do
+            if [ "$attempt" = 2 ]; then export SUPABASE_INTERNAL_IMAGE_REGISTRY=public.ecr.aws; fi
+            if [ "$attempt" = 3 ]; then export SUPABASE_INTERNAL_IMAGE_REGISTRY=ghcr.io; fi
+            if npx supabase start; then
+              # Later steps (pgTAP, the reset before Playwright) use the registry that worked.
+              echo "SUPABASE_INTERNAL_IMAGE_REGISTRY=${SUPABASE_INTERNAL_IMAGE_REGISTRY:-ghcr.io}" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "Starting Supabase failed (attempt $attempt of 3); retrying after a pause."
+            npx supabase stop --no-backup > /dev/null 2>&1 || true
+            sleep 60
+          done
+          exit 1
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: npm run check
+        run: npm run check
+
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+          if-no-files-found: ignore

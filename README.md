@@ -31,6 +31,8 @@ To sign in to the Workspace locally, seed a presenter login: set `SEED_PRESENTER
 
 `npm run check` is the one gate: lint, types, Vitest, pgTAP, build and Playwright with axe. Its Playwright step resets the local database. After a migration changes, run `npm run db:types` to regenerate the Kysely types.
 
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `npm run check` on a fresh local Supabase stack for every pull request and every push to `main`. Wait for it to pass before merging. When a run fails, its Playwright report is attached to the run as an artifact. To make it a required check, add the `check` job to a branch protection rule for `main` (Settings → Branches); with that on, GitHub's auto-merge can merge a pull request once it passes.
+
 ## Docs
 
 | Where | What |
