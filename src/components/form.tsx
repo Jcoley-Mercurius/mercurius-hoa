@@ -196,6 +196,56 @@ export function CheckboxField({
   );
 }
 
+/**
+ * One choice from a few, as radio buttons in a fieldset whose legend asks the
+ * question. The hint is tied to every option.
+ */
+export function RadioGroupField({
+  legend,
+  hint,
+  name,
+  options,
+  defaultValue,
+  required,
+  className,
+}: {
+  legend: string;
+  hint?: React.ReactNode;
+  name: string;
+  options: readonly { value: string; label: string }[];
+  defaultValue?: string;
+  required?: boolean;
+  className?: string;
+}) {
+  const id = useId();
+  const hintId = `${id}-hint`;
+  return (
+    <fieldset className={cn("mb-5", className)} aria-describedby={hint ? hintId : undefined}>
+      <legend className="font-semibold">{legend}</legend>
+      {hint && (
+        <div id={hintId} className="mt-1 max-w-prose text-muted-foreground">
+          {hint}
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2">
+        {options.map((option) => (
+          <label key={option.value} className="flex items-center gap-2">
+            <input
+              type="radio"
+              name={name}
+              value={option.value}
+              defaultChecked={defaultValue === option.value}
+              required={required}
+              className="size-6 accent-primary"
+            />
+            {option.label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 /** A quiet confirmation after a save, announced to screen readers. */
 export function SavedStatus({ message }: { message: string | null | undefined }) {
   return (

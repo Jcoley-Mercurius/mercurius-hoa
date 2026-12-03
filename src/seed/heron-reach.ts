@@ -17,6 +17,7 @@ import { createCommandRunner, type Actor } from "@/server/commands/command";
 import type { Database } from "@/server/db/database";
 import { createFileStore, type FileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
+import { addCandidate, openBidRequest } from "@/server/bid-requests/commands";
 import { addAgendaItem, createNotice, editNotice, publishNotice } from "@/server/notices/commands";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
 
@@ -27,7 +28,7 @@ import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/s
  * in US Eastern time; the fiscal year is the calendar year.
  *
  * Later tickets extend it with the Roster, documents, Contracts, the landscape
- * Bid Request and the past Members' Meeting (D-153 to D-155).
+ * Bid Request's Referrals and Bids, and the past Members' Meeting (D-153 to D-155).
  */
 
 export const HERON_REACH_TIME_ZONE = "America/New_York";
@@ -94,8 +95,13 @@ export const HERON_REACH_TIMELINE = {
   pastBoardMeetingPublished: -40,
   pastBoardMeetingCorrected: -38,
   pastBoardMeeting: -35,
+  landscapeOpened: -30,
+  landscapeBidsDue: -1,
   nextBoardMeetingDrafted: -2,
   nextBoardMeeting: 7,
+  /** Gulfline's landscape Contract ends (D-154); the new one is wanted the day after. */
+  gulflineContractEnds: 60,
+  landscapeDesiredStart: 61,
 } as const;
 
 /** Where and when the Board meets (D-155). */
@@ -138,6 +144,55 @@ function nextBoardMeetingAgenda(pastMeetingDate: string) {
     { title: "Adjournment" },
   ];
 }
+
+/**
+ * The landscape Bid Request (D-008, D-155), with the Bid Comparison prototype's
+ * scope description and 8 Scope Lines. Its title names the year the new contract
+ * starts in.
+ */
+export const LANDSCAPE_BID_REQUEST = {
+  title: (desiredStartYear: number) => `Common-area landscape maintenance, ${desiredStartYear}`,
+  scope:
+    "Weekly mowing, edging and blowing of all common areas (Apr–Oct; every two weeks Nov–Mar); shrub and hedge " +
+    "trimming; palm trimming twice a year; fertilisation and pest control; monthly irrigation inspection; annual " +
+    "mulch of all beds; debris removal.",
+  scopeLines: [
+    "Mowing, edging, blowing",
+    "Shrub and hedge trimming",
+    "Palm trimming (2×/yr)",
+    "Fertilisation and pest control",
+    "Irrigation inspection (monthly)",
+    "Irrigation repairs",
+    "Annual mulch",
+    "Debris removal",
+  ],
+  competitiveBidsRequired: "yes",
+} as const;
+
+/** The Candidates Dana adds when she opens it (D-155). Referred ones come with the Referral side. */
+export const LANDSCAPE_CANDIDATES = [
+  {
+    source: "manager",
+    businessName: "Caloosa Turf & Tree Co.",
+    contactName: "Rosa Delgado",
+    email: "estimates@caloosaturf.example.com",
+    phone: "(239) 555-0186",
+  },
+  {
+    source: "manager",
+    businessName: "Big Cypress Grounds",
+    contactName: "Wade Tillman",
+    email: "office@bigcypressgrounds.example.com",
+    phone: "(239) 555-0137",
+  },
+  {
+    source: "incumbent",
+    businessName: "Gulfline Grounds LLC",
+    contactName: "Terry Okafor",
+    email: "accounts@gulflinegrounds.example.com",
+    phone: "(239) 555-0164",
+  },
+] as const;
 
 /** R shifted by whole days in US Eastern time, keeping its wall-clock time. */
 export function relativeToR(resetMoment: Date, days: number): Date {
@@ -229,8 +284,8 @@ export async function seedHeronReach({
 
   // The past Board Meeting, published on time, then corrected for a room change,
   // still on time (D-155): "Corrected" and the earlier version show.
-  const meetingDay = (days: number) => localDate(relativeToR(resetMoment, days), HERON_REACH_TIME_ZONE);
-  const pastMeetingDate = meetingDay(HERON_REACH_TIMELINE.pastBoardMeeting);
+  const calendarDay = (days: number) => localDate(relativeToR(resetMoment, days), HERON_REACH_TIME_ZONE);
+  const pastMeetingDate = calendarDay(HERON_REACH_TIMELINE.pastBoardMeeting);
   at(HERON_REACH_TIMELINE.pastBoardMeetingPublished);
   const past = await draftBoardMeeting(run, associationId, pastMeetingDate, PAST_BOARD_MEETING_AGENDA);
   await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: past });
@@ -242,12 +297,30 @@ export async function seedHeronReach({
   });
   await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: past });
 
+  // The landscape re-bid, opened a month before R with bids due the day before it
+  // (D-155). Re-bidding from Gulfline's Contract comes with Contracts (ticket 22).
+  at(HERON_REACH_TIMELINE.landscapeOpened);
+  const desiredStart = calendarDay(HERON_REACH_TIMELINE.landscapeDesiredStart);
+  const { bidRequestId } = await run(openBidRequest, DANA_WHITFIELD, {
+    associationId,
+    title: LANDSCAPE_BID_REQUEST.title(Number(desiredStart.slice(0, 4))),
+    scope: LANDSCAPE_BID_REQUEST.scope,
+    scopeLines: [...LANDSCAPE_BID_REQUEST.scopeLines],
+    bidDueOn: calendarDay(HERON_REACH_TIMELINE.landscapeBidsDue),
+    desiredStartOn: desiredStart,
+    incumbentContractEndsOn: calendarDay(HERON_REACH_TIMELINE.gulflineContractEnds),
+    competitiveBidsRequired: LANDSCAPE_BID_REQUEST.competitiveBidsRequired,
+  });
+  for (const candidate of LANDSCAPE_CANDIDATES) {
+    await run(addCandidate, DANA_WHITFIELD, { associationId, bidRequestId, ...candidate });
+  }
+
   // The next Board Meeting, a draft waiting to be published (N1).
   at(HERON_REACH_TIMELINE.nextBoardMeetingDrafted);
   await draftBoardMeeting(
     run,
     associationId,
-    meetingDay(HERON_REACH_TIMELINE.nextBoardMeeting),
+    calendarDay(HERON_REACH_TIMELINE.nextBoardMeeting),
     nextBoardMeetingAgenda(pastMeetingDate),
   );
 
