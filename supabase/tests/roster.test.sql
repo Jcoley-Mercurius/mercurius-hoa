@@ -1,13 +1,14 @@
 -- Database boundaries for the Roster (D-056, D-059, D-061, D-122): Parcels,
 -- owners, representatives and holds stay with their Association; a parcel
 -- identification and an owner's name are each on the Roster once, matched as
--- the CSV diff matches them; a notice e-mail is held only with its consent;
+-- the CSV diff matches them; a notice e-mail is held only with its consent, and
+-- a revocation keeps the dates without the address;
 -- nothing can be deleted; and the audit log holds no Roster contact values.
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(22);
+select plan(27);
 
 insert into public.association (id, created_at, subdomain, demo, legal_name, county, time_zone) values
   ('00000000-0000-4000-8000-0000000000ad', now(), 'pgtap-roster-a', false, 'Alpha HOA', 'Lee', 'America/New_York'),
@@ -109,6 +110,47 @@ select throws_ok(
              'lee@example.com') $$,
   '23514', null,
   'a notice e-mail without its consent date and source is refused'
+);
+
+-- ---- A revocation deletes the address and keeps the dates (D-061, § 720.303(4)(a)7) ----
+
+insert into public.roster_owner (
+  id, association_id, created_at, name, mailing_address, notice_email, email_consented_on, email_consent_source)
+values ('00000000-0000-4000-8000-0000000ad103', '00000000-0000-4000-8000-0000000000ad', now(), 'Ida Lin',
+        '1 Wood Stork Way', 'ida.lin@example.com', '2026-01-22', 'Signed consent form');
+
+select throws_ok(
+  $$ update public.roster_owner set email_consent_revoked_on = '2026-11-12', email_revocation_source = 'Letter'
+     where id = '00000000-0000-4000-8000-0000000ad103' $$,
+  '23514', null,
+  'a revoked consent cannot keep its address'
+);
+select throws_ok(
+  $$ update public.roster_owner
+     set notice_email = null, email_consent_revoked_on = '2026-01-21', email_revocation_source = 'Letter'
+     where id = '00000000-0000-4000-8000-0000000ad103' $$,
+  '23514', null,
+  'a revocation cannot come before the consent it revokes'
+);
+select lives_ok(
+  $$ update public.roster_owner
+     set notice_email = null, email_consent_revoked_on = '2026-11-12', email_revocation_source = 'Letter'
+     where id = '00000000-0000-4000-8000-0000000ad103' $$,
+  'a revocation clears the address and records its date and how it came'
+);
+select throws_ok(
+  $$ update public.roster_owner set email_consented_on = null, email_consent_source = null
+     where id = '00000000-0000-4000-8000-0000000ad103' $$,
+  '23514', null,
+  'a revoked consent keeps its dates'
+);
+select throws_ok(
+  $$ insert into public.roster_owner (
+       id, association_id, created_at, name, mailing_address, email_consented_on, email_consent_source)
+     values (gen_random_uuid(), '00000000-0000-4000-8000-0000000000ad', now(), 'Ada Okafor', '2 Egret Run',
+             '2026-01-22', 'Signed consent form') $$,
+  '23514', null,
+  'consent dates without an address are only a revocation''s'
 );
 
 -- ---- Changes are what the edits need; nothing is deleted ----

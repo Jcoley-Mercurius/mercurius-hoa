@@ -102,6 +102,9 @@ export interface SeedRosterRow {
   mailingAddress: string;
   representative: string;
   representativeBasis: string;
+  noticeEmail: string;
+  emailConsentDate: string;
+  emailConsentSource: string;
   telephone: string;
 }
 
@@ -160,6 +163,9 @@ export function heronReachRosterRows(): SeedRosterRow[] {
         mailingAddress,
         representative: household.representative?.name ?? "",
         representativeBasis: household.representative?.basis ?? "",
+        noticeEmail: "",
+        emailConsentDate: "",
+        emailConsentSource: "",
         telephone: household.telephone ?? "",
       });
     }
@@ -190,7 +196,41 @@ export function heronReachRosterRows(): SeedRosterRow[] {
     }
   }
   if (next !== households.length) throw new Error("The Heron Reach households don't fill its 120 Parcels.");
+
+  // About 40% of owners have consented to e-mail notice on a signed form (D-061):
+  // two in every five, in Roster order, and Pat Alvarez. Half signed at the
+  // annual meeting's sign-in, half returned the form by mail.
+  const owners = [...new Set(rows.map((row) => row.ownerName))];
+  const consents = new Map(
+    owners
+      .map((name, index) => ({ name, index }))
+      .filter(({ name, index }) => index % 5 === 0 || index % 5 === 2 || name === PAT_ALVAREZ)
+      .map(({ name, index }, n) => [
+        name,
+        n % 2 === 0
+          ? { date: "2026-01-22", source: "Signed consent form, 2026 annual meeting sign-in" }
+          : { date: `2026-03-${String(2 + (index % 20)).padStart(2, "0")}`, source: "Signed consent form, returned by mail" },
+      ]),
+  );
+  for (const row of rows) {
+    const consent = consents.get(row.ownerName);
+    if (!consent) continue;
+    row.noticeEmail = fictionalEmail(row.ownerName);
+    row.emailConsentDate = consent.date;
+    row.emailConsentSource = consent.source;
+  }
   return rows;
+}
+
+/** A notice e-mail at example.com, kept for fiction (RFC 2606). */
+function fictionalEmail(name: string): string {
+  const local = name
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, "")
+    .trim()
+    .split(/\s+/)
+    .join(".");
+  return `${local}@example.com`;
 }
 
 /** The Roster as the CSV Dana uploads, in the template's columns. */

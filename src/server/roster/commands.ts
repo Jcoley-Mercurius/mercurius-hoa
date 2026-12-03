@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { localDate } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
-import { optionalText, requiredText } from "@/server/commands/fields";
+import { isCalendarDate, optionalText, requiredText } from "@/server/commands/fields";
 import type { Insertable } from "kysely";
 
 import type {
@@ -14,6 +14,7 @@ import type {
 } from "@/server/db/schema.generated";
 import {
   applyDiff,
+  consentAfterRevocationProblem,
   describeHolder,
   diffChangesAnything,
   diffRemovesAnything,
@@ -23,15 +24,17 @@ import {
   nameKey,
   noticeEmailProblem,
   parcelKey,
-  parseRoster,
+  readRosterUpload,
+  rosterCsv,
   type AccessHolder,
   type RosterContents,
 } from "./roster-csv";
 import {
-  asRosterOwner,
   loadRoster,
   ownerByName,
   parcelByKey,
+  revokedConsent,
+  revokedConsents,
   rosterContents,
   type StoredOwner,
   type StoredRoster,
@@ -67,7 +70,13 @@ export const applyRosterUpload = defineCommand<ApplyRosterUploadInput, { parcels
   associationId: (input) => input.associationId,
   async execute(context, input) {
     const { tx, associationId } = context;
-    const parsed = parseRoster(input.csv, { today: await today(context) });
+    const stored = await loadRoster(tx, associationId);
+    const current = rosterContents(stored);
+    const parsed = readRosterUpload(input.csv, {
+      today: await today(context),
+      current,
+      revoked: revokedConsents(stored),
+    });
     if (!parsed.roster) {
       const count = parsed.problems.length;
       throw new CommandRefused(
@@ -75,8 +84,6 @@ export const applyRosterUpload = defineCommand<ApplyRosterUploadInput, { parcels
         `The file has ${count} ${count === 1 ? "problem" : "problems"}. Fix ${count === 1 ? "it" : "them"} and upload it again.`,
       );
     }
-    const stored = await loadRoster(tx, associationId);
-    const current = rosterContents(stored);
     const diff = diffRoster(current, parsed.roster);
     if (!diffChangesAnything(diff)) throw new CommandRefused(this.name, "The file matches the Roster: nothing would change.");
 
@@ -134,16 +141,22 @@ async function writeUpload(context: CommandContext, stored: StoredRoster, next: 
   const ownerIds = new Map<string, string>();
   for (const owner of next.owners) {
     const existing = ownerByName(stored, owner.name);
-    // A blank e-mail in the file keeps the one on record, even for a returning
-    // owner: only a revocation of consent removes a notice e-mail (D-061).
-    const email = owner.noticeEmail ?? (existing ? asRosterOwner(existing).noticeEmail : null);
+    // A blank e-mail in the file leaves the consent on record as it is, given
+    // or revoked, even for a returning owner: only a revocation of consent
+    // removes a notice e-mail (D-061). An e-mail in the file is a signed consent,
+    // replacing any revoked one (readRosterUpload has checked it is newer).
+    const email = owner.noticeEmail;
     const fields = {
       name: owner.name,
       mailingAddress: owner.mailingAddress,
-      noticeEmail: email?.address ?? null,
-      emailConsentedOn: email?.consentedOn ?? null,
-      emailConsentSource: email?.consentSource ?? null,
       telephone: owner.telephone,
+      ...(email && {
+        noticeEmail: email.address,
+        emailConsentedOn: email.consentedOn,
+        emailConsentSource: email.consentSource,
+        emailConsentRevokedOn: null,
+        emailRevocationSource: null,
+      }),
     };
     const ownerId = existing?.id ?? randomUUID();
     ownerIds.set(nameKey(owner.name), ownerId);
@@ -420,11 +433,10 @@ export const removeOwnerFromParcel = defineCommand<
   },
 });
 
+/** An owner's details. The notice e-mail goes with its consent: see recordEmailConsent (D-061). */
 export interface OwnerChanges {
   name?: string;
   mailingAddress?: string;
-  /** A notice e-mail with its consent. Removing one is a revocation of consent, not an edit (D-061). */
-  noticeEmail?: { address: string; consentedOn: string; consentSource: string };
   telephone?: string | null;
 }
 
@@ -457,34 +469,6 @@ export const editOwner = defineCommand<WithReason & { ownerId: string; changes: 
         audit.mailingAddress = { from: owner.mailingAddress, to: address };
       }
     }
-    if (changes.noticeEmail !== undefined) {
-      const email = {
-        address: changes.noticeEmail.address.trim(),
-        consentedOn: changes.noticeEmail.consentedOn.trim(),
-        consentSource: changes.noticeEmail.consentSource.trim(),
-      };
-      if (!email.address) {
-        if (owner.noticeEmail) {
-          throw new CommandRefused(this.name, "A notice e-mail is removed only when the owner revokes consent.");
-        }
-      } else {
-        const problem = noticeEmailProblem(email, await today(context));
-        if (problem) throw new CommandRefused(this.name, problem);
-        if (email.address !== owner.noticeEmail) {
-          next.noticeEmail = email.address;
-          // That it changed, never the address (D-061).
-          audit.noticeEmail = owner.noticeEmail ? "changed" : "added";
-        }
-        if (email.consentedOn !== owner.emailConsentedOn) {
-          next.emailConsentedOn = email.consentedOn;
-          audit.emailConsentedOn = { from: owner.emailConsentedOn, to: email.consentedOn };
-        }
-        if (email.consentSource !== owner.emailConsentSource) {
-          next.emailConsentSource = email.consentSource;
-          audit.emailConsentSource = { from: owner.emailConsentSource, to: email.consentSource };
-        }
-      }
-    }
     if (changes.telephone !== undefined) {
       const telephone = optionalText(changes.telephone);
       if (telephone !== null && !isTelephone(telephone)) {
@@ -500,6 +484,176 @@ export const editOwner = defineCommand<WithReason & { ownerId: string; changes: 
 
     await tx.updateTable("rosterOwner").set(next).where("id", "=", owner.id).execute();
     return { output: undefined, audit: { owner: owner.name, changes: audit, reason: optionalText(input.reason) } };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Notice e-mail consent (D-061)
+// ---------------------------------------------------------------------------
+
+/**
+ * Records an owner's consent to notice by e-mail, from their signed form: the
+ * address, the form's date and its source. Only the Manager records consent; a
+ * login e-mail never counts (D-059). It also corrects the address or form on a
+ * consent already on file, and records a new consent after a revocation.
+ */
+export const recordEmailConsent = defineCommand<
+  WithReason & { ownerId: string; address: string; consentedOn: string; consentSource: string },
+  void
+>({
+  name: "roster.record_email_consent",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const stored = await loadRoster(context.tx, context.associationId);
+    const owner = rosterOwner(this.name, stored, input.ownerId);
+    const email = {
+      address: input.address.trim(),
+      consentedOn: input.consentedOn.trim(),
+      consentSource: input.consentSource.trim().replace(/\s+/g, " "),
+    };
+    if (!email.address) throw new CommandRefused(this.name, "Give the notice e-mail from the signed consent form.");
+    const problem = noticeEmailProblem(email, await today(context));
+    if (problem) throw new CommandRefused(this.name, problem);
+    const revoked = revokedConsent(owner);
+    const afterRevocation = revoked && consentAfterRevocationProblem(email, revoked);
+    if (afterRevocation) throw new CommandRefused(this.name, afterRevocation);
+    if (
+      email.address === owner.noticeEmail &&
+      email.consentedOn === owner.emailConsentedOn &&
+      email.consentSource === owner.emailConsentSource
+    ) {
+      throw new CommandRefused(this.name, "Nothing would change.");
+    }
+
+    await context.tx
+      .updateTable("rosterOwner")
+      .set({
+        noticeEmail: email.address,
+        emailConsentedOn: email.consentedOn,
+        emailConsentSource: email.consentSource,
+        emailConsentRevokedOn: null,
+        emailRevocationSource: null,
+      })
+      .where("id", "=", owner.id)
+      .execute();
+    return {
+      output: undefined,
+      audit: {
+        owner: owner.name,
+        // That the address was added or changed, never the address (D-061).
+        noticeEmail: owner.noticeEmail === null ? "added" : email.address === owner.noticeEmail ? "unchanged" : "changed",
+        consentedOn: email.consentedOn,
+        consentSource: email.consentSource,
+        // The consent this one replaces, if any: given and revoked dates only.
+        replaces:
+          owner.emailConsentedOn === null
+            ? null
+            : { consentedOn: owner.emailConsentedOn, revokedOn: owner.emailConsentRevokedOn },
+        reason: optionalText(input.reason),
+      },
+    };
+  },
+});
+
+export interface Revocation {
+  /** When the owner revoked consent, on the Association's calendar (YYYY-MM-DD). */
+  revokedOn: string;
+  /** How the revocation was received, such as "Letter to the Manager". */
+  source: string;
+}
+
+/**
+ * Records that an owner revoked consent to e-mail notice: the address is
+ * deleted, and the consent's dates are kept with the revocation's (§ 720.303(4)(a)7,
+ * statutory requirement; D-061). The one value the Roster clears rather than
+ * keeps. The Manager records revocations that arrive elsewhere; the Owner Area's
+ * Revoke (ticket 13) records the owner's own through revokeConsent.
+ */
+export const revokeEmailConsent = defineCommand<WithReason & { ownerId: string } & Revocation, void>({
+  name: "roster.revoke_email_consent",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const stored = await loadRoster(context.tx, context.associationId);
+    const owner = rosterOwner(this.name, stored, input.ownerId);
+    const audit = await revokeConsent(context, this.name, owner, input);
+    return { output: undefined, audit: { ...audit, reason: optionalText(input.reason) } };
+  },
+});
+
+/**
+ * Deletes an owner's notice e-mail on a revocation, keeping the dates. Returns
+ * the audit entry's detail: "consent given <date>, revoked <date>", never the
+ * address. Shared by every way a revocation arrives.
+ */
+export async function revokeConsent(
+  context: CommandContext,
+  command: string,
+  owner: StoredOwner,
+  revocation: Revocation,
+): Promise<{ [key: string]: Json }> {
+  if (!owner.noticeEmail || !owner.emailConsentedOn) {
+    throw new CommandRefused(command, `${owner.name} has no e-mail consent on file to revoke.`);
+  }
+  const revokedOn = revocation.revokedOn.trim();
+  const source = requiredText(command, "How the revocation was received", revocation.source).replace(/\s+/g, " ");
+  if (!isCalendarDate(revokedOn)) {
+    throw new CommandRefused(command, `The revocation date "${revokedOn}" must be a date such as 2026-11-02.`);
+  }
+  if (revokedOn > (await today(context))) throw new CommandRefused(command, "The revocation date can't be in the future.");
+  if (revokedOn < owner.emailConsentedOn) {
+    throw new CommandRefused(
+      command,
+      `The revocation date can't be before the consent it revokes, given on ${owner.emailConsentedOn}.`,
+    );
+  }
+
+  await context.tx
+    .updateTable("rosterOwner")
+    .set({ noticeEmail: null, emailConsentRevokedOn: revokedOn, emailRevocationSource: source })
+    .where("id", "=", owner.id)
+    .execute();
+  return {
+    owner: owner.name,
+    consentedOn: owner.emailConsentedOn,
+    consentSource: owner.emailConsentSource,
+    revokedOn,
+    revocationSource: source,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Export
+// ---------------------------------------------------------------------------
+
+/**
+ * The Roster as a CSV for the Manager to download, in the template's columns.
+ * E-mail and telephone are left out unless the Manager includes them, and every
+ * export is logged, saying which (D-061). Writes nothing but its audit entry.
+ */
+export const exportRoster = defineCommand<
+  { associationId: string; includeContacts: boolean },
+  { csv: string; fileName: string }
+>({
+  name: "roster.export",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const stored = await loadRoster(context.tx, context.associationId);
+    const contents = rosterContents(stored);
+    const day = await today(context);
+    return {
+      output: {
+        csv: rosterCsv(contents, { includeContacts: input.includeContacts }),
+        fileName: `roster-${day}${input.includeContacts ? "-with-contacts" : ""}.csv`,
+      },
+      audit: {
+        includeContacts: input.includeContacts,
+        parcels: contents.parcels.length,
+        owners: contents.owners.length,
+      },
+    };
   },
 });
 
@@ -587,6 +741,12 @@ function currentParcel(command: string, stored: StoredRoster, id: string) {
   const parcel = stored.parcels.find((p) => p.id === id);
   if (!parcel || parcel.removedAt !== null) throw new CommandRefused(command, "That Parcel isn't on the Roster.");
   return parcel;
+}
+
+function rosterOwner(command: string, stored: StoredRoster, id: string): StoredOwner {
+  const owner = stored.owners.find((o) => o.id === id);
+  if (!owner) throw new CommandRefused(command, "There is no such owner on the Roster.");
+  return owner;
 }
 
 function ownerName(stored: StoredRoster, ownerId: string): string {

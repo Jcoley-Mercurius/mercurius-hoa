@@ -2,9 +2,9 @@ import type { AuditEntry } from "@/server/associations/queries";
 import type { ActorKind } from "@/server/commands/command";
 import type { Database } from "@/server/db/database";
 import { localDate } from "@/server/clock/calendar";
-import { diffRoster, losingAccess, nameKey, parseRoster, type AccessHolder, type RosterDiff } from "./roster-csv";
+import { diffRoster, losingAccess, nameKey, readRosterUpload, type AccessHolder, type RosterDiff } from "./roster-csv";
 import type { CsvProblem } from "./csv";
-import { loadRoster, rosterContents, type StoredRoster } from "./store";
+import { loadRoster, revokedConsents, rosterContents, type StoredOwner, type StoredRoster } from "./store";
 
 /**
  * What the Workspace shows of the Roster (D-056). Only the Manager sees it, and
@@ -106,7 +106,8 @@ export interface RosterOwnerView {
   id: string;
   name: string;
   mailingAddress: string;
-  noticeEmail: { address: string; consentedOn: string; consentSource: string } | null;
+  /** Consent to e-mail notice: none, on file with its address, or revoked with only the dates (D-061). */
+  emailConsent: EmailConsentView;
   telephone: string | null;
   representatives: {
     id: string;
@@ -134,10 +135,7 @@ export async function getRosterOwner(
       id: owner.id,
       name: owner.name,
       mailingAddress: owner.mailingAddress,
-      noticeEmail:
-        owner.noticeEmail && owner.emailConsentedOn && owner.emailConsentSource
-          ? { address: owner.noticeEmail, consentedOn: owner.emailConsentedOn, consentSource: owner.emailConsentSource }
-          : null,
+      emailConsent: emailConsentOf(owner),
       telephone: owner.telephone,
       representatives: owner.representatives.map((rep) => ({
         ...rep,
@@ -154,6 +152,28 @@ export async function getRosterOwner(
       parcels: heldParcels(stored, owner.id),
     };
   });
+}
+
+export type EmailConsentView =
+  | { state: "none" }
+  | { state: "given"; address: string; consentedOn: string; consentSource: string }
+  | { state: "revoked"; consentedOn: string; consentSource: string; revokedOn: string; revocationSource: string };
+
+function emailConsentOf(owner: StoredOwner): EmailConsentView {
+  const { noticeEmail, emailConsentedOn, emailConsentSource, emailConsentRevokedOn, emailRevocationSource } = owner;
+  if (noticeEmail && emailConsentedOn && emailConsentSource) {
+    return { state: "given", address: noticeEmail, consentedOn: emailConsentedOn, consentSource: emailConsentSource };
+  }
+  if (emailConsentedOn && emailConsentSource && emailConsentRevokedOn && emailRevocationSource) {
+    return {
+      state: "revoked",
+      consentedOn: emailConsentedOn,
+      consentSource: emailConsentSource,
+      revokedOn: emailConsentRevokedOn,
+      revocationSource: emailRevocationSource,
+    };
+  }
+  return { state: "none" };
 }
 
 function heldParcels(stored: StoredRoster, ownerId: string) {
@@ -188,10 +208,15 @@ export async function previewRosterUpload(
       .select("timeZone")
       .where("id", "=", associationId)
       .executeTakeFirstOrThrow();
-    const parsed = parseRoster(csv, { today: localDate(now, timeZone) });
-    if (!parsed.roster) return { rowCount: parsed.rowCount, problems: parsed.problems, diff: null };
     const stored = await loadRoster(tx, associationId);
-    return { rowCount: parsed.rowCount, problems: [], diff: diffRoster(rosterContents(stored), parsed.roster) };
+    const current = rosterContents(stored);
+    const parsed = readRosterUpload(csv, {
+      today: localDate(now, timeZone),
+      current,
+      revoked: revokedConsents(stored),
+    });
+    if (!parsed.roster) return { rowCount: parsed.rowCount, problems: parsed.problems, diff: null };
+    return { rowCount: parsed.rowCount, problems: [], diff: diffRoster(current, parsed.roster) };
   });
 }
 

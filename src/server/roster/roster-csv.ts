@@ -114,6 +114,32 @@ export function noticeEmailProblem(
   return null;
 }
 
+/** An owner whose consent to e-mail notice was revoked: the address is gone, the dates kept (D-061). */
+export interface RevokedConsent {
+  name: string;
+  /** The revoked consent's signed form. */
+  consentedOn: string;
+  consentSource: string;
+  revokedOn: string;
+}
+
+/**
+ * Why a consent can't follow a revocation, or null. Only a new signed form
+ * brings a notice e-mail back: one dated before the revocation, or the revoked
+ * form itself, would restore an address the owner withdrew (§ 720.303(4)(a)7).
+ */
+export function consentAfterRevocationProblem(
+  consent: { consentedOn: string; consentSource: string },
+  revoked: RevokedConsent,
+): string | null {
+  const sameForm = consent.consentedOn === revoked.consentedOn && consent.consentSource.trim() === revoked.consentSource;
+  if (consent.consentedOn >= revoked.revokedOn && !sameForm) return null;
+  return (
+    `${revoked.name} revoked e-mail consent on ${revoked.revokedOn}. ` +
+    "A notice e-mail needs a new signed consent, dated on or after the revocation."
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Parsing
 // ---------------------------------------------------------------------------
@@ -124,7 +150,11 @@ export interface ParsedRoster {
   problems: CsvProblem[];
   /** Rows read, not counting the header or blank rows. */
   rowCount: number;
+  /** The columns the file has. */
+  columns: ReadonlySet<RosterColumnKey>;
 }
+
+export type RosterColumnKey = (typeof ROSTER_COLUMNS)[number]["key"];
 
 /** Parses a Roster CSV. `today` (YYYY-MM-DD, the Association's calendar) bounds consent dates. */
 export function parseRoster(text: string, { today }: { today: string }): ParsedRoster {
@@ -132,7 +162,7 @@ export function parseRoster(text: string, { today }: { today: string }): ParsedR
   const problems = [...table.problems];
   // Without a required column every row would be wrong the same way; say it once.
   if (ROSTER_COLUMNS.some((column) => column.required && !table.present.has(column.key))) {
-    return { roster: null, problems, rowCount: table.rows.length };
+    return { roster: null, problems, rowCount: table.rows.length, columns: table.present };
   }
 
   const parcels = new Map<string, { parcel: RosterParcel; row: number; owners: Set<string> }>();
@@ -237,7 +267,7 @@ export function parseRoster(text: string, { today }: { today: string }): ParsedR
 
   // Problems in row order, whichever check found them.
   const sorted = [...problems].sort((a, b) => (a.row ?? 0) - (b.row ?? 0));
-  if (sorted.length > 0) return { roster: null, problems: sorted, rowCount: table.rows.length };
+  if (sorted.length > 0) return { roster: null, problems: sorted, rowCount: table.rows.length, columns: table.present };
   return {
     roster: {
       parcels: [...parcels.values()].map((p) => p.parcel),
@@ -245,6 +275,7 @@ export function parseRoster(text: string, { today }: { today: string }): ParsedR
     },
     problems: [],
     rowCount: table.rows.length,
+    columns: table.present,
   };
 }
 
@@ -291,7 +322,7 @@ function sameEmail(a: NoticeEmail, b: NoticeEmail): boolean {
   );
 }
 
-function headerOf(key: (typeof ROSTER_COLUMNS)[number]["key"]): string {
+function headerOf(key: RosterColumnKey): string {
   return ROSTER_COLUMNS.find((column) => column.key === key)!.header;
 }
 
@@ -494,4 +525,96 @@ function sameRepresentatives(a: Representative[], b: Representative[]): boolean 
     const match = byName.get(nameKey(r.name));
     return match !== undefined && sameText(match.basis, r.basis) && match.name === r.name;
   });
+}
+
+// ---------------------------------------------------------------------------
+// Reading an upload against the Roster
+// ---------------------------------------------------------------------------
+
+/**
+ * An upload as the preview and the command both read it: parsed, checked
+ * against revoked consents, and with the Roster's telephones kept when the file
+ * has no Telephone column at all (an export made without contacts, D-061). A
+ * Telephone column with a blank cell still clears that owner's number.
+ */
+export function readRosterUpload(
+  text: string,
+  { today, current, revoked }: { today: string; current: RosterContents; revoked: RevokedConsent[] },
+): ParsedRoster {
+  const parsed = parseRoster(text, { today });
+  if (!parsed.roster) return parsed;
+
+  const revokedByName = new Map(revoked.map((r) => [nameKey(r.name), r]));
+  const problems: CsvProblem[] = [];
+  for (const owner of parsed.roster.owners) {
+    const withdrawn = revokedByName.get(nameKey(owner.name));
+    if (!owner.noticeEmail || !withdrawn) continue;
+    const problem = consentAfterRevocationProblem(owner.noticeEmail, withdrawn);
+    if (problem) problems.push({ row: null, message: `${problem} Leave ${owner.name}'s notice e-mail blank.` });
+  }
+  if (problems.length > 0) return { ...parsed, roster: null, problems };
+
+  if (parsed.columns.has("telephone")) return parsed;
+  const telephones = new Map(current.owners.map((owner) => [nameKey(owner.name), owner.telephone]));
+  return {
+    ...parsed,
+    roster: {
+      ...parsed.roster,
+      owners: parsed.roster.owners.map((owner) => ({ ...owner, telephone: telephones.get(nameKey(owner.name)) ?? null })),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Export
+// ---------------------------------------------------------------------------
+
+/** The columns an export leaves out unless the Manager includes contacts (D-061). */
+const CONTACT_COLUMNS: ReadonlySet<RosterColumnKey> = new Set([
+  "noticeEmail",
+  "emailConsentDate",
+  "emailConsentSource",
+  "telephone",
+]);
+
+/**
+ * The Roster as a CSV in the template's columns, so it can be edited and
+ * uploaded again: one row per Parcel and owner, and per representative of an
+ * entity owner, in parcel-ID order. Without contacts, the e-mail and telephone
+ * columns are left out altogether, with the consent date and source that go
+ * with the e-mail (D-061); uploading it again keeps both on the Roster.
+ */
+export function rosterCsv(roster: RosterContents, { includeContacts }: { includeContacts: boolean }): string {
+  const columns = ROSTER_COLUMNS.filter((column) => includeContacts || !CONTACT_COLUMNS.has(column.key));
+  const owners = new Map(roster.owners.map((owner) => [nameKey(owner.name), owner]));
+  const parcels = [...roster.parcels].sort((a, b) => a.parcelId.localeCompare(b.parcelId, "en", { numeric: true }));
+
+  const lines: string[][] = [columns.map((column) => column.header)];
+  for (const parcel of parcels) {
+    for (const name of parcel.owners) {
+      const owner = owners.get(nameKey(name))!;
+      const representatives = owner.representatives.length > 0 ? owner.representatives : [null];
+      for (const representative of representatives) {
+        const cells: Record<RosterColumnKey, string> = {
+          parcelId: parcel.parcelId,
+          propertyAddress: parcel.propertyAddress,
+          ownerName: owner.name,
+          mailingAddress: owner.mailingAddress,
+          representative: representative?.name ?? "",
+          representativeBasis: representative?.basis ?? "",
+          noticeEmail: owner.noticeEmail?.address ?? "",
+          emailConsentDate: owner.noticeEmail?.consentedOn ?? "",
+          emailConsentSource: owner.noticeEmail?.consentSource ?? "",
+          telephone: owner.telephone ?? "",
+        };
+        lines.push(columns.map((column) => cells[column.key]));
+      }
+    }
+  }
+  return `${lines.map((line) => line.map(csvCell).join(",")).join("\r\n")}\r\n`;
+}
+
+/** A CSV cell, quoted when it holds a comma, quote or line break. */
+export function csvCell(value: string): string {
+  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }

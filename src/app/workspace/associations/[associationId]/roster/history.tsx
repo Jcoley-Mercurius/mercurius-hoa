@@ -9,6 +9,7 @@ const list = (value: unknown) => (Array.isArray(value) ? (value as string[]) : [
 const OWNER_FIELDS: Record<string, string> = {
   name: "name",
   mailingAddress: "mailing address",
+  // Entries from before consent had its own command (ticket 12) name these too.
   noticeEmail: "notice e-mail",
   emailConsentedOn: "consent date",
   emailConsentSource: "consent source",
@@ -45,6 +46,18 @@ function describe(entry: AuditEntry): string {
         .map(([, label]) => label);
       return `Changed ${d.owner}'s ${fields.join(", ")}`;
     }
+    case "roster.record_email_consent":
+      return d.replaces && (d.replaces as Detail).revokedOn
+        ? `Recorded ${d.owner}'s new e-mail consent, signed ${d.consentedOn}, after the revocation of ${(d.replaces as Detail).revokedOn}`
+        : d.noticeEmail === "added"
+          ? `Recorded ${d.owner}'s e-mail consent, signed ${d.consentedOn}`
+          : `Corrected ${d.owner}'s e-mail consent on file, signed ${d.consentedOn}`;
+    case "roster.revoke_email_consent":
+      return `Recorded ${d.owner}'s revocation of e-mail consent: consent given ${d.consentedOn}, revoked ${d.revokedOn} (${d.revocationSource}). The e-mail was deleted`;
+    case "roster.export":
+      return d.includeContacts
+        ? "Exported the Roster, with notice e-mails and telephones"
+        : "Exported the Roster, without notice e-mails or telephones";
     case "roster.add_representative":
       return `Added ${d.representative} as a representative of ${d.owner}`;
     case "roster.remove_representative":

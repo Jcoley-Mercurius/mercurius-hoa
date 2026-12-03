@@ -11,9 +11,11 @@ import {
   applyRosterUpload,
   editOwner,
   editParcel,
+  recordEmailConsent,
   removeOwnerFromParcel,
   removeParcel,
   removeRepresentative,
+  revokeEmailConsent,
   type OwnerChoice,
 } from "@/server/roster/commands";
 import { MAX_CSV_BYTES } from "@/server/roster/csv";
@@ -221,11 +223,6 @@ export async function editOwnerAction(
         changes: {
           name: text(form, "name"),
           mailingAddress: text(form, "mailingAddress"),
-          noticeEmail: {
-            address: text(form, "noticeEmail"),
-            consentedOn: text(form, "emailConsentedOn"),
-            consentSource: text(form, "emailConsentSource"),
-          },
           telephone: text(form, "telephone"),
         },
         reason: text(form, "reason"),
@@ -235,6 +232,52 @@ export async function editOwnerAction(
   if (refused) return refused;
   refresh();
   return { problem: null, saved: "Saved." };
+}
+
+export async function recordConsentAction(
+  associationId: string,
+  ownerId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () =>
+      peopleServices().run(recordEmailConsent, actor, {
+        associationId,
+        ownerId,
+        address: text(form, "noticeEmail"),
+        consentedOn: text(form, "consentedOn"),
+        consentSource: text(form, "consentSource"),
+        reason: text(form, "reason"),
+      }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  // The section changes shape once consent is on file; the page says what happened.
+  redirect(`/associations/${associationId}/roster/owners/${ownerId}?consent=recorded`);
+}
+
+export async function revokeConsentAction(
+  associationId: string,
+  ownerId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () =>
+      peopleServices().run(revokeEmailConsent, actor, {
+        associationId,
+        ownerId,
+        revokedOn: text(form, "revokedOn"),
+        source: text(form, "revocationSource"),
+        reason: text(form, "reason"),
+      }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  redirect(`/associations/${associationId}/roster/owners/${ownerId}?consent=revoked`);
 }
 
 export async function addRepresentativeAction(

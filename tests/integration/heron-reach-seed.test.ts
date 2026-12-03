@@ -142,6 +142,24 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     // The directors and Pat Alvarez each own a Parcel.
     for (const name of [...HERON_REACH_DIRECTORS, PAT_ALVAREZ]) expect(parcelsByOwner.get(name)).toBe(1);
 
+    // About 40% of owners consented to e-mail notice on a signed form (D-061), Pat among them.
+    const consents = await database.inAssociation(associationId, (tx) =>
+      tx
+        .selectFrom("rosterOwner")
+        .select(["name", "noticeEmail", "emailConsentedOn", "emailConsentSource"])
+        .where("associationId", "=", associationId)
+        .where("noticeEmail", "is not", null)
+        .execute(),
+    );
+    expect(consents.length / roster.ownerCount).toBeGreaterThan(0.38);
+    expect(consents.length / roster.ownerCount).toBeLessThan(0.42);
+    for (const consent of consents) {
+      expect(consent.noticeEmail).toMatch(/^[a-z.]+@example\.com$/);
+      expect(consent.emailConsentedOn! <= "2026-07-20").toBe(true);
+      expect(consent.emailConsentSource).toMatch(/^Signed consent form, /);
+    }
+    expect(consents.map((c) => c.name)).toContain(PAT_ALVAREZ);
+
     // Every reset is identical: a second seed gives the same Roster.
     const again = await seedHeronReach({
       database,
