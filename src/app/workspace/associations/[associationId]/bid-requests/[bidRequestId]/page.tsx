@@ -11,6 +11,7 @@ import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { getBidRequest } from "@/server/bid-requests/queries";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../session";
+import { AttachScopeDocumentForm } from "../bid-forms";
 import { AddCandidateForm, CandidateList, EditDetailsForm, ScopeLinesEditor } from "../forms";
 
 type Props = { params: Promise<{ associationId: string; bidRequestId: string }> };
@@ -19,8 +20,8 @@ export const metadata: Metadata = { title: "Bid Request" };
 
 /**
  * One Bid Request while Open (D-042, D-043, D-051, D-110): its details and the
- * answer to "competitive Bids required?" with the 10% figure, its Scope Lines,
- * and its Candidates with their source and outcome.
+ * answer to "competitive Bids required?" with the 10% figure, its scope documents
+ * and Scope Lines, and its Candidates with their source, outcome and Bid.
  */
 export default async function BidRequestPage({ params }: Props) {
   const { associationId, bidRequestId } = await params;
@@ -72,6 +73,28 @@ export default async function BidRequestPage({ params }: Props) {
         </details>
       </section>
 
+      <section aria-labelledby="scope-documents-heading" className="mt-12 border-t border-border pt-8">
+        <h2 id="scope-documents-heading" className="mb-4 text-2xl font-semibold">
+          Scope documents
+        </h2>
+        {request.scopeDocuments.length === 0 ? (
+          <p className="mb-6">No scope documents attached.</p>
+        ) : (
+          <ul aria-label="Scope documents" className="mb-6 list-disc space-y-1 pl-6">
+            {request.scopeDocuments.map((document) => (
+              <li key={document.id}>
+                <a href={`/associations/${associationId}/files/${document.fileId}`}>{document.title}</a> (PDF), attached{" "}
+                {formatInstant(document.attachedAt, request.timeZone)}
+              </li>
+            ))}
+          </ul>
+        )}
+        <h3 id="attach-scope-document" className="mb-3 text-xl font-semibold">
+          Attach a scope document
+        </h3>
+        <AttachScopeDocumentForm associationId={associationId} bidRequestId={request.id} />
+      </section>
+
       <section aria-labelledby="scope-lines-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="scope-lines-heading" className="mb-4 text-2xl font-semibold">
           Scope Lines
@@ -88,7 +111,8 @@ export default async function BidRequestPage({ params }: Props) {
           Candidates
         </h2>
         <p className="mb-6 max-w-prose">
-          The Vendors asked to bid, each with where it came from and how it has responded.
+          The Vendors asked to bid, each with where it came from, how it has responded and its Bid. Record each Bid,
+          with its original file, from the Candidate&apos;s link.
         </p>
         <CandidateList associationId={associationId} bidRequestId={request.id} candidates={request.candidates} />
         <h3 id="add-candidate" className="mb-3 text-xl font-semibold">

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
 
 import { Field, FormProblem, RadioGroupField, SavedStatus, SelectField, SubmitButton, TextAreaField } from "@/components/form";
@@ -7,7 +8,10 @@ import {
   CANDIDATE_OUTCOME_NAMES,
   CANDIDATE_SOURCE_NAMES,
   COMPETITIVE_BIDS_ANSWERS,
+  describeAmount,
+  describeAnnualEquivalent,
 } from "@/lib/bid-requests";
+import { formatCalendarDate } from "@/lib/format";
 import type { CandidateView, ScopeLineView } from "@/server/bid-requests/queries";
 import type { CompetitiveBidsAnswer } from "@/server/db/schema.generated";
 import type { FormState } from "../act";
@@ -329,6 +333,15 @@ function CandidateRow({
       <p className="mt-2">
         Outcome: <strong>{CANDIDATE_OUTCOME_NAMES[candidate.outcome]}</strong>
       </p>
+      {candidate.bid && <BidSummary bid={candidate.bid} />}
+      <p className="mt-2">
+        <Link
+          href={`/associations/${associationId}/bid-requests/${bidRequestId}/candidates/${candidate.id}`}
+          prefetch={false}
+        >
+          {candidate.bid ? `Bid from ${candidate.businessName}: versions and revisions` : `Record a Bid from ${candidate.businessName}`}
+        </Link>
+      </p>
       {candidate.notConsidered && (
         <p className="mt-2 max-w-prose rounded-md bg-notice p-3 text-notice-foreground">
           <strong>Not considered:</strong> {candidate.notConsidered.reason}
@@ -349,6 +362,28 @@ function CandidateRow({
         </details>
       )}
     </li>
+  );
+}
+
+/** The latest version of a Candidate's Bid, in brief, with its flags (D-043, D-108). */
+function BidSummary({ bid }: { bid: NonNullable<CandidateView["bid"]> }) {
+  const { latest, versionCount } = bid;
+  return (
+    <div className="mt-2">
+      <p>
+        Bid: <strong>{describeAmount(latest.amountCents, latest.priceBasis)}</strong> (annual equivalent{" "}
+        {describeAnnualEquivalent(latest.annualEquivalentCents)}), received {formatCalendarDate(latest.receivedOn)}
+        {versionCount > 1 && `, version ${latest.version} of ${versionCount}`}
+      </p>
+      {latest.late && (
+        <p className="mt-1 font-semibold">Late: received after the bid due date, and recorded all the same.</p>
+      )}
+      {latest.possibleDuplicateOf !== null && (
+        <p className="mt-1 font-semibold">
+          Possible duplicate: received the same day as version {latest.possibleDuplicateOf}.
+        </p>
+      )}
+    </div>
   );
 }
 

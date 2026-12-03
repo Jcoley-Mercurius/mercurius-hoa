@@ -1,10 +1,17 @@
 import type { Tx, Database } from "@/server/db/database";
 import type {
+  BidChannel,
   BidRequestState,
+  BidStatement,
   CandidateOutcome,
   CandidateSource,
   CompetitiveBidsAnswer,
+  GeneralLiabilityCover,
+  PriceBasis,
+  ScopeLineMark,
+  WorkersCompCover,
 } from "@/server/db/schema.generated";
+import { annualEquivalentCents, isLate, possibleDuplicates } from "./bid-maths";
 import { competitiveBidsFigure, type CompetitiveBidsFigure } from "./competitive-bids";
 
 export type { CompetitiveBidsFigure } from "./competitive-bids";
@@ -38,6 +45,51 @@ export interface CandidateView {
   outcome: CandidateOutcome;
   /** Set once the Manager marks it Not considered (D-110). */
   notConsidered: { at: Date; reason: string } | null;
+  /** Its Bid's latest version and how many there are, once one is recorded. */
+  bid: { latest: BidVersionView; versionCount: number } | null;
+}
+
+/** One version of a Candidate's Bid, as recorded on the D-052 form. */
+export interface BidVersionView {
+  id: string;
+  version: number;
+  /** Why this version was recorded; null for the first. */
+  reason: string | null;
+  recordedAt: Date;
+  /** Who entered it (D-108). */
+  enteredBy: { kind: string; name: string };
+  fileId: string;
+  receivedOn: string;
+  channel: BidChannel;
+  amountCents: number | null;
+  priceBasis: PriceBasis;
+  /** Worked out by bid maths: per year as it is, per month × 12, otherwise none. */
+  annualEquivalentCents: number | null;
+  termMonths: number | null;
+  startOn: string | null;
+  thirtyDayCancellation: BidStatement;
+  generalLiability: GeneralLiabilityCover;
+  generalLiabilityExpiresOn: string | null;
+  workersComp: WorkersCompCover;
+  workersCompExpiresOn: string | null;
+  priceTerms: string | null;
+  beyondScope: string | null;
+  otherExclusions: string | null;
+  licencesStated: string | null;
+  managerNote: string | null;
+  /** Received after the Bid Request's due date, as it stands now (D-043). */
+  late: boolean;
+  /** An earlier version received the same day, which this may duplicate (D-108). */
+  possibleDuplicateOf: number | null;
+  /** A mark for each current Scope Line, in order; a line it wasn't marked on is not stated. */
+  marks: { scopeLineId: string; mark: ScopeLineMark; note: string | null }[];
+}
+
+export interface ScopeDocumentView {
+  id: string;
+  title: string;
+  fileId: string;
+  attachedAt: Date;
 }
 
 export interface BidRequestDetail extends BidRequestSummary {
@@ -49,6 +101,8 @@ export interface BidRequestDetail extends BidRequestSummary {
   scopeLines: ScopeLineView[];
   /** In the order they were added. */
   candidates: CandidateView[];
+  /** In the order attached. */
+  scopeDocuments: ScopeDocumentView[];
   /** The 10% figure as of now, shown beside the answer (D-042, L-4). */
   competitiveBids: CompetitiveBidsFigure;
   timeZone: string;
@@ -101,44 +155,191 @@ export async function getBidRequest(
       .executeTakeFirst();
     if (!request) return null;
 
-    const scopeLines = await tx
-      .selectFrom("scopeLine")
-      .select(["id", "position", "description"])
+    const scopeLines = await currentScopeLines(tx, bidRequestId);
+    const candidates = await candidatesOf(tx, bidRequestId);
+    const versions = await bidVersionsOf(tx, bidRequestId, request.bidDueOn, scopeLines);
+    const scopeDocuments = await tx
+      .selectFrom("bidRequestDocument")
+      .select(["id", "title", "fileId", "attachedAt"])
       .where("bidRequestId", "=", bidRequestId)
-      .where("position", "is not", null)
-      .orderBy("position")
-      .execute();
-    const candidates = await tx
-      .selectFrom("candidate")
-      .selectAll()
-      .where("bidRequestId", "=", bidRequestId)
-      .orderBy("createdAt")
-      .orderBy("sequence")
+      .orderBy("attachedAt")
+      .orderBy("id")
       .execute();
     const { timeZone, competitiveBids } = await figureAsOf(tx, associationId, now);
 
     return {
       ...request,
       candidateCount: candidates.length,
-      scopeLines: scopeLines.map((line) => ({ ...line, position: line.position! })),
-      candidates: candidates.map((row) => ({
-        id: row.id,
-        addedAt: row.createdAt,
-        source: row.source,
-        businessName: row.businessName,
-        contactName: row.contactName,
-        email: row.email,
-        phone: row.phone,
-        outcome: row.outcome,
-        notConsidered:
-          row.notConsideredAt && row.notConsideredReason
-            ? { at: row.notConsideredAt, reason: row.notConsideredReason }
-            : null,
-      })),
+      scopeLines,
+      candidates: candidates.map((candidate) => withBid(candidate, versions.get(candidate.id) ?? [])),
+      scopeDocuments,
       competitiveBids,
       timeZone,
     };
   });
+}
+
+/** One Candidate's Bid, every version, for the Bid form's page. */
+export interface CandidateBids {
+  bidRequest: {
+    id: string;
+    title: string;
+    state: BidRequestState;
+    bidDueOn: string;
+    scopeLines: ScopeLineView[];
+    timeZone: string;
+  };
+  candidate: CandidateView;
+  /** Newest first. */
+  versions: BidVersionView[];
+}
+
+export async function getCandidateBids(
+  database: Database,
+  associationId: string,
+  bidRequestId: string,
+  candidateId: string,
+): Promise<CandidateBids | null> {
+  return database.inAssociation(associationId, async (tx) => {
+    const request = await tx
+      .selectFrom("bidRequest")
+      .innerJoin("association", "association.id", "bidRequest.associationId")
+      .select(["bidRequest.id", "bidRequest.title", "bidRequest.state", "bidRequest.bidDueOn", "association.timeZone"])
+      .where("bidRequest.id", "=", bidRequestId)
+      .where("bidRequest.associationId", "=", associationId)
+      .executeTakeFirst();
+    if (!request) return null;
+    const candidate = (await candidatesOf(tx, bidRequestId)).find((other) => other.id === candidateId);
+    if (!candidate) return null;
+    const scopeLines = await currentScopeLines(tx, bidRequestId);
+    const versions = (await bidVersionsOf(tx, bidRequestId, request.bidDueOn, scopeLines, candidateId)).get(candidateId) ?? [];
+    const { timeZone, ...bidRequest } = request;
+    return {
+      bidRequest: { ...bidRequest, scopeLines, timeZone },
+      candidate: withBid(candidate, versions),
+      versions: [...versions].reverse(),
+    };
+  });
+}
+
+async function currentScopeLines(tx: Tx, bidRequestId: string): Promise<ScopeLineView[]> {
+  const rows = await tx
+    .selectFrom("scopeLine")
+    .select(["id", "position", "description"])
+    .where("bidRequestId", "=", bidRequestId)
+    .where("position", "is not", null)
+    .orderBy("position")
+    .execute();
+  return rows.map((line) => ({ ...line, position: line.position! }));
+}
+
+/** A Bid Request's Candidates in the order added, without their Bids. */
+async function candidatesOf(tx: Tx, bidRequestId: string): Promise<Omit<CandidateView, "bid">[]> {
+  const rows = await tx
+    .selectFrom("candidate")
+    .selectAll()
+    .where("bidRequestId", "=", bidRequestId)
+    .orderBy("createdAt")
+    .orderBy("sequence")
+    .execute();
+  return rows.map((row) => ({
+    id: row.id,
+    addedAt: row.createdAt,
+    source: row.source,
+    businessName: row.businessName,
+    contactName: row.contactName,
+    email: row.email,
+    phone: row.phone,
+    outcome: row.outcome,
+    notConsidered:
+      row.notConsideredAt && row.notConsideredReason ? { at: row.notConsideredAt, reason: row.notConsideredReason } : null,
+  }));
+}
+
+function withBid(candidate: Omit<CandidateView, "bid">, versions: BidVersionView[]): CandidateView {
+  const latest = versions.at(-1);
+  return { ...candidate, bid: latest ? { latest, versionCount: versions.length } : null };
+}
+
+/**
+ * Every Bid version on a Bid Request, or of one Candidate, oldest first for each
+ * Candidate, with late and possible duplicate worked out now (D-131).
+ */
+async function bidVersionsOf(
+  tx: Tx,
+  bidRequestId: string,
+  bidDueOn: string,
+  scopeLines: readonly ScopeLineView[],
+  candidateId?: string,
+): Promise<Map<string, BidVersionView[]>> {
+  let query = tx.selectFrom("bidVersion").selectAll().where("bidRequestId", "=", bidRequestId);
+  if (candidateId) query = query.where("candidateId", "=", candidateId);
+  const rows = await query.orderBy("candidateId").orderBy("version").execute();
+  if (rows.length === 0) return new Map();
+
+  const markRows = await tx
+    .selectFrom("bidScopeLineMark")
+    .select(["bidVersionId", "scopeLineId", "mark", "note"])
+    .where(
+      "bidVersionId",
+      "in",
+      rows.map((row) => row.id),
+    )
+    .execute();
+  const marksOf = new Map<string, Map<string, { mark: ScopeLineMark; note: string | null }>>();
+  for (const row of markRows) {
+    const marks = marksOf.get(row.bidVersionId) ?? new Map();
+    marks.set(row.scopeLineId, { mark: row.mark, note: row.note });
+    marksOf.set(row.bidVersionId, marks);
+  }
+
+  const byCandidate = new Map<string, typeof rows>();
+  for (const row of rows) byCandidate.set(row.candidateId, [...(byCandidate.get(row.candidateId) ?? []), row]);
+
+  const views = new Map<string, BidVersionView[]>();
+  for (const [candidate, versions] of byCandidate) {
+    const duplicates = possibleDuplicates(versions);
+    views.set(
+      candidate,
+      versions.map((row) => {
+        const amountCents = row.amountCents === null ? null : Number(row.amountCents);
+        const marks = marksOf.get(row.id);
+        return {
+          id: row.id,
+          version: row.version,
+          reason: row.reason,
+          recordedAt: row.recordedAt,
+          enteredBy: { kind: row.enteredByKind, name: row.enteredByName },
+          fileId: row.fileId,
+          receivedOn: row.receivedOn,
+          channel: row.channel,
+          amountCents,
+          priceBasis: row.priceBasis,
+          annualEquivalentCents: annualEquivalentCents(amountCents, row.priceBasis),
+          termMonths: row.termMonths,
+          startOn: row.startOn,
+          thirtyDayCancellation: row.thirtyDayCancellation,
+          generalLiability: row.generalLiability,
+          generalLiabilityExpiresOn: row.generalLiabilityExpiresOn,
+          workersComp: row.workersComp,
+          workersCompExpiresOn: row.workersCompExpiresOn,
+          priceTerms: row.priceTerms,
+          beyondScope: row.beyondScope,
+          otherExclusions: row.otherExclusions,
+          licencesStated: row.licencesStated,
+          managerNote: row.managerNote,
+          late: isLate(row.receivedOn, bidDueOn),
+          possibleDuplicateOf: duplicates.get(row.version) ?? null,
+          marks: scopeLines.map((line) => ({
+            scopeLineId: line.id,
+            mark: marks?.get(line.id)?.mark ?? "not_stated",
+            note: marks?.get(line.id)?.note ?? null,
+          })),
+        };
+      }),
+    );
+  }
+  return views;
 }
 
 /** The 10% figure as of now, for the form that opens a Bid Request. */

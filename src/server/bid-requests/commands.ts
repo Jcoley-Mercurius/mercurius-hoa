@@ -328,7 +328,7 @@ export const markNotConsidered = defineCommand<
 // ---------------------------------------------------------------------------
 
 /** A Bid Request that is still Open: the only state anything here may change. */
-async function openRequest(tx: Tx, command: string, bidRequestId: string) {
+export async function openRequest(tx: Tx, command: string, bidRequestId: string) {
   const request = await tx
     .selectFrom("bidRequest")
     .select(["state", "title", "scope", "bidDueOn", "desiredStartOn", "incumbentContractEndsOn", "competitiveBidsRequired"])
@@ -347,7 +347,7 @@ async function openRequest(tx: Tx, command: string, bidRequestId: string) {
 }
 
 /** The Bid Request's Scope Lines in order, leaving out any taken off. */
-async function currentLines(tx: Tx, bidRequestId: string) {
+export async function currentLines(tx: Tx, bidRequestId: string) {
   const rows = await tx
     .selectFrom("scopeLine")
     .select(["id", "position", "description"])
@@ -365,7 +365,8 @@ async function currentLine(tx: Tx, command: string, bidRequestId: string, scopeL
   return line;
 }
 
-async function candidateOn(tx: Tx, command: string, bidRequestId: string, candidateId: string) {
+/** A Candidate on a Bid Request that is still Open. */
+export async function candidateOn(tx: Tx, command: string, bidRequestId: string, candidateId: string) {
   await openRequest(tx, command, bidRequestId);
   const candidate = await tx
     .selectFrom("candidate")

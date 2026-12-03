@@ -9,7 +9,11 @@ export type AgendaItemKind = "business" | "closed_session" | "manager_conflict";
 
 export type AssessmentKind = "regular" | "special";
 
+export type BidChannel = "email" | "other" | "paper";
+
 export type BidRequestState = "open";
+
+export type BidStatement = "no" | "not_stated" | "yes";
 
 export type CandidateOutcome = "awaiting" | "bid_received" | "declined" | "no_response";
 
@@ -18,6 +22,8 @@ export type CandidateSource = "incumbent" | "manager";
 export type ClosedSessionSubject = "attorney_litigation" | "personnel";
 
 export type CompetitiveBidsAnswer = "no" | "unsure" | "yes";
+
+export type GeneralLiabilityCover = "not_provided" | "on_file";
 
 export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   ? ColumnType<S, I | undefined, U>
@@ -41,9 +47,15 @@ export type MeetingKind = "adjourned" | "annual" | "emergency" | "regular" | "sp
 
 export type MeetingType = "board_meeting" | "members_meeting";
 
+export type PriceBasis = "one_time" | "per_month" | "per_year" | "unit_rates";
+
+export type ScopeLineMark = "excluded" | "extra_cost" | "included" | "not_stated";
+
 export type SiteStatusChange = "launched" | "taken_offline";
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
+
+export type WorkersCompCover = "exemption_on_file" | "not_provided" | "on_file";
 
 export interface AgendaItem {
   assessment: AssessmentKind | null;
@@ -131,6 +143,54 @@ export interface BidRequest {
   scope: string;
   state: Generated<BidRequestState>;
   title: string;
+}
+
+export interface BidRequestDocument {
+  associationId: string;
+  attachedAt: Timestamp;
+  bidRequestId: string;
+  fileId: string;
+  id: string;
+  title: string;
+}
+
+export interface BidScopeLineMark {
+  associationId: string;
+  bidRequestId: string;
+  bidVersionId: string;
+  mark: ScopeLineMark;
+  note: string | null;
+  scopeLineId: string;
+}
+
+export interface BidVersion {
+  amountCents: Int8 | null;
+  associationId: string;
+  beyondScope: string | null;
+  bidRequestId: string;
+  candidateId: string;
+  channel: BidChannel;
+  enteredById: string;
+  enteredByKind: string;
+  enteredByName: string;
+  fileId: string;
+  generalLiability: GeneralLiabilityCover;
+  generalLiabilityExpiresOn: string | null;
+  id: string;
+  licencesStated: string | null;
+  managerNote: string | null;
+  otherExclusions: string | null;
+  priceBasis: PriceBasis;
+  priceTerms: string | null;
+  reason: string | null;
+  receivedOn: string;
+  recordedAt: Timestamp;
+  startOn: string | null;
+  termMonths: number | null;
+  thirtyDayCancellation: BidStatement;
+  version: number;
+  workersComp: WorkersCompCover;
+  workersCompExpiresOn: string | null;
 }
 
 export interface Candidate {
@@ -354,6 +414,9 @@ export interface DB {
   associationBudget: AssociationBudget;
   auditLog: AuditLog;
   bidRequest: BidRequest;
+  bidRequestDocument: BidRequestDocument;
+  bidScopeLineMark: BidScopeLineMark;
+  bidVersion: BidVersion;
   candidate: Candidate;
   emailDelivery: EmailDelivery;
   emailMessage: EmailMessage;
