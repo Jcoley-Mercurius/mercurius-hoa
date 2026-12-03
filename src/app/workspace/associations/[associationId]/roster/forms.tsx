@@ -18,6 +18,7 @@ import {
   addRepresentativeAction,
   applyUploadAction,
   editOwnerAction,
+  inviteOwnerAction,
   editParcelAction,
   previewUploadAction,
   recordConsentAction,
@@ -584,5 +585,48 @@ export function RemoveRepresentativeForm({
         </button>
       </form>
     </details>
+  );
+}
+
+/**
+ * Invites one person on the Roster to the Owner Area (D-057). The address is
+ * kept on the invitation only: it never changes the Roster and is never consent
+ * to notices by e-mail (D-059, D-146).
+ */
+export function InviteOwnerForm({
+  associationId,
+  ownerId,
+  representativeId,
+  name,
+  suggestedEmail,
+  again,
+}: {
+  associationId: string;
+  ownerId: string;
+  representativeId: string | null;
+  name: string;
+  /** The notice e-mail on file, if any: a starting point the Manager can change. */
+  suggestedEmail: string | null;
+  /** Whether an earlier invitation was sent: a new one replaces it. */
+  again: boolean;
+}) {
+  const [state, action] = useRoundedAction(inviteOwnerAction.bind(null, associationId, ownerId, representativeId));
+  return (
+    <form action={action} aria-label={`Invite ${name} to the Owner Area`} className="mt-4" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field
+          label={`${name}'s login e-mail`}
+          hint="The invitation goes here and becomes their login. It isn't consent to notices by e-mail, and the Roster doesn't change."
+          name="email"
+          type="email"
+          autoComplete="off"
+          spellCheck={false}
+          defaultValue={typed(state, "email", suggestedEmail)}
+          required
+        />
+      </div>
+      <SubmitButton>{again ? "Send a new invitation" : "Invite to the Owner Area"}</SubmitButton>
+    </form>
   );
 }

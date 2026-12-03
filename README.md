@@ -27,7 +27,7 @@ npm run dev
 
 Then open <http://heronreach-demo.localhost:3000>. `app.localhost` is the Workspace and `staff.localhost` is the Staff Console.
 
-To sign in to the Workspace locally, seed a presenter login: set `SEED_PRESENTER_NAME`, `SEED_PRESENTER_EMAIL` and `SEED_PRESENTER_PASSWORD` before `npm run seed`, then sign in at <http://app.localhost:3000> and enrol an authenticator app. Without `RESEND_API_KEY`, e-mail such as invitations and password resets is written to the dev server's log. `.env.example` lists every setting.
+To sign in to the Workspace locally, seed a presenter login: set `SEED_PRESENTER_NAME`, `SEED_PRESENTER_EMAIL` and `SEED_PRESENTER_PASSWORD` before `npm run seed`, then sign in at <http://app.localhost:3000> and enrol an authenticator app. To sign in to the demo's Owner Area as Pat Alvarez, set `SEED_PAT_ALVAREZ_PASSWORD` too, then sign in at <http://heronreach-demo.localhost:3000/sign-in> as `pat.alvarez@example.com`. Without `RESEND_API_KEY`, e-mail such as invitations and password resets is written to the dev server's log. `.env.example` lists every setting.
 
 `npm run check` is the one gate: lint, types, Vitest, pgTAP, build and Playwright with axe. Its Playwright step resets the local database. After a migration changes, run `npm run db:types` to regenerate the Kysely types.
 

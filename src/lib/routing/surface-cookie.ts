@@ -6,9 +6,11 @@ import type { Surface } from "./address";
  * exact address that set it, and never to a sibling subdomain. Over HTTPS the
  * `__Host-` prefix makes the browser enforce that too.
  *
- * The Workspace's is the People login's session cookie (Better Auth names its
- * other cookies hoa-workspace-* the same way). The Staff Console's holds an
- * anonymous id until staff sign-in arrives.
+ * The Workspace's, and each Association site's for its Owner Area, is the People
+ * login's session cookie (Better Auth names its other cookies hoa-workspace-* and
+ * hoa-site-* the same way). The cookie name is the same on every Association's
+ * address, but being host-only each address holds its own. The Staff Console's
+ * holds an anonymous id until staff sign-in arrives.
  */
 export function surfaceCookie(surface: Exclude<Surface["kind"], "none">, secure: boolean) {
   return {

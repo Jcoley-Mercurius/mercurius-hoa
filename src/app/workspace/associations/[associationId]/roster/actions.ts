@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { inviteOwner } from "@/server/owner-area/invitations";
 import { peopleServices } from "@/server/people/runtime";
 import {
   addOwnerToParcel,
@@ -325,4 +326,30 @@ export async function removeRepresentativeAction(
   if (refused) return refused;
   refresh();
   return { problem: null };
+}
+
+// ---------------------------------------------------------------------------
+// Owner Area access
+// ---------------------------------------------------------------------------
+
+/** Invites an owner who is a person, or an entity's representative, to the Owner Area (D-057). */
+export async function inviteOwnerAction(
+  associationId: string,
+  ownerId: string,
+  representativeId: string | null,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () =>
+      peopleServices().run(inviteOwner, actor, {
+        associationId,
+        person: representativeId ? { representativeId } : { ownerId },
+        email: text(form, "email"),
+      }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  redirect(`/associations/${associationId}/roster/owners/${ownerId}?access=invited`);
 }

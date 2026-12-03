@@ -14,13 +14,17 @@ import type { MailTransport } from "@/server/mail/transport";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "./invitations";
 
 /**
- * The People Better Auth instance (D-126): Managers now, and Parcel Owners
- * later, one login per person. Its tables are in the people schema and it runs
- * as hoa_people_auth, which can reach nothing else.
+ * The People Better Auth instance (D-126): Managers and Parcel Owners, one login
+ * per person. Its tables are in the people schema and it runs as
+ * hoa_people_auth, which can reach nothing else.
  *
  * Only server code calls it, through `auth.api`; no HTTP handler is mounted, so
  * Better Auth's own routes, sign-up among them, are not reachable from outside.
  * Logins are created only by accepting an invitation.
+ *
+ * It is configured once per surface a person signs in on: the Workspace, and an
+ * Association's own address for the Owner Area. The logins are the same; only
+ * the cookies differ, so a session never crosses addresses (D-119).
  */
 
 const PEOPLE_AUTH_ROLE = "hoa_people_auth";
@@ -30,12 +34,15 @@ export function createPeopleAuth({
   mailer,
   clock,
   connectionString = databaseUrl(),
+  surface = "workspace",
 }: {
   /** The app's data module, for the copy of each password-reset e-mail. */
   database: Database;
   mailer: MailTransport;
   clock: Clock;
   connectionString?: string;
+  /** Where its sessions are used: the Workspace, or an Association's site and Owner Area. */
+  surface?: "workspace" | "site";
 }) {
   const db = new Kysely<unknown>({
     dialect: roleScopedPostgresDialect(new pg.Pool({ connectionString, max: 5 }), PEOPLE_AUTH_ROLE),
@@ -43,9 +50,9 @@ export function createPeopleAuth({
   });
 
   // Each address has its own cookies (D-119): host-only, never with a Domain,
-  // and over HTTPS with the __Host- prefix. They are the Workspace's alone.
+  // and over HTTPS with the __Host- prefix. They belong to this surface alone.
   const secure = servedSecurely();
-  const cookie = (name: string) => ({ name: `${secure ? "__Host-" : ""}hoa-workspace-${name}` });
+  const cookie = (name: string) => ({ name: `${secure ? "__Host-" : ""}hoa-${surface}-${name}` });
 
   return betterAuth({
     appName: "Mercurius HOA",
@@ -101,7 +108,7 @@ export function createPeopleAuth({
       useSecureCookies: false,
       defaultCookieAttributes: { secure, sameSite: "lax", path: "/", httpOnly: true },
       cookies: {
-        session_token: { name: surfaceCookie("workspace", secure).name },
+        session_token: { name: surfaceCookie(surface, secure).name },
         session_data: cookie("session-data"),
         account_data: cookie("account-data"),
         dont_remember: cookie("dont-remember"),

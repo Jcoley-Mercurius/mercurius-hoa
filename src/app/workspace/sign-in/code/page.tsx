@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import { SecondFactorForm } from "../../forms";
 import { PageFrame } from "../../page-frame";
-import { safeNext } from "../../paths";
+import { safeNext } from "@/lib/routing/next-path";
 
 export const metadata: Metadata = { title: "Enter your code" };
 

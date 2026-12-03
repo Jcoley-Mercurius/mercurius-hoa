@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { TZDate } from "@date-fns/tz";
@@ -21,9 +21,19 @@ import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/serve
 import { addCandidate, openBidRequest } from "@/server/bid-requests/commands";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
 import { addAgendaItem, createNotice, editNotice, publishNotice } from "@/server/notices/commands";
+import { acceptOwnerInvitation, inviteOwner, viewOwnerInvitation } from "@/server/owner-area/invitations";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
 import { applyRosterUpload } from "@/server/roster/commands";
-import { heronReachRosterCsv } from "./heron-reach-roster";
+import { getRoster, getRosterOwner } from "@/server/roster/queries";
+import {
+  fictionalEmail,
+  HERON_REACH_DIRECTORS,
+  heronReachRosterCsv,
+  heronReachRosterRows,
+  PAT_ALVAREZ,
+  PAT_ALVAREZ_EMAIL,
+  SANDPIPER_HOLDINGS,
+} from "./heron-reach-roster";
 
 /**
  * The Heron Reach demo seed (D-148, D-153). It runs the app's own commands as
@@ -31,7 +41,7 @@ import { heronReachRosterCsv } from "./heron-reach-roster";
  * record and audit entry is real. Every date is relative to the reset moment R
  * in US Eastern time; the fiscal year is the calendar year.
  *
- * Later tickets extend it with owner logins and Access Requests, documents,
+ * Later tickets extend it with a suspended login and Access Requests, documents,
  * Contracts, the landscape Bid Request's Referrals and other Bids, and the past
  * Members' Meeting (D-153 to D-155).
  */
@@ -97,6 +107,8 @@ export const HERON_REACH_TIMELINE = {
   created: -120,
   recordKept: -119,
   launched: -90,
+  /** The first owner is invited and accepts; one more each day after, ending before R−40. */
+  firstOwnerLogin: -89,
   pastBoardMeetingPublished: -40,
   pastBoardMeetingCorrected: -38,
   pastBoardMeeting: -35,
@@ -249,6 +261,7 @@ export async function seedHeronReach({
   resetMoment,
   subdomain = HERON_REACH_SUBDOMAIN,
   presenter,
+  patAlvarezPassword = randomBytes(24).toString("base64url"),
   files = createFileStore(),
 }: {
   database: Database;
@@ -259,6 +272,11 @@ export async function seedHeronReach({
   /** Further demo Associations each take their own subdomain (D-150). */
   subdomain?: string;
   presenter?: Presenter;
+  /**
+   * Pat Alvarez's password, held by Mercurius (D-150). Without one, Pat's login
+   * gets a random password nobody knows.
+   */
+  patAlvarezPassword?: string;
 }): Promise<{ associationId: string; presenterId: string | null }> {
   // The seed e-mails nobody: every message it sends stays in memory, and its
   // copy is kept like any other (D-151).
@@ -327,6 +345,32 @@ export async function seedHeronReach({
     authorisingDirector: MARJORIE_KEANE,
     previousWebsite: { kind: "none" },
   });
+
+  // Owner Area logins (D-150, D-153): Pat Alvarez, who can sign in, and fictional
+  // owners who can't, each invited by Dana and accepted, one a day.
+  const owners = await heronReachOwnerLogins(database, associationId);
+  for (const [index, owner] of owners.entries()) {
+    at(HERON_REACH_TIMELINE.firstOwnerLogin + index);
+    const { token } = await run(inviteOwner, DANA_WHITFIELD, {
+      associationId,
+      person: owner.person,
+      email: owner.email,
+    });
+    // Another demo copy reuses the logins the first one made (D-150): one Pat
+    // Alvarez, with access in every demo, keeping the password set first.
+    const invitation = (await viewOwnerInvitation(database, associationId, token, clock.now()))!;
+    const existing = invitation.existingLoginId;
+    await run(acceptOwnerInvitation, { kind: "person", id: existing ?? randomUUID(), name: owner.name }, {
+      associationId,
+      token,
+      statement: invitation.statement,
+      newLogin: existing
+        ? undefined
+        : owner.name === PAT_ALVAREZ
+          ? { kind: "password", password: patAlvarezPassword }
+          : { kind: "fictional" },
+    });
+  }
 
   // The past Board Meeting, published on time, then corrected for a room change,
   // still on time (D-155): "Corrected" and the earlier version show.
@@ -415,6 +459,37 @@ export async function seedHeronReach({
   }
 
   return { associationId, presenterId };
+}
+
+/** How many directors, and other owners, have fictional Owner Area logins (D-153: about 45 in all). */
+export const HERON_REACH_FICTIONAL_OWNER_LOGINS = { directors: 3, others: 42 } as const;
+
+/**
+ * Who has an Owner Area login, in the order they accepted: three directors, Pat
+ * Alvarez, Sandpiper's representative, then owners in Roster order, joint and
+ * two-Parcel owners among them. Each uses their example.com address.
+ */
+async function heronReachOwnerLogins(database: Database, associationId: string) {
+  const roster = await getRoster(database, associationId);
+  const ids = new Map(roster.owners.map((owner) => [owner.name, owner.id]));
+  const sandpiper = await getRosterOwner(database, associationId, ids.get(SANDPIPER_HOLDINGS.name)!);
+  const directors = HERON_REACH_DIRECTORS.slice(0, HERON_REACH_FICTIONAL_OWNER_LOGINS.directors);
+  const skipped = new Set<string>([...HERON_REACH_DIRECTORS, PAT_ALVAREZ, SANDPIPER_HOLDINGS.name]);
+  const others = [...new Set(heronReachRosterRows().map((row) => row.ownerName))]
+    .filter((name) => !skipped.has(name))
+    .slice(0, HERON_REACH_FICTIONAL_OWNER_LOGINS.others - 1);
+
+  const byOwner = (name: string) => ({ name, email: fictionalEmail(name), person: { ownerId: ids.get(name)! } });
+  return [
+    ...directors.map(byOwner),
+    { ...byOwner(PAT_ALVAREZ), email: PAT_ALVAREZ_EMAIL },
+    {
+      name: SANDPIPER_HOLDINGS.representative,
+      email: fictionalEmail(SANDPIPER_HOLDINGS.representative),
+      person: { representativeId: sandpiper!.representatives[0]!.id },
+    },
+    ...others.map(byOwner),
+  ];
 }
 
 /** Dana drafts a Board Meeting Notice, with Marjorie Keane as its authorising director. */

@@ -35,6 +35,7 @@ export const HERON_REACH_DIRECTORS = [
 
 /** The one fictional Parcel Owner login every demo has (D-150). */
 export const PAT_ALVAREZ = "Pat Alvarez";
+export const PAT_ALVAREZ_EMAIL = "pat.alvarez@example.com";
 
 /** The LLC owner and the named person who represents it (D-059). */
 export const SANDPIPER_HOLDINGS = {
@@ -222,8 +223,8 @@ export function heronReachRosterRows(): SeedRosterRow[] {
   return rows;
 }
 
-/** A notice e-mail at example.com, kept for fiction (RFC 2606). */
-function fictionalEmail(name: string): string {
+/** A fictional person's e-mail at example.com, kept for fiction (RFC 2606). */
+export function fictionalEmail(name: string): string {
   const local = name
     .toLowerCase()
     .replace(/[^a-z\s]/g, "")

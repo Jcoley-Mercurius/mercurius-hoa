@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { internalPath, subdomainProblem, surfaceForHost } from "@/lib/routing/address";
+import { internalPath, isOwnerAreaPath, subdomainProblem, surfaceForHost } from "@/lib/routing/address";
 import { surfaceCookie } from "@/lib/routing/surface-cookie";
 
 describe("surfaceForHost", () => {
@@ -68,5 +68,22 @@ describe("surfaceCookie", () => {
       expect(cookie.options).toMatchObject({ httpOnly: true, secure: true, path: "/" });
     }
     expect(surfaceCookie("workspace", false).name).toBe("hoa-workspace-session");
+  });
+});
+
+describe("isOwnerAreaPath", () => {
+  it.each([
+    ["/owner-area", true],
+    ["/owner-area/your-details", true],
+    ["/sign-in", true],
+    ["/sign-in/code", true],
+    ["/invitation/abc123", true],
+    ["/", false],
+    ["/notices", false],
+    ["/photo/123", false],
+    ["/owner-areas", false],
+    ["/sign-into", false],
+  ])("%s", (path, expected) => {
+    expect(isOwnerAreaPath(path)).toBe(expected);
   });
 });

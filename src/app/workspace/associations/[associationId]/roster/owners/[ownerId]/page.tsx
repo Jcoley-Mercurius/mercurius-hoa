@@ -2,13 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { formatCalendarDate } from "@/lib/format";
+import { formatCalendarDate, formatInstant } from "@/lib/format";
+import { ownerAreaAccessForOwner, type RosterPersonAccess } from "@/server/owner-area/invitations";
 import { peopleServices } from "@/server/people/runtime";
 import { getRosterOwner } from "@/server/roster/queries";
 import { requireManagerOf } from "../../../../../session";
 import {
   AddRepresentativeForm,
   EditOwnerForm,
+  InviteOwnerForm,
   RecordConsentForm,
   RemoveRepresentativeForm,
   RevokeConsentForm,
@@ -16,12 +18,16 @@ import {
 
 type Props = {
   params: Promise<{ associationId: string; ownerId: string }>;
-  searchParams: Promise<{ consent?: string }>;
+  searchParams: Promise<{ consent?: string; access?: string }>;
 };
 
 const CONSENT_STATUS: Record<string, string> = {
   recorded: "E-mail consent recorded.",
   revoked: "Revocation recorded. The notice e-mail was deleted from the Roster.",
+};
+
+const ACCESS_STATUS: Record<string, string> = {
+  invited: "Invitation sent.",
 };
 
 export const metadata: Metadata = { title: "Owner" };
@@ -32,11 +38,13 @@ export const metadata: Metadata = { title: "Owner" };
  */
 export default async function OwnerPage({ params, searchParams }: Props) {
   const { associationId, ownerId } = await params;
-  const { consent: done } = await searchParams;
+  const { consent: done, access: accessDone } = await searchParams;
   await requireManagerOf(associationId);
-  const { database } = peopleServices();
+  const { database, clock } = peopleServices();
   const owner = await getRosterOwner(database, associationId, ownerId);
   if (!owner) notFound();
+  const access = await ownerAreaAccessForOwner(database, associationId, ownerId, clock.now());
+  const timeZone = await associationTimeZone(associationId);
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
@@ -45,7 +53,7 @@ export default async function OwnerPage({ params, searchParams }: Props) {
       </p>
       <h1 className="mt-4 text-3xl font-semibold">{owner.name}</h1>
       <p role="status" className="mt-4 min-h-6 font-semibold text-success">
-        {(done && CONSENT_STATUS[done]) ?? null}
+        {(done && CONSENT_STATUS[done]) ?? (accessDone && ACCESS_STATUS[accessDone]) ?? null}
       </p>
 
       <section aria-labelledby="parcels-heading" className="mt-10 border-t border-border pt-8">
@@ -60,6 +68,43 @@ export default async function OwnerPage({ params, searchParams }: Props) {
               <li key={parcel.id}>
                 <Link href={`/associations/${associationId}/roster/parcels/${parcel.id}`}>{parcel.parcelId}</Link>,{" "}
                 {parcel.propertyAddress}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="access-heading" className="mt-12 border-t border-border pt-8">
+        <h2 id="access-heading" className="mb-4 text-2xl font-semibold">
+          Owner Area access
+        </h2>
+        <p className="mb-6 max-w-prose">
+          One login per person (D-059). Access lasts while the Roster shows them holding a Parcel. Accepting an
+          invitation records their written request for access.
+        </p>
+        {access.length === 0 ? (
+          <p>This entity has no representatives yet. Add one below; each gets their own login.</p>
+        ) : (
+          <ul className="space-y-8">
+            {access.map((person) => (
+              <li key={person.name} className="border-l-4 border-border pl-4">
+                <h3 className="text-xl font-semibold">
+                  {person.name}
+                  {person.basis && `, ${person.basis}`}
+                </h3>
+                <AccessState person={person} timeZone={timeZone} />
+                {!person.login && person.ineligible === null && (
+                  <InviteOwnerForm
+                    associationId={associationId}
+                    ownerId={owner.id}
+                    representativeId={"representativeId" in person.person ? person.person.representativeId : null}
+                    name={person.name}
+                    suggestedEmail={
+                      "ownerId" in person.person && owner.emailConsent.state === "given" ? owner.emailConsent.address : null
+                    }
+                    again={person.invitation !== null}
+                  />
+                )}
               </li>
             ))}
           </ul>
@@ -159,4 +204,46 @@ export default async function OwnerPage({ params, searchParams }: Props) {
       </section>
     </main>
   );
+}
+
+async function associationTimeZone(associationId: string): Promise<string> {
+  const { database } = peopleServices();
+  return database.inAssociation(associationId, async (tx) => {
+    const row = await tx.selectFrom("association").select("timeZone").where("id", "=", associationId).executeTakeFirstOrThrow();
+    return row.timeZone;
+  });
+}
+
+/** Their login and latest invitation, in words; the login e-mail beside the Roster's notice e-mail (D-059). */
+function AccessState({ person, timeZone }: { person: RosterPersonAccess; timeZone: string }) {
+  const { login, invitation } = person;
+  if (login) {
+    return (
+      <p className="mt-2 max-w-prose">
+        Login <strong>{login.email}</strong>, since {formatInstant(login.grantedAt, timeZone)}.{" "}
+        {login.active ? "Has access." : "No access now: the Roster shows no Parcel giving it."}
+      </p>
+    );
+  }
+  if (person.ineligible === "no_parcel") {
+    return <p className="mt-2">Holds no Parcel on the Roster, so can&apos;t have access.</p>;
+  }
+  if (!invitation) return <p className="mt-2">Not invited.</p>;
+  switch (invitation.status) {
+    case "open":
+      return (
+        <p className="mt-2 max-w-prose">
+          Invited at <strong>{invitation.email}</strong> on {formatInstant(invitation.invitedAt, timeZone)}. The link
+          expires on {formatInstant(invitation.expiresAt, timeZone)}.
+        </p>
+      );
+    case "expired":
+      return (
+        <p className="mt-2 max-w-prose">
+          The invitation to <strong>{invitation.email}</strong> expired on {formatInstant(invitation.expiresAt, timeZone)}.
+        </p>
+      );
+    default:
+      return null;
+  }
 }

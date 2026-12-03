@@ -3,7 +3,7 @@ import Link from "next/link";
 import { meetingName, meetingWhen } from "@/lib/meetings";
 import { publicNotices, publicSite } from "./load";
 
-/** The fixed-template homepage (D-066). */
+/** The fixed-template homepage (D-066). The Access Request link comes with ticket 15. */
 export default async function Homepage({ params }: { params: Promise<{ subdomain: string }> }) {
   const site = await publicSite((await params).subdomain);
   const { next } = await publicNotices(site);
@@ -42,6 +42,16 @@ export default async function Homepage({ params }: { params: Promise<{ subdomain
           className="mt-4 inline-block rounded-md bg-primary px-5 py-3 text-lg font-semibold text-primary-foreground no-underline"
         >
           Notices
+        </Link>
+      </section>
+
+      <section aria-labelledby="owner-area-heading" className="mt-10">
+        <h2 id="owner-area-heading" className="text-2xl font-semibold">
+          Owner Area
+        </h2>
+        <p className="mt-2 max-w-prose">The Association&apos;s official documents, for Parcel Owners.</p>
+        <Link href="/sign-in" className="mt-3 inline-block text-lg font-semibold">
+          Sign in to the Owner Area
         </Link>
       </section>
 

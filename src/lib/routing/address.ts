@@ -60,3 +60,15 @@ export function internalPath(surface: Surface, pathname: string): string {
       return `/no-site${path}`;
   }
 }
+
+/** The paths on an Association's address that sign in to, or are, its Owner Area. */
+const OWNER_AREA_PATHS = ["/owner-area", "/sign-in", "/invitation"];
+
+/**
+ * Whether a path on an Association's address is private: the Owner Area, its
+ * sign-in or an invitation link. Such responses are never cached or indexed
+ * (D-119); the rest of the Public Site may be.
+ */
+export function isOwnerAreaPath(pathname: string): boolean {
+  return OWNER_AREA_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
+}

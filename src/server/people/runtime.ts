@@ -14,22 +14,36 @@ import { createThrottle } from "./throttle";
 
 /** The process-wide People services the Workspace's pages and actions use. */
 
-const globalForPeople = globalThis as typeof globalThis & { __hoaPeople?: AcceptanceServices };
+const globalForPeople = globalThis as typeof globalThis & {
+  __hoaPeople?: AcceptanceServices;
+  __hoaOwnerArea?: AcceptanceServices;
+};
+
+function createServices(surface: "workspace" | "site"): AcceptanceServices {
+  const database = getDatabase();
+  const clock = systemClock;
+  const mailer = defaultTransport();
+  return {
+    database,
+    clock,
+    auth: createPeopleAuth({ database, mailer, clock, surface }),
+    throttle: createThrottle({ database, clock }),
+    run: createCommandRunner({ database, clock, mailer, files: getFileStore() }),
+  };
+}
 
 export function peopleServices(): AcceptanceServices {
-  if (!globalForPeople.__hoaPeople) {
-    const database = getDatabase();
-    const clock = systemClock;
-    const mailer = defaultTransport();
-    globalForPeople.__hoaPeople = {
-      database,
-      clock,
-      auth: createPeopleAuth({ database, mailer, clock }),
-      throttle: createThrottle({ database, clock }),
-      run: createCommandRunner({ database, clock, mailer, files: getFileStore() }),
-    };
-  }
+  globalForPeople.__hoaPeople ??= createServices("workspace");
   return globalForPeople.__hoaPeople;
+}
+
+/**
+ * The same logins for an Association's own address: the Owner Area. Only the
+ * cookies differ from the Workspace's, so no session crosses addresses (D-119).
+ */
+export function ownerAreaServices(): AcceptanceServices {
+  globalForPeople.__hoaOwnerArea ??= createServices("site");
+  return globalForPeople.__hoaOwnerArea;
 }
 
 /**

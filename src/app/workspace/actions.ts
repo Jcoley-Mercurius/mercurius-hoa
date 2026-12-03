@@ -15,7 +15,7 @@ import {
   verifySecondFactor,
   type Enrolment,
 } from "@/server/people/sign-in";
-import { safeNext } from "./paths";
+import { safeNext } from "@/lib/routing/next-path";
 
 /** What a Workspace form shows after its action: a problem, or the enrolment step. */
 export interface FormState {

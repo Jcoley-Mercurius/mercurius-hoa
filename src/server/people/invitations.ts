@@ -118,7 +118,7 @@ async function issueInvitation(command: string, { tx, now, associationId, sendEm
 }
 
 /** "November 23, 2026 at 10:00 AM EST", in the Association's time zone (D-069). */
-function formatExpiry(date: Date, timeZone: string): string {
+export function formatExpiry(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("en-US", {
     year: "numeric",
     month: "long",
@@ -292,14 +292,15 @@ export const addFictionalManager = defineCommand<
 // Reads
 // ---------------------------------------------------------------------------
 
-interface Login {
+export interface Login {
   id: string;
   name: string;
   email: string;
   signInDisabled: boolean;
 }
 
-async function loginForEmail(tx: Tx, email: string): Promise<Login | null> {
+/** The login an address belongs to, if any. Never its secrets. */
+export async function loginForEmail(tx: Tx, email: string): Promise<Login | null> {
   const { rows } = await sql<Login>`
     select id, name, email, sign_in_disabled as "signInDisabled" from people.login_for_email(${email})
   `.execute(tx);
