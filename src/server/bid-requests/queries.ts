@@ -11,9 +11,12 @@ import type {
   ScopeLineMark,
   WorkersCompCover,
 } from "@/server/db/schema.generated";
+import { localDate } from "@/server/clock/calendar";
 import { annualEquivalentCents, isLate, possibleDuplicates } from "./bid-maths";
+import { bidComparison, type AttributedNote, type BidComparison } from "./bid-comparison";
 import { competitiveBidsFigure, type CompetitiveBidsFigure } from "./competitive-bids";
 
+export type { AttributedNote, BidComparison } from "./bid-comparison";
 export type { CompetitiveBidsFigure } from "./competitive-bids";
 
 /** What the Workspace shows of Bid Requests (D-021, D-042, D-043, D-051, D-110). */
@@ -76,7 +79,6 @@ export interface BidVersionView {
   beyondScope: string | null;
   otherExclusions: string | null;
   licencesStated: string | null;
-  managerNote: string | null;
   /** Received after the Bid Request's due date, as it stands now (D-043). */
   late: boolean;
   /** An earlier version received the same day, which this may duplicate (D-108). */
@@ -192,6 +194,80 @@ export interface CandidateBids {
   candidate: CandidateView;
   /** Newest first. */
   versions: BidVersionView[];
+  /** The Manager's note on this Bid, as it stands (D-053). */
+  note: AttributedNote | null;
+}
+
+/** A Bid Request's Bid Comparison as of now, with the notes the Manager can change (D-045, D-053). */
+export interface BidComparisonView {
+  bidRequest: { id: string; title: string; state: BidRequestState; timeZone: string };
+  comparison: BidComparison;
+  /** The note on each Bid as it stands, by Candidate, for the note forms. */
+  bidNotes: ReadonlyMap<string, AttributedNote>;
+}
+
+export async function getBidComparison(
+  database: Database,
+  associationId: string,
+  bidRequestId: string,
+  now: Date,
+): Promise<BidComparisonView | null> {
+  return database.inAssociation(associationId, async (tx) => {
+    const request = await tx
+      .selectFrom("bidRequest")
+      .innerJoin("association", "association.id", "bidRequest.associationId")
+      .select(["bidRequest.id", "bidRequest.title", "bidRequest.state", "bidRequest.bidDueOn", "association.timeZone"])
+      .where("bidRequest.id", "=", bidRequestId)
+      .where("bidRequest.associationId", "=", associationId)
+      .executeTakeFirst();
+    if (!request) return null;
+    const scopeLines = await currentScopeLines(tx, bidRequestId);
+    const versions = await bidVersionsOf(tx, bidRequestId, request.bidDueOn, scopeLines);
+    const candidates = (await candidatesOf(tx, bidRequestId)).map((candidate) =>
+      withBid(candidate, versions.get(candidate.id) ?? []),
+    );
+    const notes = await currentNotes(tx, bidRequestId);
+    return {
+      bidRequest: { id: request.id, title: request.title, state: request.state, timeZone: request.timeZone },
+      comparison: bidComparison({
+        state: request.state,
+        today: localDate(now, request.timeZone),
+        scopeLines,
+        candidates,
+        bidNotes: notes.byCandidate,
+        overallNote: notes.overall,
+      }),
+      bidNotes: notes.byCandidate,
+    };
+  });
+}
+
+/**
+ * The Manager's notes as they stand: the latest written for each Bid and
+ * overall, leaving out any cleared (D-053).
+ */
+async function currentNotes(
+  tx: Tx,
+  bidRequestId: string,
+  candidateId?: string,
+): Promise<{ overall: AttributedNote | null; byCandidate: Map<string, AttributedNote> }> {
+  let query = tx
+    .selectFrom("bidComparisonNote")
+    .select(["candidateId", "body", "writtenByName", "writtenAt"])
+    .distinctOn("candidateId")
+    .where("bidRequestId", "=", bidRequestId);
+  if (candidateId) query = query.where("candidateId", "=", candidateId);
+  const rows = await query.orderBy("candidateId").orderBy("writtenAt", "desc").orderBy("sequence", "desc").execute();
+
+  let overall: AttributedNote | null = null;
+  const byCandidate = new Map<string, AttributedNote>();
+  for (const row of rows) {
+    if (row.body === null) continue;
+    const note = { text: row.body, writtenBy: row.writtenByName, writtenAt: row.writtenAt };
+    if (row.candidateId === null) overall = note;
+    else byCandidate.set(row.candidateId, note);
+  }
+  return { overall, byCandidate };
 }
 
 export async function getCandidateBids(
@@ -214,10 +290,12 @@ export async function getCandidateBids(
     const scopeLines = await currentScopeLines(tx, bidRequestId);
     const versions = (await bidVersionsOf(tx, bidRequestId, request.bidDueOn, scopeLines, candidateId)).get(candidateId) ?? [];
     const { timeZone, ...bidRequest } = request;
+    const notes = await currentNotes(tx, bidRequestId, candidateId);
     return {
       bidRequest: { ...bidRequest, scopeLines, timeZone },
       candidate: withBid(candidate, versions),
       versions: [...versions].reverse(),
+      note: notes.byCandidate.get(candidateId) ?? null,
     };
   });
 }
@@ -327,7 +405,6 @@ async function bidVersionsOf(
           beyondScope: row.beyondScope,
           otherExclusions: row.otherExclusions,
           licencesStated: row.licencesStated,
-          managerNote: row.managerNote,
           late: isLate(row.receivedOn, bidDueOn),
           possibleDuplicateOf: duplicates.get(row.version) ?? null,
           marks: scopeLines.map((line) => ({

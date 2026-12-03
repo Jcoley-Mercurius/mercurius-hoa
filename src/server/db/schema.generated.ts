@@ -132,6 +132,18 @@ export interface AuditLog {
   occurredAt: Timestamp;
 }
 
+export interface BidComparisonNote {
+  associationId: string;
+  bidRequestId: string;
+  body: string | null;
+  candidateId: string | null;
+  id: string;
+  sequence: Generated<Int8>;
+  writtenAt: Timestamp;
+  writtenById: string;
+  writtenByName: string;
+}
+
 export interface BidRequest {
   associationId: string;
   bidDueOn: string;
@@ -178,7 +190,6 @@ export interface BidVersion {
   generalLiabilityExpiresOn: string | null;
   id: string;
   licencesStated: string | null;
-  managerNote: string | null;
   otherExclusions: string | null;
   priceBasis: PriceBasis;
   priceTerms: string | null;
@@ -413,6 +424,7 @@ export interface DB {
   association: Association;
   associationBudget: AssociationBudget;
   auditLog: AuditLog;
+  bidComparisonNote: BidComparisonNote;
   bidRequest: BidRequest;
   bidRequestDocument: BidRequestDocument;
   bidScopeLineMark: BidScopeLineMark;

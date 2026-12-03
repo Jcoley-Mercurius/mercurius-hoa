@@ -41,7 +41,10 @@ export interface ScopeLineMarkInput {
   note?: string | null;
 }
 
-/** The D-052 form. Text fields left empty are recorded as not given. */
+/**
+ * The D-052 form. Text fields left empty are recorded as not given. The Manager's
+ * note on the Bid is kept apart from its versions, with writeComparisonNote (D-053).
+ */
 export interface BidForm {
   /**
    * The original file's upload. Required for the first version; a later version
@@ -68,7 +71,6 @@ export interface BidForm {
   beyondScope?: string | null;
   otherExclusions?: string | null;
   licencesStated?: string | null;
-  managerNote?: string | null;
   /** Why there is a new version. Required from the second; the first has none. */
   reason?: string | null;
 }
@@ -236,7 +238,6 @@ function bidFields(command: string, input: BidForm, today: string) {
     beyondScope: optionalText(input.beyondScope),
     otherExclusions: optionalText(input.otherExclusions),
     licencesStated: optionalText(input.licencesStated),
-    managerNote: optionalText(input.managerNote),
   };
 }
 

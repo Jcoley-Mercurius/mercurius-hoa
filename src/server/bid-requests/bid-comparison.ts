@@ -1,0 +1,254 @@
+import {
+  BID_CHANNEL_NAMES,
+  BID_STATEMENT_NAMES,
+  CANDIDATE_OUTCOME_NAMES,
+  CANDIDATE_SOURCE_NAMES,
+  describeAmount,
+  GENERAL_LIABILITY_NAMES,
+  SCOPE_LINE_MARK_NAMES,
+  WORKERS_COMP_NAMES,
+} from "@/lib/bid-requests";
+import { formatCalendarDate } from "@/lib/format";
+import { formatDollars } from "@/lib/money";
+import type { BidRequestState, CandidateOutcome } from "@/server/db/schema.generated";
+import type { BidVersionView, CandidateView, ScopeLineView } from "./queries";
+
+/**
+ * The Bid Comparison model (D-022, D-043, D-045, D-051 to D-053). Pure: given a
+ * Bid Request's Scope Lines, Candidates with their latest Bids, and the Manager's
+ * notes, it lays out the neutral comparison that both the Workspace view and the
+ * Board Packet show.
+ *
+ * - Vendors run across in alphabetical order. Nothing reorders them: not price,
+ *   not being the Incumbent, not the Manager (D-053).
+ * - Scope Lines run down the side, then the summary rows in the D-052 order.
+ * - Each Vendor's cells hold only that Vendor's own Bid. There is no ranking,
+ *   score or recommendation, and no figure computed across Bids, such as a
+ *   difference in price or from the current Contract (D-022, D-053).
+ * - Candidates with no Bid (declined, no response, or still awaiting one) are
+ *   listed below. Not considered ones are left out entirely (D-043, D-110).
+ * - The Manager's notes, one per Bid and one overall, carry the name of the
+ *   Manager who wrote them (D-053).
+ *
+ * Referred Candidates, with their source and the D-030 Referral Fee line, join
+ * with the Referral side.
+ */
+
+/** A note as it stands, with the Manager who wrote it. */
+export interface AttributedNote {
+  text: string;
+  writtenBy: string;
+  writtenAt: Date;
+}
+
+export interface BidComparisonInput {
+  state: BidRequestState;
+  /** Today on the Association's calendar, YYYY-MM-DD: the date the comparison is "as of". */
+  today: string;
+  /** In order. */
+  scopeLines: readonly ScopeLineView[];
+  /** Every Candidate, with its latest Bid when it has one. */
+  candidates: readonly CandidateView[];
+  /** The note on each Candidate's Bid, by Candidate. */
+  bidNotes: ReadonlyMap<string, AttributedNote>;
+  overallNote: AttributedNote | null;
+}
+
+export interface BidComparison {
+  /** "Bidding open as of November 16, 2026" while Open (D-045). */
+  stamp: string;
+  /** What the comparison is and isn't, and that the Board may select any Bid. */
+  statement: string;
+  /** The columns, alphabetical. */
+  vendors: ComparisonVendor[];
+  /** One row per Scope Line, in order; a cell per Vendor. */
+  scopeRows: ComparisonRow[];
+  /** The rows below the Scope Lines, in the D-052 order; a cell per Vendor. */
+  summaryRows: ComparisonRow[];
+  /** Candidates with no Bid, alphabetical, with how each responded. */
+  withoutBids: CandidateWithoutBid[];
+  overallNote: AttributedNote | null;
+}
+
+export interface ComparisonVendor {
+  candidateId: string;
+  businessName: string;
+  /** Where the Candidate came from (D-021). */
+  source: string;
+}
+
+export interface ComparisonRow {
+  key: string;
+  label: string;
+  /** In the same order as the Vendors. */
+  cells: ComparisonCell[];
+}
+
+export interface ComparisonCell {
+  lines: string[];
+  /** Facts about this Bid to point out, such as being late. Never a judgement of it. */
+  flags: string[];
+  /** On the original Bid row: the file as received. */
+  fileId?: string;
+  /** On the Manager's note row: who wrote the note. */
+  writtenBy?: string;
+}
+
+export interface CandidateWithoutBid {
+  candidateId: string;
+  businessName: string;
+  source: string;
+  outcome: Exclude<CandidateOutcome, "bid_received">;
+  /** "Declined", "No response" or "Awaiting". */
+  response: string;
+}
+
+/**
+ * The summary rows, in order: amount and basis, term, 30-day cancellation, then
+ * beyond the scope, other exclusions, insurance, licences stated, received,
+ * version, the original Bid and the Manager's note (D-052).
+ */
+export const SUMMARY_ROWS = [
+  { key: "amount", label: "Amount and basis" },
+  { key: "term", label: "Term offered" },
+  { key: "cancellation", label: "Board may cancel on 30 days' notice" },
+  { key: "beyondScope", label: "Beyond the scope" },
+  { key: "otherExclusions", label: "Other exclusions" },
+  { key: "insurance", label: "Insurance" },
+  { key: "licences", label: "Licences stated (not verified)" },
+  { key: "received", label: "Received" },
+  { key: "version", label: "Version" },
+  { key: "original", label: "Original Bid" },
+  { key: "managerNote", label: "Manager's note" },
+] as const;
+
+type SummaryKey = (typeof SUMMARY_ROWS)[number]["key"];
+
+export const NEUTRALITY_STATEMENT =
+  "This comparison does not rank, score or recommend a Vendor. Vendors are listed alphabetically, and each " +
+  "column shows only that Vendor's own Bid. The Board need not select the lowest Bid (§ 720.3055(1)).";
+
+// Alphabetical as a reader expects: case and accents aside, "Lot 2" before "Lot 10".
+const alphabetical = new Intl.Collator("en-US", { sensitivity: "base", numeric: true });
+const byName = (a: { businessName: string; id: string }, b: { businessName: string; id: string }) =>
+  alphabetical.compare(a.businessName, b.businessName) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+export function bidComparison(input: BidComparisonInput): BidComparison {
+  const considered = input.candidates.filter((candidate) => candidate.notConsidered === null).sort(byName);
+  const bidders = considered.flatMap((candidate) => (candidate.bid ? [{ candidate, bid: candidate.bid }] : []));
+
+  const scopeRows = input.scopeLines.map((line) => ({
+    key: `scope:${line.id}`,
+    label: `${line.position}. ${line.description}`,
+    cells: bidders.map(({ bid }) => scopeCell(bid.latest, line)),
+  }));
+  const summaryRows = SUMMARY_ROWS.map(({ key, label }) => ({
+    key,
+    label,
+    cells: bidders.map(({ candidate, bid }) =>
+      summaryCell(key, bid.latest, bid.versionCount, input.bidNotes.get(candidate.id) ?? null),
+    ),
+  }));
+
+  return {
+    stamp: stamp(input.state, input.today),
+    statement: NEUTRALITY_STATEMENT,
+    vendors: bidders.map(({ candidate }) => ({
+      candidateId: candidate.id,
+      businessName: candidate.businessName,
+      source: CANDIDATE_SOURCE_NAMES[candidate.source],
+    })),
+    scopeRows,
+    summaryRows,
+    withoutBids: considered.flatMap((candidate) =>
+      candidate.bid || candidate.outcome === "bid_received"
+        ? []
+        : [
+            {
+              candidateId: candidate.id,
+              businessName: candidate.businessName,
+              source: CANDIDATE_SOURCE_NAMES[candidate.source],
+              outcome: candidate.outcome,
+              response: CANDIDATE_OUTCOME_NAMES[candidate.outcome],
+            },
+          ],
+    ),
+    overallNote: input.overallNote,
+  };
+}
+
+/** The comparison can be produced while Open, stamped as of today (D-045). */
+function stamp(state: BidRequestState, today: string): string {
+  switch (state) {
+    case "open":
+      return `Bidding open as of ${formatCalendarDate(today)}`;
+  }
+}
+
+/** A line not marked on the Bid reads as not stated, never as excluded (D-052). */
+function scopeCell(bid: BidVersionView, line: ScopeLineView): ComparisonCell {
+  const marked = bid.marks.find((mark) => mark.scopeLineId === line.id);
+  const lines = [SCOPE_LINE_MARK_NAMES[marked?.mark ?? "not_stated"]];
+  if (marked?.note) lines.push(marked.note);
+  return { lines, flags: [] };
+}
+
+function summaryCell(
+  key: SummaryKey,
+  bid: BidVersionView,
+  versionCount: number,
+  note: AttributedNote | null,
+): ComparisonCell {
+  const cell = (lines: string[], flags: string[] = []): ComparisonCell => ({ lines, flags });
+  const stated = (text: string | null) => cell([text ?? "None stated"]);
+  const cover = (name: string, expires: string | null) => (expires ? `${name}, expires ${formatCalendarDate(expires)}` : name);
+
+  switch (key) {
+    case "amount": {
+      // The annual equivalent is this Bid's own figure (D-052), never compared with another's.
+      const lines = [describeAmount(bid.amountCents, bid.priceBasis)];
+      if (bid.priceBasis !== "per_year" && bid.annualEquivalentCents !== null) {
+        lines.push(`Annual equivalent ${formatDollars(bid.annualEquivalentCents)}`);
+      }
+      if (bid.priceTerms) lines.push(`Price terms: ${bid.priceTerms}`);
+      return cell(lines);
+    }
+    case "term": {
+      const lines = [bid.termMonths === null ? "Not stated" : `${bid.termMonths} months`];
+      if (bid.startOn) lines.push(`Starting ${formatCalendarDate(bid.startOn)}`);
+      return cell(lines);
+    }
+    case "cancellation":
+      return cell([BID_STATEMENT_NAMES[bid.thirtyDayCancellation]]);
+    case "beyondScope":
+      return stated(bid.beyondScope);
+    case "otherExclusions":
+      return stated(bid.otherExclusions);
+    case "insurance":
+      return cell([
+        `General liability: ${cover(GENERAL_LIABILITY_NAMES[bid.generalLiability], bid.generalLiabilityExpiresOn)}`,
+        `Workers' compensation: ${cover(WORKERS_COMP_NAMES[bid.workersComp], bid.workersCompExpiresOn)}`,
+      ]);
+    case "licences":
+      return stated(bid.licencesStated);
+    case "received":
+      return cell(
+        [formatCalendarDate(bid.receivedOn), `By ${BID_CHANNEL_NAMES[bid.channel].toLowerCase()}`],
+        bid.late ? ["Late: received after the bid due date"] : [],
+      );
+    case "version": {
+      const lines = [versionCount > 1 ? `Version ${bid.version} of ${versionCount}` : "Version 1"];
+      if (bid.reason) lines.push(`Why a new version: ${bid.reason}`);
+      return cell(
+        lines,
+        bid.possibleDuplicateOf === null
+          ? []
+          : [`Possible duplicate: received the same day as version ${bid.possibleDuplicateOf}`],
+      );
+    }
+    case "original":
+      return { lines: [`Version ${bid.version} as received (PDF)`], flags: [], fileId: bid.fileId };
+    case "managerNote":
+      return note ? { lines: [note.text], flags: [], writtenBy: note.writtenBy } : cell(["No note"]);
+  }
+}

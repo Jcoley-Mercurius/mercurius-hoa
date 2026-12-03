@@ -294,13 +294,6 @@ function BidFields({
           rows={2}
           defaultValue={typed(state, "licencesStated", latest?.licencesStated)}
         />
-        <TextAreaField
-          label="Your note (optional)"
-          hint="Labelled with your name, and always included in the Board Packet."
-          name="managerNote"
-          rows={3}
-          defaultValue={typed(state, "managerNote", latest?.managerNote)}
-        />
       </fieldset>
     </>
   );
