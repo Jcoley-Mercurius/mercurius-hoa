@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import { test } from "@playwright/test";
 
 import { createAssociation } from "@/server/associations/commands";
@@ -17,6 +19,10 @@ import { acceptAndEnrol, expect, expectAxeClean } from "./workspace";
  * re-upload is a diff that names everyone who would lose access and needs
  * confirming. The Manager then edits an owner. axe runs on the upload, preview
  * and edit screens.
+ *
+ * Ticket 12: the Manager records Pat's consent from a signed form, then a
+ * revocation that deletes the address and keeps the dates, and exports the
+ * Roster without and then with contacts, each export logged (D-061).
  */
 
 test.describe.configure({ timeout: 300_000 });
@@ -125,29 +131,87 @@ test("a Manager loads the Roster by CSV, confirms a diff's named removals, and e
   await expect(history.first()).toContainText("Ended Owner Area access for Carlos Mendez, Gus Hale, confirmed.");
   await expect(history.first()).toContainText("Reason: December roster check");
 
-  // ---- Editing an owner: the e-mail needs its consent ----
+  // ---- Editing an owner ----
   await page.getByRole("link", { name: "Pat Alvarez" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Pat Alvarez" })).toBeVisible();
+  const ownerPage = page.url();
   await expectAxeClean(page);
   const edit = page.getByRole("form", { name: "Edit this owner" });
-  await edit.getByLabel("Notice e-mail (optional)").fill("pat.alvarez@example.com");
-  await edit.getByRole("button", { name: "Save the owner" }).click();
-  await expect(edit.getByRole("alert")).toContainText(
-    "A notice e-mail needs the date and source of the owner's signed consent (D-061).",
-  );
-  await edit.getByLabel("Consent date").fill("2026-11-02");
-  await edit.getByLabel("Consent source").fill("Signed consent form");
   await edit.getByLabel("Telephone (optional)").fill("(239) 555-0171");
   await edit.getByRole("button", { name: "Save the owner" }).click();
   await expect(edit.getByRole("status")).toHaveText("Saved.");
-  await expect(edit.getByLabel("Notice e-mail (optional)")).toHaveValue("pat.alvarez@example.com");
+
+  // ---- Ticket 12: consent from a signed form, with its date and source (D-061) ----
+  const consent = page.getByRole("region", { name: "E-mail notice consent" });
+  await expect(consent).toContainText("No consent on file.");
+  const record = consent.getByRole("form", { name: "Record the consent" });
+  await record.getByLabel("Notice e-mail").fill("pat.alvarez@example.com");
+  await record.getByRole("button", { name: "Record the consent" }).click();
+  await expect(record.getByRole("alert")).toContainText(
+    "A notice e-mail needs the date and source of the owner's signed consent (D-061).",
+  );
+  await expect(record.getByLabel("Notice e-mail")).toHaveValue("pat.alvarez@example.com");
+  await record.getByLabel("Date of the signed form").fill("2026-11-02");
+  await record.getByLabel("Source of the signed form").fill("Signed consent form, returned by mail");
+  await record.getByRole("button", { name: "Record the consent" }).click();
+  await expect(page).toHaveURL(`${ownerPage}?consent=recorded`);
+  await expect(page.getByRole("status").first()).toHaveText("E-mail consent recorded.");
+  await expect(consent).toContainText("pat.alvarez@example.com");
+  await expect(consent).toContainText("November 2, 2026, Signed consent form, returned by mail");
   await expectAxeClean(page);
 
-  // The change log names the fields, never the values (D-061).
+  // ---- A revocation deletes the address and keeps the dates (§ 720.303(4)(a)7) ----
+  await consent.getByText("Record a revocation of consent").click();
+  const revoke = consent.getByRole("form", { name: "Record a revocation of consent" });
+  await revoke.getByLabel("Date of the revocation").fill("2026-11-20");
+  await revoke.getByLabel("How it was received").fill("Letter to the Manager");
+  await expectAxeClean(page);
+  await revoke.getByRole("button", { name: "Record the revocation and delete the e-mail" }).click();
+  await expect(page).toHaveURL(`${ownerPage}?consent=revoked`);
+  await expect(page.getByRole("status").first()).toHaveText(
+    "Revocation recorded. The notice e-mail was deleted from the Roster.",
+  );
+  await expect(consent).toContainText("Consent givenNovember 2, 2026, Signed consent form, returned by mail");
+  await expect(consent).toContainText("RevokedNovember 20, 2026, Letter to the Manager. The e-mail was deleted.");
+  await expect(page.getByText("pat.alvarez@example.com")).toHaveCount(0);
+  await expectAxeClean(page);
+
+  // The change log says what happened, never the values (D-061).
   await page.goto(roster);
-  await expect(history.first()).toContainText("Changed Pat Alvarez's notice e-mail, consent date, consent source, telephone");
+  await expect(history.nth(0)).toContainText(
+    "Recorded Pat Alvarez's revocation of e-mail consent: consent given 2026-11-02, revoked 2026-11-20 (Letter to the Manager). The e-mail was deleted",
+  );
+  await expect(history.nth(1)).toContainText("Recorded Pat Alvarez's e-mail consent, signed 2026-11-02");
+  await expect(history.nth(2)).toContainText("Changed Pat Alvarez's telephone");
   await expect(page.getByText("pat.alvarez@example.com")).toHaveCount(0);
   await expect(page.getByText("(239) 555-0171")).toHaveCount(0);
+
+  // ---- Exports leave out e-mail and telephone unless included, and each is logged ----
+  const exportForm = page.getByRole("form", { name: "Export the Roster" });
+  await expectAxeClean(page);
+  const download = async () => {
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      exportForm.getByRole("button", { name: "Download the Roster CSV" }).click(),
+    ]);
+    return { name: file.suggestedFilename(), text: await readFile(await file.path(), "utf8") };
+  };
+  const plain = await download();
+  expect(plain.name).toMatch(/^roster-\d{4}-\d{2}-\d{2}\.csv$/);
+  expect(plain.text.split("\r\n")[0]).toBe(
+    "Parcel ID,Property address,Owner name,Mailing address,Representative,Representative basis",
+  );
+  expect(plain.text).not.toContain("(239) 555-0171");
+
+  await exportForm.getByLabel("Include notice e-mails and telephones").check();
+  const full = await download();
+  expect(full.name).toMatch(/^roster-\d{4}-\d{2}-\d{2}-with-contacts\.csv$/);
+  expect(full.text.split("\r\n")[0]).toBe(ROSTER_TEMPLATE.trim());
+  expect(full.text).toContain("Pat Alvarez,4505 Heron Reach Boulevard,,,,,,(239) 555-0171");
+
+  await page.reload();
+  await expect(history.nth(0)).toContainText("Exported the Roster, with notice e-mails and telephones");
+  await expect(history.nth(1)).toContainText("Exported the Roster, without notice e-mails or telephones");
 });
 
 /** A fresh Association with a signed-in Manager; returns its id. */

@@ -440,7 +440,9 @@ export interface RosterOwner {
   associationId: string;
   createdAt: Timestamp;
   emailConsentedOn: string | null;
+  emailConsentRevokedOn: string | null;
   emailConsentSource: string | null;
+  emailRevocationSource: string | null;
   id: string;
   mailingAddress: string;
   name: string;

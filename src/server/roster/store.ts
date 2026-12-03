@@ -1,5 +1,12 @@
 import type { Tx } from "@/server/db/database";
-import { nameKey, parcelKey, type Representative, type RosterContents, type RosterOwner } from "./roster-csv";
+import {
+  nameKey,
+  parcelKey,
+  type Representative,
+  type RevokedConsent,
+  type RosterContents,
+  type RosterOwner,
+} from "./roster-csv";
 
 /**
  * The Roster as stored, read in one go for a command or a query. Small enough
@@ -24,6 +31,9 @@ export interface StoredOwner {
   noticeEmail: string | null;
   emailConsentedOn: string | null;
   emailConsentSource: string | null;
+  /** When consent was revoked, and how the revocation was received; null unless revoked (D-061). */
+  emailConsentRevokedOn: string | null;
+  emailRevocationSource: string | null;
   telephone: string | null;
   /** Current representatives, in the order added. */
   representatives: StoredRepresentative[];
@@ -60,6 +70,8 @@ export async function loadRoster(tx: Tx, associationId: string): Promise<StoredR
         "noticeEmail",
         "emailConsentedOn",
         "emailConsentSource",
+        "emailConsentRevokedOn",
+        "emailRevocationSource",
         "telephone",
       ])
       .where("associationId", "=", associationId)
@@ -121,6 +133,22 @@ export function asRosterOwner(owner: StoredOwner): RosterOwner {
     telephone: owner.telephone,
     representatives: owner.representatives.map(({ name, basis }) => ({ name, basis })),
   };
+}
+
+/** The owner's revoked consent, or null if they have none revoked (D-061). */
+export function revokedConsent(owner: StoredOwner): RevokedConsent | null {
+  if (!owner.emailConsentRevokedOn || !owner.emailConsentedOn || !owner.emailConsentSource) return null;
+  return {
+    name: owner.name,
+    consentedOn: owner.emailConsentedOn,
+    consentSource: owner.emailConsentSource,
+    revokedOn: owner.emailConsentRevokedOn,
+  };
+}
+
+/** Every revoked consent on the Roster, for checking an upload against. */
+export function revokedConsents(roster: StoredRoster): RevokedConsent[] {
+  return roster.owners.map(revokedConsent).filter((consent) => consent !== null);
 }
 
 export function parcelByKey(roster: StoredRoster, parcelId: string): StoredParcel | undefined {

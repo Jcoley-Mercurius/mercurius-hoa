@@ -20,9 +20,11 @@ import {
   editOwnerAction,
   editParcelAction,
   previewUploadAction,
+  recordConsentAction,
   removeOwnerAction,
   removeParcelAction,
   removeRepresentativeAction,
+  revokeConsentAction,
   type UploadPreview as Preview,
   type UploadState,
 } from "./actions";
@@ -406,7 +408,6 @@ export function EditOwnerForm({
     id: string;
     name: string;
     mailingAddress: string;
-    noticeEmail: { address: string; consentedOn: string; consentSource: string } | null;
     telephone: string | null;
   };
 }) {
@@ -423,34 +424,6 @@ export function EditOwnerForm({
           defaultValue={typed(state, "mailingAddress", owner.mailingAddress)}
           required
         />
-        <fieldset className="mb-5 border-l-4 border-border pl-4">
-          <legend className="font-semibold">Notice e-mail</legend>
-          <p className="mb-4 max-w-prose text-muted-foreground">
-            Only with the owner&apos;s signed consent: give the date and source of the signed form (§ 720.303(4)(a)7).
-            Never shown to other owners.
-          </p>
-          <Field
-            label="Notice e-mail (optional)"
-            name="noticeEmail"
-            type="email"
-            autoComplete="off"
-            defaultValue={typed(state, "noticeEmail", owner.noticeEmail?.address)}
-          />
-          <Field
-            label="Consent date"
-            name="emailConsentedOn"
-            type="date"
-            className="max-w-xs [&_input]:w-56"
-            defaultValue={typed(state, "emailConsentedOn", owner.noticeEmail?.consentedOn)}
-          />
-          <Field
-            label="Consent source"
-            hint="Such as “Signed consent form, mailed”."
-            name="emailConsentSource"
-            autoComplete="off"
-            defaultValue={typed(state, "emailConsentSource", owner.noticeEmail?.consentSource)}
-          />
-        </fieldset>
         <Field
           label="Telephone (optional)"
           hint="Never shown to other owners."
@@ -464,6 +437,101 @@ export function EditOwnerForm({
       <SubmitButton>Save the owner</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
+  );
+}
+
+/**
+ * Records consent to e-mail notice from the owner's signed form (D-061), or
+ * corrects the consent on file. A login e-mail never counts as consent (D-059).
+ */
+export function RecordConsentForm({
+  associationId,
+  ownerId,
+  consent,
+  submitLabel,
+}: {
+  associationId: string;
+  ownerId: string;
+  /** The consent on file, to correct; null to record a new one. */
+  consent: { address: string; consentedOn: string; consentSource: string } | null;
+  submitLabel: string;
+}) {
+  const [state, action] = useRoundedAction(recordConsentAction.bind(null, associationId, ownerId));
+  return (
+    <form action={action} aria-label={submitLabel} noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field
+          label="Notice e-mail"
+          hint="As written on the owner's signed consent form."
+          name="noticeEmail"
+          type="email"
+          autoComplete="off"
+          defaultValue={typed(state, "noticeEmail", consent?.address)}
+          required
+        />
+        <Field
+          label="Date of the signed form"
+          name="consentedOn"
+          type="date"
+          className="max-w-xs [&_input]:w-56"
+          defaultValue={typed(state, "consentedOn", consent?.consentedOn)}
+          required
+        />
+        <Field
+          label="Source of the signed form"
+          hint="Where the form came from and is kept, such as “Signed consent form, mailed; in the owner file”."
+          name="consentSource"
+          autoComplete="off"
+          defaultValue={typed(state, "consentSource", consent?.consentSource)}
+          required
+        />
+        <ReasonField value={typed(state, "reason", null)} />
+      </div>
+      <SubmitButton>{submitLabel}</SubmitButton>
+    </form>
+  );
+}
+
+/**
+ * Records a revocation of e-mail consent that reached the Manager: the address
+ * is deleted and only the dates are kept (§ 720.303(4)(a)7; D-061).
+ */
+export function RevokeConsentForm({ associationId, ownerId }: { associationId: string; ownerId: string }) {
+  const [state, action] = useRoundedAction(revokeConsentAction.bind(null, associationId, ownerId));
+  return (
+    <details className="mt-6" open={state.problem !== null || undefined}>
+      <summary className="cursor-pointer underline underline-offset-4">Record a revocation of consent</summary>
+      <form action={action} aria-label="Record a revocation of consent" className="mt-4" noValidate>
+        <p className="mb-4 max-w-prose">
+          The notice e-mail is deleted from the Roster. The consent&apos;s date and source are kept, with the
+          revocation&apos;s date and how it was received.
+        </p>
+        <FormProblem message={state.problem} />
+        <div key={state.round}>
+          <Field
+            label="Date of the revocation"
+            name="revokedOn"
+            type="date"
+            className="max-w-xs [&_input]:w-56"
+            defaultValue={typed(state, "revokedOn", null)}
+            required
+          />
+          <Field
+            label="How it was received"
+            hint="Such as “Letter to the Manager” or “E-mail to the management office”."
+            name="revocationSource"
+            autoComplete="off"
+            defaultValue={typed(state, "revocationSource", null)}
+            required
+          />
+          <ReasonField value={typed(state, "reason", null)} />
+        </div>
+        <button type="submit" className={SECONDARY}>
+          Record the revocation and delete the e-mail
+        </button>
+      </form>
+    </details>
   );
 }
 

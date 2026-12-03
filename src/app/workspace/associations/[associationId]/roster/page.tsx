@@ -6,6 +6,7 @@ import { parcelCountNotes } from "@/server/associations/parcel-count";
 import { getAssociationRecord } from "@/server/associations/queries";
 import { peopleServices } from "@/server/people/runtime";
 import { getRoster, listRosterChanges } from "@/server/roster/queries";
+import { CheckboxField, SubmitButton } from "@/components/form";
 import { requireManagerOf } from "../../../session";
 import { AddParcelForm } from "./forms";
 import { RosterHistory } from "./history";
@@ -114,6 +115,24 @@ export default async function RosterPage({ params, searchParams }: Props) {
             </tbody>
           </table>
         )}
+      </section>
+
+      <section aria-labelledby="export-heading" className="mt-12 border-t border-border pt-8">
+        <h2 id="export-heading" className="mb-4 text-2xl font-semibold">
+          Export the Roster
+        </h2>
+        <p className="mb-4 max-w-prose">
+          A CSV in the template&apos;s columns, which you can edit and upload again. Notice e-mails and telephones are left
+          out unless you include them, and every export is logged with whether it did.
+        </p>
+        <form method="post" action={`/associations/${associationId}/roster/export`} aria-label="Export the Roster">
+          <CheckboxField
+            name="includeContacts"
+            label="Include notice e-mails and telephones"
+            hint="With each e-mail's consent date and source. Keep the file private: owners' e-mail addresses and telephone numbers are not accessible to other owners (§ 720.303(5)(g)6)."
+          />
+          <SubmitButton>Download the Roster CSV</SubmitButton>
+        </form>
       </section>
 
       <section aria-labelledby="add-heading" className="mt-12 border-t border-border pt-8">

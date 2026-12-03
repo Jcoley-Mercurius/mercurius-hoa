@@ -13,9 +13,12 @@ import {
   applyRosterUpload,
   editOwner,
   editParcel,
+  exportRoster,
+  recordEmailConsent,
   removeOwnerFromParcel,
   removeParcel,
   removeRepresentative,
+  revokeEmailConsent,
 } from "@/server/roster/commands";
 import { getRoster, getRosterOwner, getRosterParcel, previewRosterUpload } from "@/server/roster/queries";
 import { ROSTER_TEMPLATE } from "@/server/roster/roster-csv";
@@ -133,7 +136,8 @@ describe("uploading the Roster", { timeout: 30_000 }, () => {
     );
     expect(sandpiper?.representatives).toMatchObject([{ name: "Daniel Price", basis: "Managing member" }]);
     const maria = await getRosterOwner(database, associationId, await ownerId(associationId, "Maria Mendez"));
-    expect(maria?.noticeEmail).toEqual({
+    expect(maria?.emailConsent).toEqual({
+      state: "given",
       address: MARIA_EMAIL,
       consentedOn: "2026-03-02",
       consentSource: "Signed consent form",
@@ -219,7 +223,7 @@ describe("uploading the Roster", { timeout: 30_000 }, () => {
     expect(roster.owners.filter((o) => !o.holdsParcel).map((o) => o.name)).toEqual(["Carlos Mendez", "Gus Hale"]);
     // Maria's e-mail was blank in the file, and an upload never removes one (D-061).
     const maria = await getRosterOwner(database, associationId, await ownerId(associationId, "Maria Mendez"));
-    expect(maria?.noticeEmail?.address).toBe(MARIA_EMAIL);
+    expect(maria?.emailConsent).toMatchObject({ state: "given", address: MARIA_EMAIL });
 
     const entry = (await listAuditEntries(database, associationId)).findLast((e) => e.command === "roster.apply_upload");
     expect(entry?.detail).toEqual({
@@ -382,72 +386,81 @@ describe("editing the Roster in the Workspace", { timeout: 30_000 }, () => {
     await run(editOwner, manager, {
       associationId,
       ownerId: gus,
-      changes: {
-        mailingAddress: "40 Elm Street\nColumbus, OH 43215",
-        noticeEmail: { address: "gus.hale@example.com", consentedOn: "2026-11-02", consentSource: "Signed form, mailed" },
-        telephone: "(614) 555-0177",
-      },
+      changes: { mailingAddress: "40 Elm Street\nColumbus, OH 43215", telephone: "(614) 555-0177" },
     });
-    await run(editOwner, manager, {
+    await run(recordEmailConsent, manager, {
+      associationId,
+      ownerId: gus,
+      address: "gus.hale@example.com",
+      consentedOn: "2026-11-02",
+      consentSource: "Signed form, mailed",
+    });
+    await run(recordEmailConsent, manager, {
       associationId,
       ownerId: maria,
-      changes: {
-        noticeEmail: { address: "maria.m@example.com", consentedOn: "2026-11-09", consentSource: "Signed form" },
-        telephone: "239.555.0150",
-      },
+      address: "maria.m@example.com",
+      consentedOn: "2026-11-09",
+      consentSource: "Signed form",
     });
+    await run(editOwner, manager, { associationId, ownerId: maria, changes: { telephone: "239.555.0150" } });
     await run(editOwner, manager, { associationId, ownerId: gus, changes: { telephone: null } });
 
     expect(await getRosterOwner(database, associationId, gus)).toMatchObject({
       mailingAddress: "40 Elm Street\nColumbus, OH 43215",
-      noticeEmail: { address: "gus.hale@example.com", consentedOn: "2026-11-02" },
+      emailConsent: { state: "given", address: "gus.hale@example.com", consentedOn: "2026-11-02" },
       telephone: null,
     });
-
-    // Removing a notice e-mail is a revocation of consent (ticket 12), not an edit.
     expect(
       await refusal(
-        run(editOwner, manager, {
+        run(recordEmailConsent, manager, {
           associationId,
           ownerId: maria,
-          changes: { noticeEmail: { address: "", consentedOn: "", consentSource: "" } },
-        }),
-      ),
-    ).toBe("A notice e-mail is removed only when the owner revokes consent.");
-    expect(
-      await refusal(
-        run(editOwner, manager, {
-          associationId,
-          ownerId: maria,
-          changes: { noticeEmail: { address: "maria@example.org", consentedOn: "", consentSource: "" } },
+          address: "maria@example.org",
+          consentedOn: "",
+          consentSource: "",
         }),
       ),
     ).toBe("A notice e-mail needs the date and source of the owner's signed consent (D-061).");
 
-    const entries = (await listAuditEntries(database, associationId)).filter((e) => e.command === "roster.edit_owner");
-    expect(entries.map((e) => e.detail)).toEqual([
-      {
-        owner: "Gus Hale",
-        changes: {
-          mailingAddress: { from: "8 Ibis Lane", to: "40 Elm Street\nColumbus, OH 43215" },
+    const entries = (await listAuditEntries(database, associationId)).filter((e) =>
+      ["roster.edit_owner", "roster.record_email_consent"].includes(e.command),
+    );
+    expect(entries.map((e) => [e.command, e.detail])).toEqual([
+      [
+        "roster.edit_owner",
+        {
+          owner: "Gus Hale",
+          changes: {
+            mailingAddress: { from: "8 Ibis Lane", to: "40 Elm Street\nColumbus, OH 43215" },
+            telephone: "changed",
+          },
+          reason: null,
+        },
+      ],
+      [
+        "roster.record_email_consent",
+        {
+          owner: "Gus Hale",
           noticeEmail: "added",
-          emailConsentedOn: { from: null, to: "2026-11-02" },
-          emailConsentSource: { from: null, to: "Signed form, mailed" },
-          telephone: "changed",
+          consentedOn: "2026-11-02",
+          consentSource: "Signed form, mailed",
+          replaces: null,
+          reason: null,
         },
-        reason: null,
-      },
-      {
-        owner: "Maria Mendez",
-        changes: {
+      ],
+      [
+        "roster.record_email_consent",
+        {
+          owner: "Maria Mendez",
           noticeEmail: "changed",
-          emailConsentedOn: { from: "2026-03-02", to: "2026-11-09" },
-          emailConsentSource: { from: "Signed consent form", to: "Signed form" },
-          telephone: "added",
+          consentedOn: "2026-11-09",
+          consentSource: "Signed form",
+          replaces: { consentedOn: "2026-03-02", revokedOn: null },
+          reason: null,
         },
-        reason: null,
-      },
-      { owner: "Gus Hale", changes: { telephone: "removed" }, reason: null },
+      ],
+      ["roster.edit_owner", { owner: "Maria Mendez", changes: { telephone: "added" }, reason: null }],
+      ["roster.edit_owner", { owner: "Gus Hale", changes: { telephone: "removed" }, reason: null }],
     ]);
 
     // No entry anywhere in the log holds any value these owners ever had.
@@ -490,5 +503,208 @@ describe("editing the Roster in the Workspace", { timeout: 30_000 }, () => {
         }),
       ),
     ).toBe("Parcel ID A1 is already on the Roster.");
+  });
+});
+
+/**
+ * Ticket 12: notice e-mail consent and Roster exports (D-061). Consent comes
+ * only from a signed form, with its date and source; a revocation deletes the
+ * address and keeps the dates (§ 720.303(4)(a)7); exports leave out e-mail and
+ * telephone unless the Manager includes them, and every export is logged.
+ */
+describe("notice e-mail consent and Roster exports", { timeout: 30_000 }, () => {
+  async function consentOf(associationId: string, name: string) {
+    return (await getRosterOwner(database, associationId, await ownerId(associationId, name)))?.emailConsent;
+  }
+
+  it("records consent with its date and source, and a revocation clears the address and keeps the dates", async () => {
+    const { associationId, manager } = await association();
+    await run(applyRosterUpload, manager, { associationId, csv: FIRST_UPLOAD });
+    const gus = await ownerId(associationId, "Gus Hale");
+    expect(await consentOf(associationId, "Gus Hale")).toEqual({ state: "none" });
+
+    // Consent: only with the signed form's date and source.
+    expect(
+      await refusal(
+        run(recordEmailConsent, manager, {
+          associationId,
+          ownerId: gus,
+          address: "gus.hale@example.com",
+          consentedOn: "2026-11-02",
+          consentSource: " ",
+        }),
+      ),
+    ).toBe("A notice e-mail needs the date and source of the owner's signed consent (D-061).");
+    expect(
+      await refusal(
+        run(recordEmailConsent, manager, {
+          associationId,
+          ownerId: gus,
+          address: "gus.hale@example.com",
+          consentedOn: "2026-11-17",
+          consentSource: "Signed consent form",
+        }),
+      ),
+    ).toBe("The e-mail consent date can't be in the future.");
+    await run(recordEmailConsent, manager, {
+      associationId,
+      ownerId: gus,
+      address: "gus.hale@example.com",
+      consentedOn: "2026-11-02",
+      consentSource: "Signed consent form, returned by mail",
+    });
+    expect(await consentOf(associationId, "Gus Hale")).toEqual({
+      state: "given",
+      address: "gus.hale@example.com",
+      consentedOn: "2026-11-02",
+      consentSource: "Signed consent form, returned by mail",
+    });
+
+    // Revocation: a date not before the consent and not in the future, and how it came.
+    const revoke = (revokedOn: string, source = "Letter to the Manager") =>
+      run(revokeEmailConsent, manager, { associationId, ownerId: gus, revokedOn, source, reason: "Prefers mail" });
+    expect(await refusal(revoke("2026-11-01"))).toBe(
+      "The revocation date can't be before the consent it revokes, given on 2026-11-02.",
+    );
+    expect(await refusal(revoke("2026-11-17"))).toBe("The revocation date can't be in the future.");
+    expect(await refusal(revoke("2026-11-12", " "))).toBe("How the revocation was received is required.");
+    await revoke("2026-11-12");
+
+    expect(await consentOf(associationId, "Gus Hale")).toEqual({
+      state: "revoked",
+      consentedOn: "2026-11-02",
+      consentSource: "Signed consent form, returned by mail",
+      revokedOn: "2026-11-12",
+      revocationSource: "Letter to the Manager",
+    });
+    // The address is gone from the row itself, not just hidden.
+    const row = await database.inAssociation(associationId, (tx) =>
+      tx.selectFrom("rosterOwner").selectAll().where("id", "=", gus).executeTakeFirstOrThrow(),
+    );
+    expect(row).toMatchObject({
+      noticeEmail: null,
+      emailConsentedOn: "2026-11-02",
+      emailConsentRevokedOn: "2026-11-12",
+    });
+    expect(await refusal(revoke("2026-11-13"))).toBe("Gus Hale has no e-mail consent on file to revoke.");
+
+    // The log keeps "consent given <date>, revoked <date>", never the address.
+    const entry = (await listAuditEntries(database, associationId)).find(
+      (e) => e.command === "roster.revoke_email_consent",
+    );
+    expect(entry?.detail).toEqual({
+      owner: "Gus Hale",
+      consentedOn: "2026-11-02",
+      consentSource: "Signed consent form, returned by mail",
+      revokedOn: "2026-11-12",
+      revocationSource: "Letter to the Manager",
+      reason: "Prefers mail",
+    });
+    expect(JSON.stringify(await listAuditEntries(database, associationId))).not.toContain("gus.hale@example.com");
+  });
+
+  it("takes a new signed consent after a revocation, never the revoked one again", async () => {
+    const { associationId, manager } = await association();
+    await run(applyRosterUpload, manager, { associationId, csv: FIRST_UPLOAD });
+    const maria = await ownerId(associationId, "Maria Mendez");
+    await run(revokeEmailConsent, manager, {
+      associationId,
+      ownerId: maria,
+      revokedOn: "2026-11-05",
+      source: "Owner's e-mail to the management office",
+    });
+
+    // Re-uploading the original file, which still has her address on the old
+    // consent, would bring it back: the preview and the upload both refuse it.
+    const stale = "Maria Mendez revoked e-mail consent on 2026-11-05. A notice e-mail needs a new signed consent, " +
+      "dated on or after the revocation. Leave Maria Mendez's notice e-mail blank.";
+    const preview = await previewRosterUpload(database, associationId, FIRST_UPLOAD, NOW);
+    expect(preview.problems).toEqual([{ row: null, message: stale }]);
+    expect(preview.diff).toBeNull();
+    expect(await refusal(run(applyRosterUpload, manager, { associationId, csv: FIRST_UPLOAD }))).toBe(
+      "The file has 1 problem. Fix it and upload it again.",
+    );
+
+    // An upload leaving her e-mail blank keeps the revocation and its dates.
+    await run(applyRosterUpload, manager, {
+      associationId,
+      csv: csv(
+        ["A1", "1 Egret Run", "Maria Mendez", "1 Egret Run, Fort Myers"],
+        ["A1", "1 Egret Run", "Carlos Mendez", "1 Egret Run"],
+        ["A2", "2 Egret Run", "Pat Alvarez", "2 Egret Run"],
+        ["B7", "7 Ibis Lane", "Pat Alvarez", "2 Egret Run"],
+        ["B8", "8 Ibis Lane", "Gus Hale", "8 Ibis Lane", "", "", "", "", "", GUS_PHONE],
+        ["C3", "3 Spoonbill Court", "Sandpiper Holdings LLC", "PO Box 9, Fort Myers, FL 33908", "Daniel Price", "Managing member"],
+      ),
+    });
+    expect(await consentOf(associationId, "Maria Mendez")).toMatchObject({
+      state: "revoked",
+      consentedOn: "2026-03-02",
+      revokedOn: "2026-11-05",
+    });
+
+    // In the Workspace, too: the old form is refused, a new one is taken.
+    const record = (consentedOn: string, consentSource: string) =>
+      run(recordEmailConsent, manager, { associationId, ownerId: maria, address: MARIA_EMAIL, consentedOn, consentSource });
+    expect(await refusal(record("2026-03-02", "Signed consent form"))).toBe(stale.replace(/ Leave.*$/, ""));
+    expect(await refusal(record("2026-10-30", "Signed consent form, new"))).toBe(stale.replace(/ Leave.*$/, ""));
+    await record("2026-11-14", "Signed consent form, handed in at the office");
+    expect(await consentOf(associationId, "Maria Mendez")).toEqual({
+      state: "given",
+      address: MARIA_EMAIL,
+      consentedOn: "2026-11-14",
+      consentSource: "Signed consent form, handed in at the office",
+    });
+    const entry = (await listAuditEntries(database, associationId)).findLast(
+      (e) => e.command === "roster.record_email_consent",
+    );
+    expect(entry?.detail).toMatchObject({
+      owner: "Maria Mendez",
+      noticeEmail: "added",
+      replaces: { consentedOn: "2026-03-02", revokedOn: "2026-11-05" },
+    });
+  });
+
+  it("exports without e-mail or telephone unless they are included, logging every export", async () => {
+    const { associationId, manager } = await association();
+    await run(applyRosterUpload, manager, { associationId, csv: FIRST_UPLOAD });
+
+    const plain = await run(exportRoster, manager, { associationId, includeContacts: false });
+    expect(plain.fileName).toBe("roster-2026-11-16.csv");
+    expect(plain.csv.split("\r\n")).toEqual([
+      "Parcel ID,Property address,Owner name,Mailing address,Representative,Representative basis",
+      "A1,1 Egret Run,Maria Mendez,1 Egret Run,,",
+      "A1,1 Egret Run,Carlos Mendez,1 Egret Run,,",
+      "A2,2 Egret Run,Pat Alvarez,2 Egret Run,,",
+      "B7,7 Ibis Lane,Pat Alvarez,2 Egret Run,,",
+      "B8,8 Ibis Lane,Gus Hale,8 Ibis Lane,,",
+      'C3,3 Spoonbill Court,Sandpiper Holdings LLC,"PO Box 9, Fort Myers, FL 33908",Daniel Price,Managing member',
+      "",
+    ]);
+    expect(plain.csv).not.toContain(MARIA_EMAIL);
+    expect(plain.csv).not.toContain(GUS_PHONE);
+
+    const full = await run(exportRoster, manager, { associationId, includeContacts: true });
+    expect(full.fileName).toBe("roster-2026-11-16-with-contacts.csv");
+    expect(full.csv.split("\r\n").slice(0, 2)).toEqual([
+      ROSTER_TEMPLATE.trim(),
+      `A1,1 Egret Run,Maria Mendez,1 Egret Run,,,${MARIA_EMAIL},2026-03-02,Signed consent form,`,
+    ]);
+    expect(full.csv).toContain(`B8,8 Ibis Lane,Gus Hale,8 Ibis Lane,,,,,,${GUS_PHONE}`);
+
+    // Every export is logged, saying whether it held contacts, and never what they are.
+    const entries = (await listAuditEntries(database, associationId)).filter((e) => e.command === "roster.export");
+    expect(entries.map((e) => [e.actor.name, e.detail])).toEqual([
+      ["Dana Whitfield", { includeContacts: false, parcels: 5, owners: 5 }],
+      ["Dana Whitfield", { includeContacts: true, parcels: 5, owners: 5 }],
+    ]);
+
+    // Either export uploads again unchanged: one without the Telephone column
+    // keeps the Roster's telephones, and its blank e-mails keep the consents.
+    for (const exported of [plain.csv, full.csv]) {
+      expect(await refusal(run(applyRosterUpload, manager, { associationId, csv: exported }))).toBe(
+        "The file matches the Roster: nothing would change.",
+      );
+    }
   });
 });

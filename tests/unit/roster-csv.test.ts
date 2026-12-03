@@ -6,8 +6,11 @@ import {
   diffRemovesAnything,
   diffRoster,
   describeHolder,
+  consentAfterRevocationProblem,
   parseRoster,
+  readRosterUpload,
   ROSTER_TEMPLATE,
+  rosterCsv,
   type RosterContents,
 } from "@/server/roster/roster-csv";
 
@@ -364,5 +367,100 @@ describe("the diff", () => {
     const diff = diffRoster(withDaniel, contents(csv(row("D1", "1 Wood Stork Way", "Daniel Price"))));
     expect(diff.removedParcels.map((p) => p.parcelId)).toEqual(["C3"]);
     expect(diff.losingAccess).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Consent after a revocation, and exports (ticket 12, D-061)
+// ---------------------------------------------------------------------------
+
+describe("a consent after a revocation", () => {
+  const revoked = {
+    name: "Maria Mendez",
+    consentedOn: "2026-03-02",
+    consentSource: "Signed consent form",
+    revokedOn: "2026-11-05",
+  };
+
+  it("takes only a new signed form dated on or after the revocation", () => {
+    expect(consentAfterRevocationProblem({ consentedOn: "2026-11-05", consentSource: "New signed form" }, revoked)).toBeNull();
+    expect(consentAfterRevocationProblem({ consentedOn: "2026-11-09", consentSource: "Signed consent form" }, revoked)).toBeNull();
+    expect(consentAfterRevocationProblem({ consentedOn: "2026-11-04", consentSource: "New signed form" }, revoked)).toBe(
+      "Maria Mendez revoked e-mail consent on 2026-11-05. A notice e-mail needs a new signed consent, dated on or after the revocation.",
+    );
+  });
+
+  it("refuses the revoked form itself, even when it was signed the day it was revoked", () => {
+    const sameDay = { ...revoked, consentedOn: "2026-11-05" };
+    expect(consentAfterRevocationProblem({ consentedOn: "2026-11-05", consentSource: "Signed consent form " }, sameDay)).not.toBeNull();
+  });
+});
+
+describe("reading an upload against the Roster", () => {
+  const current: RosterContents = {
+    parcels: [{ parcelId: "A1", propertyAddress: "1 Egret Run", owners: ["Maria Mendez"] }],
+    owners: [
+      { name: "Maria Mendez", mailingAddress: "1 Egret Run", noticeEmail: null, telephone: "(239) 555-0101", representatives: [] },
+    ],
+  };
+  const read = (text: string) => readRosterUpload(text, { today: TODAY, current, revoked: [] });
+
+  it("keeps the Roster's telephones when the file has no Telephone column", () => {
+    const parsed = read("Parcel ID,Property address,Owner name,Mailing address\r\nA1,1 Egret Run,Maria Mendez,1 Egret Run");
+    expect(parsed.roster?.owners[0]?.telephone).toBe("(239) 555-0101");
+    expect(diffChangesAnything(diffRoster(current, parsed.roster!))).toBe(false);
+  });
+
+  it("clears a telephone left blank in a Telephone column", () => {
+    const parsed = read(csv(row("A1", "1 Egret Run", "Maria Mendez")));
+    expect(parsed.roster?.owners[0]?.telephone).toBeNull();
+    expect(diffRoster(current, parsed.roster!).changedOwners).toEqual([{ name: "Maria Mendez", fields: ["telephone"] }]);
+  });
+});
+
+describe("the Roster export", () => {
+  const roster: RosterContents = {
+    parcels: [
+      { parcelId: "B10", propertyAddress: "10 Ibis Lane", owners: ["Sandpiper Holdings LLC"] },
+      { parcelId: "B9", propertyAddress: "9 Ibis Lane", owners: ['Ann "Annie" Ray'] },
+    ],
+    owners: [
+      {
+        name: "Sandpiper Holdings LLC",
+        mailingAddress: "PO Box 9\nFort Myers, FL 33908",
+        noticeEmail: { address: "office@example.com", consentedOn: "2026-01-22", consentSource: "Signed form, mailed" },
+        telephone: "(239) 555-0190",
+        representatives: [
+          { name: "Daniel Price", basis: "Managing member" },
+          { name: "Ruth Price", basis: "Member, by resolution" },
+        ],
+      },
+      { name: 'Ann "Annie" Ray', mailingAddress: "9 Ibis Lane", noticeEmail: null, telephone: null, representatives: [] },
+    ],
+  };
+
+  it("writes a row per Parcel, owner and representative, in parcel-ID order, quoting where it must", () => {
+    expect(rosterCsv(roster, { includeContacts: false })).toBe(
+      [
+        "Parcel ID,Property address,Owner name,Mailing address,Representative,Representative basis",
+        'B9,9 Ibis Lane,"Ann ""Annie"" Ray",9 Ibis Lane,,',
+        'B10,10 Ibis Lane,Sandpiper Holdings LLC,"PO Box 9\nFort Myers, FL 33908",Daniel Price,Managing member',
+        'B10,10 Ibis Lane,Sandpiper Holdings LLC,"PO Box 9\nFort Myers, FL 33908",Ruth Price,"Member, by resolution"',
+        "",
+      ].join("\r\n"),
+    );
+  });
+
+  it("parses back to the same Roster, with contacts or without", () => {
+    const withContacts = parse(rosterCsv(roster, { includeContacts: true }));
+    expect(withContacts.problems).toEqual([]);
+    expect(diffChangesAnything(diffRoster(roster, withContacts.roster!))).toBe(false);
+    const sandpiper = withContacts.roster?.owners.find((o) => o.name === "Sandpiper Holdings LLC");
+    expect(sandpiper?.noticeEmail).toEqual(roster.owners[0]?.noticeEmail);
+    expect(sandpiper?.telephone).toBe("(239) 555-0190");
+
+    const without = readRosterUpload(rosterCsv(roster, { includeContacts: false }), { today: TODAY, current: roster, revoked: [] });
+    expect(without.problems).toEqual([]);
+    expect(diffChangesAnything(diffRoster(roster, without.roster!))).toBe(false);
   });
 });
