@@ -3,14 +3,20 @@ import { randomUUID } from "node:crypto";
 import { CommandRefused, defineCommand } from "@/server/commands/command";
 import { isCalendarDate, optionalText, requiredText } from "@/server/commands/fields";
 import type { Tx } from "@/server/db/database";
-import type { CandidateOutcome, CandidateSource, CompetitiveBidsAnswer, Json } from "@/server/db/schema.generated";
+import type {
+  BidRequestState,
+  CandidateOutcome,
+  CandidateSource,
+  CompetitiveBidsAnswer,
+  Json,
+} from "@/server/db/schema.generated";
 import { normaliseEmail } from "@/server/people/addresses";
 
 /**
  * Opening a Bid Request and gathering its Candidates (D-021, D-042, D-043, D-051,
- * D-110). This ticket sets up the state machine at Open; closing, Selection,
- * Contract and cancelling come later. Every command here refuses once a Bid
- * Request is no longer Open.
+ * D-110). Every command here refuses once a Bid Request is no longer Open;
+ * closing, reopening and cancelling are in closing.ts, and Selection and the
+ * Contract come later.
  *
  * The Manager answers "competitive Bids required?" themselves. The 10% figure is
  * shown beside the answer and never checks it (L-4).
@@ -327,15 +333,40 @@ export const markNotConsidered = defineCommand<
 // Reading what a command acts on
 // ---------------------------------------------------------------------------
 
-/** A Bid Request that is still Open: the only state anything here may change. */
-export async function openRequest(tx: Tx, command: string, bidRequestId: string) {
+/** A Bid Request in whatever state it is in. */
+export async function bidRequestOf(tx: Tx, command: string, bidRequestId: string) {
   const request = await tx
     .selectFrom("bidRequest")
-    .select(["state", "title", "scope", "bidDueOn", "desiredStartOn", "incumbentContractEndsOn", "competitiveBidsRequired"])
+    .select([
+      "state",
+      "createdAt",
+      "title",
+      "scope",
+      "bidDueOn",
+      "desiredStartOn",
+      "incumbentContractEndsOn",
+      "competitiveBidsRequired",
+    ])
     .where("id", "=", bidRequestId)
     .executeTakeFirst();
   if (!request) throw new CommandRefused(command, "There is no such Bid Request.");
-  if (request.state !== "open") throw new CommandRefused(command, "This Bid Request is no longer Open.");
+  return request;
+}
+
+/** Why nothing more can be added once a Bid Request is past Open (D-044). */
+export function notOpenProblem(state: Exclude<BidRequestState, "open">): string {
+  switch (state) {
+    case "bidding_closed":
+      return "Bidding on this Bid Request is closed. Reopen bidding, with a reason, to change it.";
+    case "cancelled":
+      return "This Bid Request is Cancelled.";
+  }
+}
+
+/** A Bid Request that is still Open: the only state anything here may change. */
+export async function openRequest(tx: Tx, command: string, bidRequestId: string) {
+  const request = await bidRequestOf(tx, command, bidRequestId);
+  if (request.state !== "open") throw new CommandRefused(command, notOpenProblem(request.state));
   return {
     title: request.title,
     scope: request.scope,

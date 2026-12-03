@@ -45,8 +45,7 @@ Read on 2026-11-30 for the accessibility research ([issue #23](https://github.co
 | 28 CFR 36.104 (Title III definitions) | <https://www.ecfr.gov/current/title-28/chapter-I/part-36/subpart-A/section-36.104> | — |
 | 24 CFR 100.20, 100.204 (FHA definitions; reasonable accommodations) | <https://www.ecfr.gov/current/title-24/subtitle-B/chapter-I/subchapter-A/part-100> | — |
 
-Full list, including Federal Register documents, agency guidance, court opinions and W3C standards: `docs/research/website-accessibility.md` on the `research/website-accessibility` branch.
-Full list, including Federal Register documents, agency guidance, court opinions and W3C standards: [`docs/research/website-accessibility.md`](https://github.com/Jcoley-Mercurius/mercurius-hoa/blob/research/website-accessibility/docs/research/website-accessibility.md) on the never-merged `research/website-accessibility` branch.
+Full list, including Federal Register documents, agency guidance, court opinions and W3C standards: [`docs/research/website-accessibility.md`](../research/website-accessibility.md).
 
 Re-verify every page before a live pilot. § 720.303 is amended often (2024, 2025 and 2026 amendments appear in its history note).
 
@@ -189,8 +188,7 @@ Applied to an association by § 720.3033(2)(a).
 
 ## Website accessibility — Florida and federal
 
-Read on 2026-11-30 for the accessibility ticket ([issue #23](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/23)). Detail and case law: `docs/research/website-accessibility.md`.
-Read on 2026-11-30 for the accessibility ticket ([issue #23](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/23)). Detail and case law: [`docs/research/website-accessibility.md`](https://github.com/Jcoley-Mercurius/mercurius-hoa/blob/research/website-accessibility/docs/research/website-accessibility.md) on the never-merged `research/website-accessibility` branch.
+Read on 2026-11-30 for the accessibility ticket ([issue #23](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/23)). Detail and case law: [`docs/research/website-accessibility.md`](../research/website-accessibility.md).
 
 - **Statutory requirement**: The association's website "must be accessible through the Internet" and must contain a protected location "inaccessible to the general public". § 720.303(4)(b)2. Whether this sets a disability accessibility standard is L-30.
 - **Statutory requirement**: Chapter 720's disability provisions are physical only. A board meeting "must be held at a location that is accessible to a physically handicapped person if requested by a physically handicapped person who has a right to attend the meeting" (§ 720.303(2)(a)); the same rule applies to members' meetings (§ 720.306(1)(a)); a parcel owner may build an access ramp (§ 720.304(5)). No section addresses websites, posted documents or electronic notices.

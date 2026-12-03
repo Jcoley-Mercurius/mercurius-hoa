@@ -300,16 +300,25 @@ export function CandidateList({
   associationId,
   bidRequestId,
   candidates,
+  open,
 }: {
   associationId: string;
   bidRequestId: string;
   candidates: CandidateView[];
+  /** Outcomes and Not considered marks change only while Open (D-044). */
+  open: boolean;
 }) {
-  if (candidates.length === 0) return <p className="mb-8">No Candidates yet.</p>;
+  if (candidates.length === 0) return <p className="mb-8">No Candidates.</p>;
   return (
     <ul aria-label="Candidates" className="mb-8 space-y-4">
       {candidates.map((candidate) => (
-        <CandidateRow key={candidate.id} associationId={associationId} bidRequestId={bidRequestId} candidate={candidate} />
+        <CandidateRow
+          key={candidate.id}
+          associationId={associationId}
+          bidRequestId={bidRequestId}
+          candidate={candidate}
+          open={open}
+        />
       ))}
     </ul>
   );
@@ -319,10 +328,12 @@ function CandidateRow({
   associationId,
   bidRequestId,
   candidate,
+  open,
 }: {
   associationId: string;
   bidRequestId: string;
   candidate: CandidateView;
+  open: boolean;
 }) {
   const contact = [candidate.contactName, candidate.email, candidate.phone].filter(Boolean);
   return (
@@ -339,7 +350,11 @@ function CandidateRow({
           href={`/associations/${associationId}/bid-requests/${bidRequestId}/candidates/${candidate.id}`}
           prefetch={false}
         >
-          {candidate.bid ? `Bid from ${candidate.businessName}: versions and revisions` : `Record a Bid from ${candidate.businessName}`}
+          {candidate.bid
+            ? `Bid from ${candidate.businessName}: versions and revisions`
+            : open
+              ? `Record a Bid from ${candidate.businessName}`
+              : `${candidate.businessName}: no Bid recorded`}
         </Link>
       </p>
       {candidate.notConsidered && (
@@ -348,10 +363,10 @@ function CandidateRow({
           <span className="block">Left out of the Bid Comparison and the Bid List.</span>
         </p>
       )}
-      {candidate.outcome !== "bid_received" && (
+      {open && candidate.outcome !== "bid_received" && (
         <OutcomeForm associationId={associationId} bidRequestId={bidRequestId} candidate={candidate} />
       )}
-      {!candidate.notConsidered && (
+      {open && !candidate.notConsidered && (
         <details className="mt-3">
           <summary className="cursor-pointer underline underline-offset-4">
             Mark Not considered<span className="sr-only"> for {candidate.businessName}</span>

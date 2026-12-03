@@ -1,6 +1,8 @@
 import type { Tx, Database } from "@/server/db/database";
 import type {
   BidChannel,
+  BiddingEventKind,
+  BidListCause,
   BidRequestState,
   BidStatement,
   CandidateOutcome,
@@ -12,7 +14,8 @@ import type {
   WorkersCompCover,
 } from "@/server/db/schema.generated";
 import { localDate } from "@/server/clock/calendar";
-import { annualEquivalentCents, isLate, possibleDuplicates } from "./bid-maths";
+import { annualEquivalentCents, biddingPastDue, isLate, possibleDuplicates } from "./bid-maths";
+import { currentCloseDate } from "./closing";
 import { bidComparison, type AttributedNote, type BidComparison } from "./bid-comparison";
 import { competitiveBidsFigure, type CompetitiveBidsFigure } from "./competitive-bids";
 
@@ -94,6 +97,32 @@ export interface ScopeDocumentView {
   attachedAt: Date;
 }
 
+/** Closing, reopening or cancelling, as recorded (D-044). */
+export interface BiddingEventView {
+  kind: BiddingEventKind;
+  at: Date;
+  /** The Manager who acted. */
+  by: string;
+  /** The close date, for a close or a cancel that closed bidding. */
+  closedOn: string | null;
+  authorisingDirector: string | null;
+  reason: string | null;
+}
+
+/** One version of the Bid List, as prepared (D-046). */
+export interface BidListView {
+  id: string;
+  version: number;
+  preparedAt: Date;
+  /** The close of bidding whose Bids it lists. */
+  closedOn: string;
+  cause: BidListCause;
+  /** For a version a correction prepared: the Bid version that corrected it. */
+  correctedBid: { businessName: string; version: number; reason: string | null } | null;
+  /** In the order listed: alphabetical by Vendor. */
+  entries: { candidateId: string; businessName: string; amountCents: number | null; priceBasis: PriceBasis; receivedOn: string }[];
+}
+
 export interface BidRequestDetail extends BidRequestSummary {
   scope: string;
   desiredStartOn: string | null;
@@ -108,6 +137,16 @@ export interface BidRequestDetail extends BidRequestSummary {
   /** The 10% figure as of now, shown beside the answer (D-042, L-4). */
   competitiveBids: CompetitiveBidsFigure;
   timeZone: string;
+  /** Today on the Association's calendar. */
+  today: string;
+  /** Open with the due date passed: the Manager is prompted to close bidding (D-044). */
+  closePrompt: boolean;
+  /** When bidding was last closed; null if it never has been. */
+  closedOn: string | null;
+  /** Closes, reopenings and the cancel, oldest first. */
+  history: BiddingEventView[];
+  /** Every Bid List version, newest first. The newest is ready, not yet published. */
+  bidLists: BidListView[];
 }
 
 /** Every Bid Request, newest first. */
@@ -168,6 +207,7 @@ export async function getBidRequest(
       .orderBy("id")
       .execute();
     const { timeZone, competitiveBids } = await figureAsOf(tx, associationId, now);
+    const today = localDate(now, timeZone);
 
     return {
       ...request,
@@ -177,6 +217,11 @@ export async function getBidRequest(
       scopeDocuments,
       competitiveBids,
       timeZone,
+      today,
+      closePrompt: biddingPastDue(request.state, request.bidDueOn, today),
+      closedOn: await currentCloseDate(tx, bidRequestId),
+      history: await historyOf(tx, bidRequestId),
+      bidLists: await bidListsOf(tx, bidRequestId),
     };
   });
 }
@@ -232,6 +277,7 @@ export async function getBidComparison(
       comparison: bidComparison({
         state: request.state,
         today: localDate(now, request.timeZone),
+        closedOn: await currentCloseDate(tx, bidRequestId),
         scopeLines,
         candidates,
         bidNotes: notes.byCandidate,
@@ -298,6 +344,83 @@ export async function getCandidateBids(
       note: notes.byCandidate.get(candidateId) ?? null,
     };
   });
+}
+
+async function historyOf(tx: Tx, bidRequestId: string): Promise<BiddingEventView[]> {
+  const rows = await tx
+    .selectFrom("biddingEvent")
+    .select(["kind", "occurredAt", "actorName", "closedOn", "authorisingDirector", "reason"])
+    .where("bidRequestId", "=", bidRequestId)
+    .orderBy("occurredAt")
+    .orderBy("sequence")
+    .execute();
+  return rows.map((row) => ({
+    kind: row.kind,
+    at: row.occurredAt,
+    by: row.actorName,
+    closedOn: row.closedOn,
+    authorisingDirector: row.authorisingDirector,
+    reason: row.reason,
+  }));
+}
+
+/** Every Bid List version, newest first, each with what it lists read from the Bid versions it names. */
+async function bidListsOf(tx: Tx, bidRequestId: string): Promise<BidListView[]> {
+  const versions = await tx
+    .selectFrom("bidListVersion")
+    .leftJoin("bidVersion", "bidVersion.id", "bidListVersion.bidVersionId")
+    .leftJoin("candidate", "candidate.id", "bidVersion.candidateId")
+    .select([
+      "bidListVersion.id",
+      "bidListVersion.version",
+      "bidListVersion.preparedAt",
+      "bidListVersion.closedOn",
+      "bidListVersion.cause",
+      "candidate.businessName as correctedName",
+      "bidVersion.version as correctedVersion",
+      "bidVersion.reason as correctedReason",
+    ])
+    .where("bidListVersion.bidRequestId", "=", bidRequestId)
+    .orderBy("bidListVersion.version", "desc")
+    .execute();
+  if (versions.length === 0) return [];
+
+  const entries = await tx
+    .selectFrom("bidListEntry")
+    .innerJoin("bidVersion", "bidVersion.id", "bidListEntry.bidVersionId")
+    .innerJoin("candidate", "candidate.id", "bidListEntry.candidateId")
+    .select([
+      "bidListEntry.bidListVersionId",
+      "bidListEntry.candidateId",
+      "candidate.businessName",
+      "bidVersion.amountCents",
+      "bidVersion.priceBasis",
+      "bidVersion.receivedOn",
+    ])
+    .where("bidListEntry.bidRequestId", "=", bidRequestId)
+    .orderBy("bidListEntry.position")
+    .execute();
+
+  return versions.map((version) => ({
+    id: version.id,
+    version: version.version,
+    preparedAt: version.preparedAt,
+    closedOn: version.closedOn,
+    cause: version.cause,
+    correctedBid:
+      version.correctedName && version.correctedVersion
+        ? { businessName: version.correctedName, version: version.correctedVersion, reason: version.correctedReason }
+        : null,
+    entries: entries
+      .filter((entry) => entry.bidListVersionId === version.id)
+      .map((entry) => ({
+        candidateId: entry.candidateId,
+        businessName: entry.businessName,
+        amountCents: entry.amountCents === null ? null : Number(entry.amountCents),
+        priceBasis: entry.priceBasis,
+        receivedOn: entry.receivedOn,
+      })),
+  }));
 }
 
 async function currentScopeLines(tx: Tx, bidRequestId: string): Promise<ScopeLineView[]> {

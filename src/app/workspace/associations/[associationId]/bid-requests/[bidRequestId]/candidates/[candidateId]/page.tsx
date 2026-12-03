@@ -39,6 +39,8 @@ export default async function CandidateBidPage({ params }: Props) {
   const { bidRequest, candidate, versions, note } = found;
   const latest = versions[0] ?? null;
   const open = bidRequest.state === "open";
+  // After close, only a Bid already recorded can be corrected (D-044).
+  const recordable = open || latest !== null;
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
@@ -103,15 +105,38 @@ export default async function CandidateBidPage({ params }: Props) {
         </section>
       )}
 
-      {open && (
+      {!recordable && (
         <section aria-labelledby="record-bid-heading" className="mt-12 border-t border-border pt-8">
           <h2 id="record-bid-heading" className="mb-2 text-2xl font-semibold">
-            {latest ? `Record version ${latest.version + 1}` : "Record the Bid"}
+            Record the Bid
+          </h2>
+          <p className="max-w-prose">
+            {bidRequest.state === "cancelled" ? (
+              "This Bid Request is Cancelled, so no Bid can be added."
+            ) : (
+              <>
+                Bidding is closed, so no new Bid can be added. To record one, reopen bidding, with a reason, on the{" "}
+                <Link href={`/associations/${associationId}/bid-requests/${bidRequestId}`} prefetch={false}>
+                  Bid Request
+                </Link>
+                .
+              </>
+            )}
+          </p>
+        </section>
+      )}
+
+      {recordable && (
+        <section aria-labelledby="record-bid-heading" className="mt-12 border-t border-border pt-8">
+          <h2 id="record-bid-heading" className="mb-2 text-2xl font-semibold">
+            {!latest ? "Record the Bid" : open ? `Record version ${latest.version + 1}` : `Correct this Bid: version ${latest.version + 1}`}
           </h2>
           <p className="mb-6 max-w-prose">
-            {latest
-              ? "A revised price, or a correction, is a new version with its reason. The form starts from the latest version's answers; every version is kept."
-              : `Record ${candidate.businessName}'s Bid as it arrived, with the original file.`}
+            {!latest
+              ? `Record ${candidate.businessName}'s Bid as it arrived, with the original file.`
+              : open
+                ? "A revised price, or a correction, is a new version with its reason. The form starts from the latest version's answers; every version is kept."
+                : "Bidding is closed, so this records a correction: a new version with its reason, and a new version of the Bid List. The form starts from the latest version's answers; every version is kept."}
           </p>
           <RecordBidForm
             associationId={associationId}

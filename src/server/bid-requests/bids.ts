@@ -15,7 +15,8 @@ import type {
 import { FileRefused, MAX_FILE_BYTES, type StoredFile } from "@/server/files/file-store";
 import type { FileType } from "@/server/files/file-types";
 import { annualEquivalentCents, isLate, possibleDuplicates } from "./bid-maths";
-import { candidateOn, currentLines, openRequest } from "./commands";
+import { bidRequestOf, currentLines, notOpenProblem, openRequest } from "./commands";
+import { currentCloseDate, prepareBidListVersion } from "./closing";
 
 /**
  * Recording a Bid on the one structured form, with its original file (D-043,
@@ -24,8 +25,9 @@ import { candidateOn, currentLines, openRequest } from "./commands";
  * A Bid is the versions of one Candidate's Bid. Recording one is always a new
  * version: a revised price, or a correction, with its reason. Every version is
  * kept (D-043). A Bid received after the due date is recorded all the same, and
- * read as late (D-131). Only while the Bid Request is Open: closing stops new
- * Bids (D-044), and corrections after close come with closing.
+ * read as late (D-131). Closing stops new Bids (D-044): after close, only a
+ * correction to a Bid already recorded is taken, as a new version with its
+ * reason, and the Bid List gets a new version (D-046).
  *
  * Bid files and scope documents are PDFs and take the file store's one path
  * (D-123). Bid files are never checked for accessibility (D-159).
@@ -91,8 +93,8 @@ export const recordBid = defineCommand<
   associationId: (input) => input.associationId,
   async execute(context, input) {
     const { tx, now, actor, associationId } = context;
-    const request = await openRequest(tx, this.name, input.bidRequestId);
-    const candidate = await candidateOn(tx, this.name, input.bidRequestId, input.candidateId);
+    const request = await bidRequestOf(tx, this.name, input.bidRequestId);
+    const candidate = await candidateOf(tx, this.name, input.bidRequestId, input.candidateId);
     const today = localDate(now, await timeZoneOf(tx, associationId));
     const fields = bidFields(this.name, input, today);
     const marks = await scopeLineMarks(tx, this.name, input.bidRequestId, input.scopeLines);
@@ -104,6 +106,15 @@ export const recordBid = defineCommand<
       .orderBy("version")
       .execute();
     const previous = earlier.at(-1);
+    if (request.state !== "open" && !previous) {
+      throw new CommandRefused(
+        this.name,
+        request.state === "bidding_closed"
+          ? `Bidding is closed, so no new Bid can be added. Reopen bidding, with a reason, to record ${candidate.businessName}'s Bid.`
+          : notOpenProblem(request.state),
+      );
+    }
+    const afterClose = request.state !== "open";
     const version = (previous?.version ?? 0) + 1;
     const reason = previous
       ? requiredText(this.name, `The reason for version ${version} of ${candidate.businessName}'s Bid`, input.reason ?? "")
@@ -140,10 +151,22 @@ export const recordBid = defineCommand<
       .insertInto("bidScopeLineMark")
       .values(marks.map((mark) => ({ associationId, bidRequestId: input.bidRequestId, bidVersionId, ...mark })))
       .execute();
-    // Bid received comes only from recording a Bid (D-043).
-    if (candidate.outcome !== "bid_received") {
+    // Bid received comes only from recording a Bid (D-043). Outcomes are fixed at
+    // close, so a correction after close never puts a Candidate on the Bid List.
+    const outcomeChanges = !afterClose && candidate.outcome !== "bid_received";
+    if (outcomeChanges) {
       await tx.updateTable("candidate").set({ outcome: "bid_received" }).where("id", "=", candidate.id).execute();
     }
+    const bidList = afterClose
+      ? await prepareBidListVersion(tx, {
+          associationId,
+          bidRequestId: input.bidRequestId,
+          now,
+          closedOn: (await currentCloseDate(tx, input.bidRequestId))!,
+          cause: "bid_corrected",
+          bidVersionId,
+        })
+      : null;
 
     const duplicateOf = possibleDuplicates([...earlier, { version, receivedOn: fields.receivedOn }]).get(version);
     return {
@@ -164,7 +187,8 @@ export const recordBid = defineCommand<
         late: isLate(fields.receivedOn, request.bidDueOn),
         possibleDuplicateOf: duplicateOf ?? null,
         scopeLines: marks,
-        ...(candidate.outcome !== "bid_received" && { outcome: { from: candidate.outcome, to: "bid_received" } }),
+        ...(outcomeChanges && { outcome: { from: candidate.outcome, to: "bid_received" } }),
+        ...(afterClose && { afterClose: { state: request.state, bidList } }),
       },
     };
   },
@@ -325,6 +349,18 @@ async function keepFile(command: string, { keepUpload }: CommandContext, uploadI
     if (error instanceof FileRefused) throw new CommandRefused(command, `${what}: ${error.message}`);
     throw error;
   }
+}
+
+/** A Candidate on the Bid Request, whatever its state. */
+async function candidateOf(tx: Tx, command: string, bidRequestId: string, candidateId: string) {
+  const candidate = await tx
+    .selectFrom("candidate")
+    .select(["id", "businessName", "outcome"])
+    .where("id", "=", candidateId)
+    .where("bidRequestId", "=", bidRequestId)
+    .executeTakeFirst();
+  if (!candidate) throw new CommandRefused(command, "That Candidate is not on this Bid Request.");
+  return candidate;
 }
 
 async function timeZoneOf(tx: Tx, associationId: string): Promise<string> {

@@ -45,6 +45,8 @@ export interface BidComparisonInput {
   state: BidRequestState;
   /** Today on the Association's calendar, YYYY-MM-DD: the date the comparison is "as of". */
   today: string;
+  /** When bidding was last closed, YYYY-MM-DD; null while it never has been. */
+  closedOn: string | null;
   /** In order. */
   scopeLines: readonly ScopeLineView[];
   /** Every Candidate, with its latest Bid when it has one. */
@@ -55,7 +57,7 @@ export interface BidComparisonInput {
 }
 
 export interface BidComparison {
-  /** "Bidding open as of November 16, 2026" while Open (D-045). */
+  /** "Bidding open as of November 16, 2026" while Open (D-045); otherwise when bidding closed. */
   stamp: string;
   /** What the comparison is and isn't, and that the Board may select any Bid. */
   statement: string;
@@ -130,7 +132,9 @@ export const NEUTRALITY_STATEMENT =
 
 // Alphabetical as a reader expects: case and accents aside, "Lot 2" before "Lot 10".
 const alphabetical = new Intl.Collator("en-US", { sensitivity: "base", numeric: true });
-const byName = (a: { businessName: string; id: string }, b: { businessName: string; id: string }) =>
+
+/** Vendors in the one neutral order the Bid Comparison and the Bid List share (D-053). */
+export const byName = (a: { businessName: string; id: string }, b: { businessName: string; id: string }) =>
   alphabetical.compare(a.businessName, b.businessName) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 export function bidComparison(input: BidComparisonInput): BidComparison {
@@ -151,7 +155,7 @@ export function bidComparison(input: BidComparisonInput): BidComparison {
   }));
 
   return {
-    stamp: stamp(input.state, input.today),
+    stamp: stamp(input.state, input.today, input.closedOn),
     statement: NEUTRALITY_STATEMENT,
     vendors: bidders.map(({ candidate }) => ({
       candidateId: candidate.id,
@@ -177,11 +181,16 @@ export function bidComparison(input: BidComparisonInput): BidComparison {
   };
 }
 
-/** The comparison can be produced while Open, stamped as of today (D-045). */
-function stamp(state: BidRequestState, today: string): string {
+/** The comparison can be produced while Open, stamped as of today (D-045); after close it gives the close date. */
+function stamp(state: BidRequestState, today: string, closedOn: string | null): string {
+  const closed = closedOn ? formatCalendarDate(closedOn) : "on a date not recorded";
   switch (state) {
     case "open":
       return `Bidding open as of ${formatCalendarDate(today)}`;
+    case "bidding_closed":
+      return `Bidding closed ${closed}`;
+    case "cancelled":
+      return `Cancelled. Bidding closed ${closed}`;
   }
 }
 

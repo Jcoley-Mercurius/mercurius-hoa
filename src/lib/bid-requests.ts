@@ -17,6 +17,8 @@ import type {
 
 export const BID_REQUEST_STATE_NAMES: Record<BidRequestState, string> = {
   open: "Open",
+  bidding_closed: "Bidding closed",
+  cancelled: "Cancelled",
 };
 
 /** Every Candidate shows where it came from (D-021). */
