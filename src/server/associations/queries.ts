@@ -31,7 +31,7 @@ export interface AssociationRecord {
   homepagePhoto: { fileId: string; altText: string } | null;
   /** Each fiscal year's budget, newest year first: the latest figure, then earlier ones, newest first. */
   budgets: BudgetYear[];
-  /** Parcels on the Roster, or null while there is no Roster (ticket 11 adds it; D-070). */
+  /** Parcels on the Roster, or null while there is no Roster: none was ever recorded (D-070). */
   rosterParcelCount: number | null;
   siteStatus: SiteStatus;
   /** The Previous website recorded at the latest launch: an address, "none", or null if not recorded. */
@@ -90,12 +90,21 @@ export async function getAssociationRecord(
       .limit(1)
       .executeTakeFirst();
 
+    const roster = await tx
+      .selectFrom("rosterParcel")
+      .select((eb) => [
+        eb.fn.countAll<string>().as("ever"),
+        eb.fn.count<string>("id").filterWhere("removedAt", "is", null).as("current"),
+      ])
+      .where("associationId", "=", associationId)
+      .executeTakeFirstOrThrow();
+
     return {
       ...fields,
       financialReportBylawsDate: month !== null && day !== null ? { month, day } : null,
       homepagePhoto: fileId && altText ? { fileId, altText } : null,
       budgets,
-      rosterParcelCount: null,
+      rosterParcelCount: Number(roster.ever) === 0 ? null : Number(roster.current),
       siteStatus: await siteStatus(tx, associationId),
       previousWebsite: launch?.previousWebsite ?? null,
     };

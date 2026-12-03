@@ -10,6 +10,14 @@ import { createFileStore } from "@/server/files/file-store";
 import { getNotice, listNotices, workingDeadline } from "@/server/notices/queries";
 import { arrangeNotices, loadPublicNotices, loadPublicPhoto, loadPublicSite } from "@/server/site/public-site";
 import { managedAssociations } from "@/server/people/invitations";
+import { getRoster, getRosterOwner } from "@/server/roster/queries";
+import {
+  HERON_REACH_DIRECTORS,
+  HERON_REACH_ZIP,
+  PAT_ALVAREZ,
+  SANDPIPER_HOLDINGS,
+  TWO_PARCEL_OWNERS,
+} from "@/seed/heron-reach-roster";
 import { signIn } from "@/server/people/sign-in";
 import {
   DANA_GULFLINE_NOTE,
@@ -78,6 +86,7 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       ["association.set_homepage_photo", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
       ["association.record_budget", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
       ["association.record_budget", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
+      ["roster.apply_upload", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
       ["association.launch", DANA_WHITFIELD.name, "2026-08-18T18:00:00.000Z"],
     ]);
     expect(audit.at(-1)?.detail).toEqual({ authorisingDirector: "Marjorie Keane", previousWebsite: "none" });
@@ -96,6 +105,52 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       changes: { homepageDescription: { to: string } };
     };
     expect(description.changes.homepageDescription.to).toBe(HERON_REACH.homepageDescription);
+  });
+
+  it("loads the 120-Parcel Roster as Dana's CSV upload, matching the declared count (D-153)", async () => {
+    const subdomain = uniqueSubdomain("heronreach");
+    const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
+
+    const roster = await getRoster(database, associationId);
+    expect(roster.parcels).toHaveLength(120);
+    expect((await getAssociationRecord(database, associationId))?.rosterParcelCount).toBe(HERON_REACH.declaredParcelCount);
+
+    // Fictional streets with a real Fort Myers ZIP, and Lee-format IDs in fictional section 99.
+    for (const parcel of roster.parcels) {
+      expect(parcel.propertyAddress).toMatch(
+        new RegExp(`^\\d+ (Heron Reach Boulevard|Egret Run|Spoonbill Court|Ibis Lane|Wood Stork Way|Anhinga Circle), Fort Myers, FL ${HERON_REACH_ZIP}$`),
+      );
+      expect(parcel.parcelId).toMatch(/^99-46-24-01-\d{5}\.\d{4}$/);
+    }
+    expect(new Set(roster.parcels.map((p) => p.propertyAddress)).size).toBe(120);
+
+    // About 10 joint ownerships, 2 owners of two Parcels, 1 LLC with a named person.
+    expect(roster.parcels.filter((p) => p.owners.length === 2)).toHaveLength(10);
+    const parcelsByOwner = new Map<string, number>();
+    for (const parcel of roster.parcels) {
+      for (const owner of parcel.owners) parcelsByOwner.set(owner.name, (parcelsByOwner.get(owner.name) ?? 0) + 1);
+    }
+    expect([...parcelsByOwner].filter(([, count]) => count === 2).map(([name]) => name).sort()).toEqual(
+      [...TWO_PARCEL_OWNERS].sort(),
+    );
+    expect(roster.ownerCount).toBe(128);
+    const llc = roster.owners.find((o) => o.name === SANDPIPER_HOLDINGS.name)!;
+    expect((await getRosterOwner(database, associationId, llc.id))?.representatives).toMatchObject([
+      { name: "Daniel Price", basis: "Managing member" },
+    ]);
+
+    // The directors and Pat Alvarez each own a Parcel.
+    for (const name of [...HERON_REACH_DIRECTORS, PAT_ALVAREZ]) expect(parcelsByOwner.get(name)).toBe(1);
+
+    // Every reset is identical: a second seed gives the same Roster.
+    const again = await seedHeronReach({
+      database,
+      clock: new FakeClock(R),
+      resetMoment: R,
+      subdomain: uniqueSubdomain("heronreach"),
+    });
+    const strip = (r: typeof roster) => r.parcels.map((p) => [p.parcelId, p.propertyAddress, p.owners.map((o) => o.name)]);
+    expect(strip(await getRoster(database, again.associationId))).toEqual(strip(roster));
   });
 
   it("publishes and corrects the past Board Meeting and drafts the next one at R+7 (D-155)", async () => {

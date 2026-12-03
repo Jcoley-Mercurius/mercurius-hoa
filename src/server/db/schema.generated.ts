@@ -426,6 +426,48 @@ export interface PeopleVerification {
   value: string;
 }
 
+export interface RosterHolding {
+  associationId: string;
+  endedAt: Timestamp | null;
+  id: string;
+  ownerId: string;
+  parcelId: string;
+  sequence: Generated<Int8>;
+  startedAt: Timestamp;
+}
+
+export interface RosterOwner {
+  associationId: string;
+  createdAt: Timestamp;
+  emailConsentedOn: string | null;
+  emailConsentSource: string | null;
+  id: string;
+  mailingAddress: string;
+  name: string;
+  noticeEmail: string | null;
+  telephone: string | null;
+}
+
+export interface RosterParcel {
+  associationId: string;
+  createdAt: Timestamp;
+  id: string;
+  parcelIdentification: string;
+  propertyAddress: string;
+  removedAt: Timestamp | null;
+}
+
+export interface RosterRepresentative {
+  addedAt: Timestamp;
+  associationId: string;
+  basis: string;
+  endedAt: Timestamp | null;
+  id: string;
+  name: string;
+  ownerId: string;
+  sequence: Generated<Int8>;
+}
+
 export interface ScopeLine {
   associationId: string;
   bidRequestId: string;
@@ -485,6 +527,10 @@ export interface DB {
   "people.twoFactor": PeopleTwoFactor;
   "people.user": PeopleUser;
   "people.verification": PeopleVerification;
+  rosterHolding: RosterHolding;
+  rosterOwner: RosterOwner;
+  rosterParcel: RosterParcel;
+  rosterRepresentative: RosterRepresentative;
   scopeLine: ScopeLine;
   siteStatusEvent: SiteStatusEvent;
   storedFile: StoredFile;
