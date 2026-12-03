@@ -1,6 +1,12 @@
 import { clockTime } from "@/server/clock/calendar";
 import type { Tx } from "@/server/db/database";
-import type { MeetingKind, MeetingType } from "@/server/db/schema.generated";
+import type {
+  AgendaItemKind,
+  ClosedSessionSubject,
+  MeetingKind,
+  MeetingType,
+} from "@/server/db/schema.generated";
+import type { AgendaFlags } from "./deadline";
 
 /**
  * What a Notice says: the parts the Notices Page shows. The working copy and
@@ -9,12 +15,43 @@ import type { MeetingKind, MeetingType } from "@/server/db/schema.generated";
  * (publisher, authorising director, deadline) is not part of it.
  */
 
-export interface AgendaEntry {
+/**
+ * One Agenda Item (D-076): its title, description, kind and flags. Its documents
+ * are not part of what a Notice says, so they never version it (D-080).
+ */
+export interface AgendaEntry extends AgendaFlags {
   /** The Agenda Item's identity, kept from draft to version. */
   id: string;
   position: number;
   title: string;
   description: string | null;
+  kind: AgendaItemKind;
+  /** What a closed session is about (§ 720.303(2)(b)); set only on a closed session. */
+  closedSessionSubject: ClosedSessionSubject | null;
+  /** "The nature of the assessments" (§ 720.303(2)(c)2); set only with the Assessment flag. */
+  assessmentNature: string | null;
+  /** The possible conflict of interest (§ 468.4335(3)); set only on a Manager conflict item. */
+  conflictDisclosure: string | null;
+}
+
+/** The columns an Agenda Item and a version's copy of it share, beyond its identity and position. */
+export const AGENDA_ITEM_FIELDS = [
+  "title",
+  "description",
+  "kind",
+  "closedSessionSubject",
+  "assessment",
+  "assessmentNature",
+  "parcelUseRuleChange",
+  "petitionReceivedOn",
+  "conflictDisclosure",
+] as const satisfies readonly (keyof AgendaEntry)[];
+
+export type AgendaItemFields = Pick<AgendaEntry, (typeof AGENDA_ITEM_FIELDS)[number]>;
+
+/** An Agenda Item's fields alone, as a version copies them. */
+export function agendaItemFields(item: AgendaItemFields): AgendaItemFields {
+  return Object.fromEntries(AGENDA_ITEM_FIELDS.map((field) => [field, item[field]])) as AgendaItemFields;
 }
 
 export interface NoticeContent {
@@ -51,12 +88,13 @@ const FIELDS = [
 
 /**
  * The parts of a Notice that differ between a published version and the working
- * copy. Moving, adding, removing or rewording an Agenda Item changes the agenda.
+ * copy. Moving, adding or removing an Agenda Item, or changing its wording, kind
+ * or flags, changes the agenda.
  */
 export function changedParts(published: NoticeContent, working: NoticeContent): NoticePart[] {
   const parts: NoticePart[] = FIELDS.filter(([, field]) => published[field] !== working[field]).map(([part]) => part);
   const agendaKey = (content: NoticeContent) =>
-    JSON.stringify(content.agenda.map((item) => [item.id, item.title, item.description]));
+    JSON.stringify(content.agenda.map((item) => [item.id, ...AGENDA_ITEM_FIELDS.map((field) => item[field])]));
   if (agendaKey(published) !== agendaKey(working)) parts.push("agenda");
   if (published.relatedNoticeId !== working.relatedNoticeId) parts.push("relatedNotice");
   return parts;
@@ -66,7 +104,7 @@ export function changedParts(published: NoticeContent, working: NoticeContent): 
 export async function workingContent(
   tx: Tx,
   noticeId: string,
-): Promise<(NoticeContent & { id: string; authorisingDirector: string | null }) | null> {
+): Promise<(NoticeContent & { id: string; authorisingDirector: string | null; emergencyReason: string | null }) | null> {
   const notice = await tx
     .selectFrom("notice")
     .select([
@@ -79,6 +117,7 @@ export async function workingContent(
       "remoteJoining",
       "otherInformation",
       "authorisingDirector",
+      "emergencyReason",
       "relatedNoticeId",
     ])
     .where("id", "=", noticeId)
@@ -86,7 +125,7 @@ export async function workingContent(
   if (!notice) return null;
   const agenda = await tx
     .selectFrom("agendaItem")
-    .select(["id", "position", "title", "description"])
+    .select(["id", "position", ...AGENDA_ITEM_FIELDS])
     .where("noticeId", "=", noticeId)
     .where("position", "is not", null)
     .orderBy("position")
@@ -107,6 +146,8 @@ export interface VersionRow {
   publisherId: string;
   publisherName: string;
   authorisingDirector: string;
+  /** Why it was an emergency, kept in the Workspace (D-078); null for a regular meeting. */
+  emergencyReason: string | null;
   websiteDeadline: Date | null;
   late: boolean;
   content: NoticeContent;
@@ -131,6 +172,7 @@ export async function publishedVersions(
       "publisherId",
       "publisherName",
       "authorisingDirector",
+      "emergencyReason",
       "websiteDeadline",
       "late",
       "meetingType",
@@ -151,7 +193,7 @@ export async function publishedVersions(
 
   const items = await tx
     .selectFrom("noticeVersionAgendaItem")
-    .select(["noticeVersionId", "agendaItemId", "position", "title", "description"])
+    .select(["noticeVersionId", "agendaItemId", "position", ...AGENDA_ITEM_FIELDS])
     .where(
       "noticeVersionId",
       "in",
@@ -172,6 +214,7 @@ export async function publishedVersions(
       publisherId: row.publisherId,
       publisherName: row.publisherName,
       authorisingDirector: row.authorisingDirector,
+      emergencyReason: row.emergencyReason,
       websiteDeadline: row.websiteDeadline,
       late: row.late,
       content: {
@@ -185,7 +228,7 @@ export async function publishedVersions(
         relatedNoticeId,
         agenda: items
           .filter((item) => item.noticeVersionId === row.id)
-          .map(({ agendaItemId, position, title, description }) => ({ id: agendaItemId, position, title, description })),
+          .map((item) => ({ id: item.agendaItemId, position: item.position, ...agendaItemFields(item) })),
       },
     };
     versions.set(row.noticeId, [...(versions.get(row.noticeId) ?? []), version]);
@@ -209,4 +252,35 @@ export async function withdrawals(tx: Tx, associationId: string, noticeId?: stri
     .where("associationId", "=", associationId);
   if (noticeId) query = query.where("noticeId", "=", noticeId);
   return new Map((await query.execute()).map((row) => [row.noticeId, row]));
+}
+
+/** A document attached to an Agenda Item, kept in the Workspace (D-076, D-080). */
+export interface AgendaDocument {
+  id: string;
+  agendaItemId: string;
+  title: string;
+  fileId: string;
+  attachedAt: Date;
+}
+
+/** The documents on a Notice's Agenda Items, by item id, in the order they were attached. Removed ones are left out. */
+export async function agendaDocuments(tx: Tx, noticeId: string): Promise<Map<string, AgendaDocument[]>> {
+  const rows = await tx
+    .selectFrom("agendaItemDocument")
+    .innerJoin("agendaItem", "agendaItem.id", "agendaItemDocument.agendaItemId")
+    .select([
+      "agendaItemDocument.id",
+      "agendaItemDocument.agendaItemId",
+      "agendaItemDocument.title",
+      "agendaItemDocument.fileId",
+      "agendaItemDocument.attachedAt",
+    ])
+    .where("agendaItem.noticeId", "=", noticeId)
+    .where("agendaItemDocument.removedAt", "is", null)
+    .orderBy("agendaItemDocument.attachedAt")
+    .orderBy("agendaItemDocument.title")
+    .execute();
+  const documents = new Map<string, AgendaDocument[]>();
+  for (const row of rows) documents.set(row.agendaItemId, [...(documents.get(row.agendaItemId) ?? []), row]);
+  return documents;
 }

@@ -62,6 +62,17 @@ async function draft(associationId: string, manager: Actor, items = ["Call to or
   return { noticeId, itemIds };
 }
 
+/** An Agenda Item with no kind or flags, as the Notices Page carries it (D-076). */
+const PLAIN_ITEM = {
+  kind: "business",
+  closedSessionSubject: null,
+  assessment: null,
+  assessmentNature: null,
+  parcelUseRuleChange: false,
+  ownerPetition: false,
+  conflictDisclosure: null,
+};
+
 async function lastAudit(associationId: string) {
   return (await listAuditEntries(database, associationId)).at(-1);
 }
@@ -176,6 +187,7 @@ describe("publishing on time (D-010, D-081)", () => {
       publishedAt: new Date("2026-11-17T15:00:00Z"),
       publisher: { id: manager.id, name: "Test Manager" },
       authorisingDirector: "Avery Director",
+      emergencyReason: null,
       websiteDeadline: new Date(DEADLINE),
       late: false,
     });
@@ -207,9 +219,9 @@ describe("publishing on time (D-010, D-081)", () => {
         withdrawal: null,
         relatedNoticeId: null,
         agenda: [
-          { position: 1, title: "Call to order", description: null },
-          { position: 2, title: "Pool resurfacing", description: null },
-          { position: 3, title: "Adjournment", description: null },
+          { position: 1, title: "Call to order", description: null, ...PLAIN_ITEM },
+          { position: 2, title: "Pool resurfacing", description: null, ...PLAIN_ITEM },
+          { position: 3, title: "Adjournment", description: null, ...PLAIN_ITEM },
         ],
       },
     ]);

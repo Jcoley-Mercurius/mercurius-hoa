@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { formatInstant } from "@/lib/format";
-import { MEETING_TYPE_NAMES, meetingWhen } from "@/lib/meetings";
+import { meetingName, meetingWhen } from "@/lib/meetings";
 import { getAssociationRecord } from "@/server/associations/queries";
 import { listNotices } from "@/server/notices/queries";
 import { peopleServices } from "@/server/people/runtime";
@@ -53,7 +53,7 @@ export default async function NoticesPage({ params }: Props) {
                 <tr key={notice.id} className="border-b border-border align-top">
                   <th scope="row" className="py-3 pr-4 font-normal">
                     <Link href={`/associations/${associationId}/notices/${notice.id}`} prefetch={false}>
-                      {MEETING_TYPE_NAMES[notice.meetingType]}: {meetingWhen(notice)}
+                      {meetingName(notice)}: {meetingWhen(notice)}
                     </Link>
                   </th>
                   <td className="py-3 pr-4 whitespace-pre-line">{notice.place}</td>

@@ -5,6 +5,12 @@
 
 import type { ColumnType } from "kysely";
 
+export type AgendaItemKind = "business" | "closed_session" | "manager_conflict";
+
+export type AssessmentKind = "regular" | "special";
+
+export type ClosedSessionSubject = "attorney_litigation" | "personnel";
+
 export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   ? ColumnType<S, I | undefined, U>
   : ColumnType<T, T | undefined, T>;
@@ -32,12 +38,29 @@ export type SiteStatusChange = "launched" | "taken_offline";
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface AgendaItem {
+  assessment: AssessmentKind | null;
+  assessmentNature: string | null;
   associationId: string;
+  closedSessionSubject: ClosedSessionSubject | null;
+  conflictDisclosure: string | null;
   createdAt: Timestamp;
   description: string | null;
   id: string;
+  kind: Generated<AgendaItemKind>;
   noticeId: string;
+  parcelUseRuleChange: Generated<boolean>;
+  petitionReceivedOn: string | null;
   position: number | null;
+  title: string;
+}
+
+export interface AgendaItemDocument {
+  agendaItemId: string;
+  associationId: string;
+  attachedAt: Timestamp;
+  fileId: string;
+  id: string;
+  removedAt: Timestamp | null;
   title: string;
 }
 
@@ -131,6 +154,7 @@ export interface Notice {
   associationId: string;
   authorisingDirector: string | null;
   createdAt: Timestamp;
+  emergencyReason: string | null;
   id: string;
   meetingDate: string;
   meetingKind: MeetingKind;
@@ -145,6 +169,7 @@ export interface Notice {
 export interface NoticeVersion {
   associationId: string;
   authorisingDirector: string;
+  emergencyReason: string | null;
   id: string;
   late: boolean;
   meetingDate: string;
@@ -166,9 +191,16 @@ export interface NoticeVersion {
 
 export interface NoticeVersionAgendaItem {
   agendaItemId: string;
+  assessment: AssessmentKind | null;
+  assessmentNature: string | null;
   associationId: string;
+  closedSessionSubject: ClosedSessionSubject | null;
+  conflictDisclosure: string | null;
   description: string | null;
+  kind: Generated<AgendaItemKind>;
   noticeVersionId: string;
+  parcelUseRuleChange: Generated<boolean>;
+  petitionReceivedOn: string | null;
   position: number;
   title: string;
 }
@@ -271,6 +303,7 @@ export interface StoredFile {
 
 export interface DB {
   agendaItem: AgendaItem;
+  agendaItemDocument: AgendaItemDocument;
   association: Association;
   associationBudget: AssociationBudget;
   auditLog: AuditLog;

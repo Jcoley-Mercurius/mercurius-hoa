@@ -4,9 +4,7 @@ import { getAssociationRecord, listAuditEntries } from "@/server/associations/qu
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
 import { createFileStore } from "@/server/files/file-store";
-import { localInstant } from "@/server/clock/calendar";
-import { noticeDeadline } from "@/server/notices/deadline";
-import { getNotice, listNotices } from "@/server/notices/queries";
+import { getNotice, listNotices, workingDeadline } from "@/server/notices/queries";
 import { arrangeNotices, loadPublicNotices, loadPublicPhoto, loadPublicSite } from "@/server/site/public-site";
 import { managedAssociations } from "@/server/people/invitations";
 import { signIn } from "@/server/people/sign-in";
@@ -115,14 +113,12 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       "Adjournment",
     ]);
     // The calculated deadline is R+5 at 6:30 pm: Saturday 21 November, 6:30 pm EST.
-    const due = noticeDeadline({
-      meetingType: "board_meeting",
-      startsAt: localInstant(next!.meetingDate, next!.startTime, next!.timeZone),
-      timeZone: next!.timeZone,
-      settings: next!.settings,
-      publishAt: R,
+    expect(workingDeadline(next!, R)).toEqual({
+      period: "48 hours",
+      websiteDeadline: new Date("2026-11-21T23:30:00.000Z"),
+      late: false,
+      setBy: [],
     });
-    expect(due).toEqual({ websiteDeadline: new Date("2026-11-21T23:30:00.000Z"), late: false });
 
     // Published at R−40, then corrected for a room change at R−38, both on time.
     expect(past?.firstPublishedAt).toEqual(new Date("2026-10-07T18:00:00.000Z"));

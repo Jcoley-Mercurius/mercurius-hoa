@@ -1,5 +1,6 @@
 import { siteStatus } from "@/server/associations/site-status";
 import { localDate, localInstant } from "@/server/clock/calendar";
+import type { AgendaItemMarks } from "@/lib/agenda";
 import type { Database, Tx } from "@/server/db/database";
 import type { MeetingKind, MeetingType } from "@/server/db/schema.generated";
 import type { FileStore, StoredFile } from "@/server/files/file-store";
@@ -95,7 +96,20 @@ async function liveHomepage(tx: Tx, associationId: string) {
 // Notices (D-011, D-075, D-077, D-081)
 // ---------------------------------------------------------------------------
 
-/** One published version of a Notice as the Notices Page shows it. */
+/**
+ * An Agenda Item as the Notices Page shows it: what it says, with its kind and
+ * flags for the statements it prints (D-076). Not a petition's received date.
+ */
+export interface PublicAgendaItem extends AgendaItemMarks {
+  position: number;
+  title: string;
+  description: string | null;
+}
+
+/**
+ * One published version of a Notice as the Notices Page shows it. An emergency
+ * shows as one, but its reason never leaves the Workspace (D-078).
+ */
 export interface PublicNoticeVersion {
   version: number;
   meetingType: MeetingType;
@@ -106,7 +120,7 @@ export interface PublicNoticeVersion {
   remoteJoining: string | null;
   otherInformation: string | null;
   publishedAt: Date;
-  agenda: { position: number; title: string; description: string | null }[];
+  agenda: PublicAgendaItem[];
 }
 
 /**
@@ -164,7 +178,18 @@ function publicVersion({ version, publishedAt, content }: VersionRow): PublicNot
     remoteJoining: content.remoteJoining,
     otherInformation: content.otherInformation,
     publishedAt,
-    agenda: content.agenda.map(({ position, title, description }) => ({ position, title, description })),
+    agenda: content.agenda.map((item) => ({
+      position: item.position,
+      title: item.title,
+      description: item.description,
+      kind: item.kind,
+      closedSessionSubject: item.closedSessionSubject,
+      assessment: item.assessment,
+      assessmentNature: item.assessmentNature,
+      parcelUseRuleChange: item.parcelUseRuleChange,
+      ownerPetition: item.petitionReceivedOn !== null,
+      conflictDisclosure: item.conflictDisclosure,
+    })),
   };
 }
 

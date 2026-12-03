@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { AgendaStatements } from "@/components/agenda-statements";
 import { formatInstant } from "@/lib/format";
-import { listParts, MEETING_TYPE_NAMES, meetingWhen } from "@/lib/meetings";
+import { listParts, MEETING_TYPE_NAMES, meetingName, meetingWhen } from "@/lib/meetings";
 import { localInstant } from "@/server/clock/calendar";
-import { noticeDeadline } from "@/server/notices/deadline";
-import { getNotice, listNotices, type NoticeContent } from "@/server/notices/queries";
+import type { FourteenDayRule } from "@/server/notices/deadline";
+import { getNotice, listNotices, workingDeadline, type NoticeContent } from "@/server/notices/queries";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../session";
 import { AgendaEditor, DiscardChangesForm, MeetingForm, PublishForm, RelatedNoticeForm, WithdrawForm } from "../forms";
@@ -16,7 +17,7 @@ type Props = { params: Promise<{ associationId: string; noticeId: string }> };
 export const metadata: Metadata = { title: "Board Meeting Notice" };
 
 /**
- * One Notice (D-075, D-077, D-081): its calculated deadline, and then by state:
+ * One Notice (D-075 to D-078, D-081): its calculated deadline, and then by state:
  * a draft's details, agenda and Publish; a published Notice's versions, the
  * correction being prepared and Withdraw; a withdrawn Notice's reason.
  */
@@ -37,19 +38,13 @@ export default async function NoticePage({ params }: Props) {
   const title = `${MEETING_TYPE_NAMES[notice.meetingType]} Notice`;
 
   // The working copy's deadline: the one a Publish or correction would be checked against now.
-  const { websiteDeadline, late } = noticeDeadline({
-    meetingType: "board_meeting",
-    startsAt: localInstant(notice.meetingDate, notice.startTime, timeZone),
-    timeZone,
-    settings: notice.settings,
-    publishAt: now,
-  });
+  const { period, websiteDeadline, late, setBy } = workingDeadline(notice, now);
   const correcting = published !== null && withdrawal === null && unpublishedChanges.length > 0;
   const shownDeadline = published && !correcting ? published.websiteDeadline : websiteDeadline;
 
   const noticeLabel = (id: string | null) => {
     const other = notices.find((n) => n.id === id);
-    return other && `${MEETING_TYPE_NAMES[other.meetingType]}: ${meetingWhen(other)}`;
+    return other && `${meetingName(other)}: ${meetingWhen(other)}`;
   };
   const relatedOptions = notices
     .filter((other) => other.id !== noticeId)
@@ -67,6 +62,7 @@ export default async function NoticePage({ params }: Props) {
       <h1 className="mt-4 text-3xl font-semibold">{title}</h1>
       <p className="mt-2 text-xl">{meetingWhen(current ?? notice)}</p>
       <ul aria-label="Status" className="mt-4 flex flex-wrap gap-3">
+        {notice.meetingKind === "emergency" && <Badge>Emergency meeting</Badge>}
         {!published && <Badge>Draft: not on the Public Site</Badge>}
         {notice.firstPublishedAt && <Badge>Published {at(notice.firstPublishedAt)}</Badge>}
         {published && published.version > 1 && <Badge>Corrected {at(published.publishedAt)}</Badge>}
@@ -92,14 +88,34 @@ export default async function NoticePage({ params }: Props) {
       )}
 
       <Section id="deadline" title="Calculated deadline (working reading)">
-        {shownDeadline && <p className="text-xl font-semibold">{at(shownDeadline)}</p>}
-        <p className="mt-2 max-w-prose">
-          48 hours before the meeting starts, counted by clock time in the Association&apos;s time zone. The app works
-          this out as a working reading; confirm it against your bylaws&apos; notice period.
-          {correcting && " A correction is checked against the meeting as corrected, at the time it is published."}
-          {notice.settings.boardMeetingBylawsOwnRule &&
-            " The Association record says the bylaws set their own Board Meeting notice rule."}
-        </p>
+        {period === null ? (
+          <>
+            <p className="text-xl font-semibold">No deadline: emergency meeting</p>
+            <p className="mt-2 max-w-prose">
+              Notice periods apply “except in an emergency” (§ 720.303(2)(c)1), so there is no calculated deadline and
+              no late warning. The reason is kept here and never shown on the Notices Page.
+              {correcting && " A correction is checked against the meeting as corrected, at the time it is published."}
+            </p>
+            {notice.emergencyReason && (
+              <dl className="mt-4 grid max-w-2xl grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+                <dt className="font-semibold">Reason</dt>
+                <dd className="whitespace-pre-line">{notice.emergencyReason}</dd>
+              </dl>
+            )}
+          </>
+        ) : (
+          <>
+            {shownDeadline && <p className="text-xl font-semibold">{at(shownDeadline)}</p>}
+            <p className="mt-2 max-w-prose">
+              {period} before the meeting starts, counted by clock time in the Association&apos;s time zone.
+              {setBy.length > 0 && ` 14 days because the agenda has ${listRules(setBy)} (§ 720.303(2)(c)2, (2)(d)).`}{" "}
+              The app works this out as a working reading; confirm it against your bylaws&apos; notice period.
+              {correcting && " A correction is checked against the meeting as corrected, at the time it is published."}
+              {notice.settings.boardMeetingBylawsOwnRule &&
+                " The Association record says the bylaws set their own Board Meeting notice rule."}
+            </p>
+          </>
+        )}
         {versions
           .filter((version) => version.late && version.websiteDeadline)
           .map((version) => (
@@ -190,11 +206,18 @@ export default async function NoticePage({ params }: Props) {
                 remoteJoining: notice.remoteJoining,
                 otherInformation: notice.otherInformation,
                 authorisingDirector: notice.authorisingDirector,
+                meetingKind: notice.meetingKind,
+                emergencyReason: notice.emergencyReason,
               }}
             />
           </Section>
           <Section id="agenda" title="Agenda">
-            <AgendaEditor associationId={associationId} noticeId={noticeId} items={notice.agenda} />
+            <AgendaEditor
+              associationId={associationId}
+              noticeId={noticeId}
+              meetingDate={notice.meetingDate}
+              items={notice.agenda}
+            />
           </Section>
           <Section id="related" title="Related Notice">
             {relatedOptions.length === 0 ? (
@@ -221,7 +244,7 @@ export default async function NoticePage({ params }: Props) {
               <PublishForm
                 associationId={associationId}
                 noticeId={noticeId}
-                lateDeadline={late ? at(websiteDeadline) : null}
+                lateDeadline={late && websiteDeadline ? at(websiteDeadline) : null}
                 authorisingDirector={notice.authorisingDirector}
                 correction={
                   published
@@ -261,7 +284,9 @@ function PublishedContent({ content, relatedLabel }: { content: NoticeContent; r
     <>
       <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-6 gap-y-2">
         <dt className="font-semibold">Meeting</dt>
-        <dd>{meetingWhen(content)}</dd>
+        <dd>
+          {meetingName(content)}: {meetingWhen(content)}
+        </dd>
         <dt className="font-semibold">Place</dt>
         <dd className="whitespace-pre-line">{content.place}</dd>
         {content.remoteJoining && (
@@ -289,11 +314,24 @@ function PublishedContent({ content, relatedLabel }: { content: NoticeContent; r
           <li key={item.id}>
             <span className="font-semibold">{item.title}</span>
             {item.description && <p className="whitespace-pre-line">{item.description}</p>}
+            <AgendaStatements item={{ ...item, ownerPetition: item.petitionReceivedOn !== null }} />
           </li>
         ))}
       </ol>
     </>
   );
+}
+
+const RULE_NAMES = {
+  special_assessment: "a special assessment",
+  parcel_use_rule_change: "a parcel-use rule change",
+  owner_petition: "an owner petition",
+} as const satisfies Record<FourteenDayRule, string>;
+
+/** "a special assessment and an owner petition" */
+function listRules(rules: FourteenDayRule[]): string {
+  const names = rules.map((rule) => RULE_NAMES[rule]);
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 function Badge({ children }: { children: React.ReactNode }) {

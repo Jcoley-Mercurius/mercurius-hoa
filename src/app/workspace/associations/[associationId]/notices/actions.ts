@@ -3,23 +3,62 @@
 import { refresh, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 
+import type { AgendaItemKind, ClosedSessionSubject } from "@/server/db/schema.generated";
+import { getFileStore } from "@/server/files/runtime";
 import {
   addAgendaItem,
+  attachAgendaDocument,
   createNotice,
   discardNoticeChanges,
   editAgendaItem,
   editNotice,
   moveAgendaItem,
   publishNotice,
+  removeAgendaDocument,
   removeAgendaItem,
   setRelatedNotice,
   withdrawNotice,
+  type AgendaItemDetails,
 } from "@/server/notices/commands";
+import type { BoardMeetingKind } from "@/server/notices/deadline";
 import { peopleServices } from "@/server/people/runtime";
 import { publicNoticesTag } from "@/server/site/public-site";
+import { requireManagerOf } from "../../../session";
 import { attempt, managerActor, typedValues, type FormState } from "../act";
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? "");
+
+/** The kind of meeting and an emergency's reason, from the meeting form (D-078). */
+function meetingKind(form: FormData) {
+  const meetingKind: BoardMeetingKind = text(form, "meetingKind") === "emergency" ? "emergency" : "regular";
+  return { meetingKind, emergencyReason: meetingKind === "emergency" ? text(form, "emergencyReason") : null };
+}
+
+/**
+ * An Agenda Item's fields from its form (D-076). Fields for another kind or an
+ * unticked flag aren't on the form, so they arrive empty; the command checks the rest.
+ */
+function agendaItemDetails(form: FormData): AgendaItemDetails {
+  const assessment = text(form, "assessment");
+  return {
+    title: text(form, "title"),
+    description: text(form, "description"),
+    kind: (text(form, "kind") || "business") as AgendaItemKind,
+    closedSessionSubject: (text(form, "closedSessionSubject") || null) as ClosedSessionSubject | null,
+    assessment: assessment === "regular" || assessment === "special" ? assessment : null,
+    assessmentNature: text(form, "assessmentNature"),
+    parcelUseRuleChange: form.get("parcelUseRuleChange") === "on",
+    petitionReceivedOn: form.get("ownerPetition") === "on" ? text(form, "petitionReceivedOn") : null,
+    conflictDisclosure: text(form, "conflictDisclosure"),
+  };
+}
+
+/** What was typed, without the upload the browser made for it. */
+function typedItem(form: FormData) {
+  const values = typedValues(form);
+  delete values.documentUploadId;
+  return values;
+}
 
 export async function createNoticeAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
   const actor = await managerActor(associationId);
@@ -28,7 +67,12 @@ export async function createNoticeAction(associationId: string, _previous: FormS
     ({ noticeId } = await peopleServices().run(createNotice, actor, {
       associationId,
       meetingType: "board_meeting",
-      details: { meetingDate: text(form, "meetingDate"), startTime: text(form, "startTime"), place: text(form, "place") },
+      details: {
+        meetingDate: text(form, "meetingDate"),
+        startTime: text(form, "startTime"),
+        place: text(form, "place"),
+        ...meetingKind(form),
+      },
     }));
   }, typedValues(form));
   if (refused) return refused;
@@ -54,6 +98,7 @@ export async function saveMeetingAction(
           remoteJoining: text(form, "remoteJoining"),
           otherInformation: text(form, "otherInformation"),
           authorisingDirector: text(form, "authorisingDirector"),
+          ...meetingKind(form),
         },
       }),
     typedValues(form),
@@ -75,10 +120,13 @@ export async function addAgendaItemAction(
       peopleServices().run(addAgendaItem, actor, {
         associationId,
         noticeId,
-        title: text(form, "title"),
-        description: text(form, "description"),
+        ...agendaItemDetails(form),
+        // A Manager conflict item is added with its first document (§ 468.4335(3)).
+        documents: form.get("documentUploadId")
+          ? [{ uploadId: text(form, "documentUploadId"), title: text(form, "documentTitle") }]
+          : [],
       }),
-    typedValues(form),
+    typedItem(form),
   );
   if (refused) return refused;
   refresh();
@@ -95,13 +143,7 @@ export async function editAgendaItemAction(
   const actor = await managerActor(associationId);
   const refused = await attempt(
     () =>
-      peopleServices().run(editAgendaItem, actor, {
-        associationId,
-        noticeId,
-        agendaItemId,
-        title: text(form, "title"),
-        description: text(form, "description"),
-      }),
+      peopleServices().run(editAgendaItem, actor, { associationId, noticeId, agendaItemId, ...agendaItemDetails(form) }),
     typedValues(form),
   );
   if (refused) return refused;
@@ -128,6 +170,51 @@ export async function arrangeAgendaItemAction(
   if (refused) return refused;
   refresh();
   return { problem: null };
+}
+
+/** A one-time address for the browser to upload an Agenda Item's document to, before a command keeps it. */
+export async function beginAgendaDocumentUploadAction(associationId: string): Promise<{ uploadId: string; url: string }> {
+  await requireManagerOf(associationId);
+  return getFileStore().beginUpload(associationId);
+}
+
+export async function attachAgendaDocumentAction(
+  associationId: string,
+  noticeId: string,
+  agendaItemId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () =>
+      peopleServices().run(attachAgendaDocument, actor, {
+        associationId,
+        noticeId,
+        agendaItemId,
+        uploadId: text(form, "documentUploadId"),
+        title: text(form, "documentTitle"),
+      }),
+    typedItem(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Document attached." };
+}
+
+export async function removeAgendaDocumentAction(
+  associationId: string,
+  noticeId: string,
+  agendaItemId: string,
+  documentId: string,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(() =>
+    peopleServices().run(removeAgendaDocument, actor, { associationId, noticeId, agendaItemId, documentId }),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Document removed." };
 }
 
 export async function setRelatedNoticeAction(

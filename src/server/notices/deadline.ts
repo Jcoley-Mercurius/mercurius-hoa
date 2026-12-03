@@ -7,12 +7,35 @@ import { addDays } from "@/server/clock/calendar";
  * Every deadline is a working reading that the Manager confirms against their
  * bylaws (L-19). Periods are counted back from the meeting's start time, by clock
  * time, in the Association's time zone, never as whole days (L-23, an
- * interpretation awaiting counsel). Later tickets add agenda flags, Members'
- * Meetings, adjourned and emergency meetings.
+ * interpretation awaiting counsel).
+ *
+ * A Board Meeting's period is 48 hours, or 14 days when any Agenda Item carries a
+ * flag that needs it: the strictest flag wins, so the Manager never picks a
+ * "14-day meeting" (D-076). An emergency has no deadline (D-078). Members'
+ * Meetings and adjourned meetings arrive with their own ticket.
  */
 
 /** Members' Meetings arrive with their own ticket. */
 export type NoticeMeetingType = "board_meeting";
+
+/** Only a Board Meeting can be an emergency (D-078). */
+export type BoardMeetingKind = "regular" | "emergency";
+
+/**
+ * The flags on one Agenda Item that bear on the deadline (D-076). An owner
+ * petition is flagged by the date it was received.
+ */
+export interface AgendaFlags {
+  /** Assessments to be considered (§ 720.303(2)(c)2): regular or special. */
+  assessment: "regular" | "special" | null;
+  /** An amendment to rules regarding parcel use (§ 720.303(2)(c)2). */
+  parcelUseRuleChange: boolean;
+  /** When the owners' petition was received (§ 720.303(2)(d)), YYYY-MM-DD, or null. */
+  petitionReceivedOn: string | null;
+}
+
+/** Why a Notice needs 14 days, in the order the Workspace names them. */
+export type FourteenDayRule = "special_assessment" | "parcel_use_rule_change" | "owner_petition";
 
 /** The Association's notice settings (D-069, D-079). */
 export interface NoticeSettings {
@@ -28,6 +51,9 @@ export interface NoticeSettings {
 
 export interface NoticeDeadlineInput {
   meetingType: NoticeMeetingType;
+  meetingKind: BoardMeetingKind;
+  /** The flags of every Agenda Item on the Notice. */
+  agenda: readonly AgendaFlags[];
   /** The instant the meeting starts. */
   startsAt: Date;
   /** The Association's time zone (D-069). */
@@ -37,20 +63,64 @@ export interface NoticeDeadlineInput {
   publishAt: Date;
 }
 
-export interface NoticeDeadline {
-  /** The last moment the Notice can go on the website on time. */
-  websiteDeadline: Date;
-  /** Whether publishing at `publishAt` misses it. Late is a warning, never a refusal (D-025). */
-  late: boolean;
-}
+export type NoticeDeadline =
+  | {
+      period: "48 hours" | "14 days";
+      /** The last moment the Notice can go on the website on time. */
+      websiteDeadline: Date;
+      /** Whether publishing at `publishAt` misses it. Late is a warning, never a refusal (D-025). */
+      late: boolean;
+      /** The rules that make it 14 days, each once; empty for 48 hours. */
+      setBy: FourteenDayRule[];
+    }
+  /** An emergency: no deadline and no late warning (D-078). */
+  | { period: null; websiteDeadline: null; late: false; setBy: [] };
 
-/** "Posted … at least 48 hours in advance of a meeting" (§ 720.303(2)(c)1). */
+/** "Posted … at least 48 hours in advance of a meeting, except in an emergency" (§ 720.303(2)(c)1). */
 export const BOARD_MEETING_NOTICE_HOURS = 48;
 
+/** "Not less than 14 days before the meeting" (§ 720.303(2)(c)2), also for a petition item ((2)(d)). */
+export const FLAGGED_NOTICE_DAYS = 14;
+
+/** A petitioned item goes on an agenda "within 60 days of receipt" (§ 720.303(2)(d)). */
+export const PETITION_PLACE_BY_DAYS = 60;
+
 export function noticeDeadline(input: NoticeDeadlineInput): NoticeDeadline {
-  const websiteDeadline = hoursBefore(input.startsAt, BOARD_MEETING_NOTICE_HOURS, input.timeZone);
-  // Exactly at the deadline is exactly 48 hours ahead, which is on time.
-  return { websiteDeadline, late: input.publishAt.getTime() > websiteDeadline.getTime() };
+  if (input.meetingKind === "emergency") return { period: null, websiteDeadline: null, late: false, setBy: [] };
+
+  const setBy = fourteenDayRules(input.agenda);
+  const hours = setBy.length > 0 ? FLAGGED_NOTICE_DAYS * 24 : BOARD_MEETING_NOTICE_HOURS;
+  const websiteDeadline = hoursBefore(input.startsAt, hours, input.timeZone);
+  return {
+    period: setBy.length > 0 ? "14 days" : "48 hours",
+    websiteDeadline,
+    // Exactly at the deadline is exactly the full period ahead, which is on time.
+    late: input.publishAt.getTime() > websiteDeadline.getTime(),
+    setBy,
+  };
+}
+
+/**
+ * A nonemergency special assessment, a parcel-use rule change or a petitioned
+ * item needs 14 days. A regular assessment needs only its statement on the
+ * Notice (§ 720.303(2)(c)2).
+ */
+function fourteenDayRules(agenda: readonly AgendaFlags[]): FourteenDayRule[] {
+  const rules: FourteenDayRule[] = [];
+  if (agenda.some((item) => item.assessment === "special")) rules.push("special_assessment");
+  if (agenda.some((item) => item.parcelUseRuleChange)) rules.push("parcel_use_rule_change");
+  if (agenda.some((item) => item.petitionReceivedOn !== null)) rules.push("owner_petition");
+  return rules;
+}
+
+/**
+ * The last date a petitioned item can be placed on an agenda: 60 days after the
+ * petition was received, counted as calendar dates.
+ */
+export function petitionPlaceBy(receivedOn: string): string {
+  const date = new Date(`${receivedOn}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + PETITION_PLACE_BY_DAYS);
+  return date.toISOString().slice(0, 10);
 }
 
 /**
