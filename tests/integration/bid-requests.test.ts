@@ -267,6 +267,8 @@ describe("Candidates (D-021, D-043, D-110)", () => {
         phone: "(239) 555-0171",
         outcome: "awaiting",
         notConsidered: null,
+        // No Bid until one is recorded (ticket 08).
+        bid: null,
       },
       expect.objectContaining({ source: "incumbent", businessName: "Gulfline Grounds LLC", contactName: null, outcome: "awaiting" }),
     ]);

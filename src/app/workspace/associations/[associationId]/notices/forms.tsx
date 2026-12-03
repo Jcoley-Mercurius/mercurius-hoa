@@ -9,6 +9,7 @@ import type { AgendaItemKind, ClosedSessionSubject } from "@/server/db/schema.ge
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import { petitionPlaceBy } from "@/server/notices/deadline";
 import type { FormState } from "../act";
+import { withUploadedFile } from "../upload-file";
 import { EMPTY, typed, useRoundedAction } from "../rounded-action";
 import {
   addAgendaItemAction,
@@ -221,37 +222,22 @@ const ITEM_TITLE_HINT =
 
 const DOCUMENT_HINT = `A PDF of at most ${MAX_FILE_BYTES / (1024 * 1024)} MB. Documents stay in the Workspace for now.`;
 
-/**
- * Uploads the chosen document to a one-time address, then hands its upload id to
- * the action in place of the file. Returns a problem if the upload fails.
- */
-async function withUploadedDocument(
+/** Uploads the chosen document to a one-time address, then hands its upload id to the action. */
+function withUploadedDocument(
   associationId: string,
   form: FormData,
   action: (form: FormData) => Promise<FormState>,
 ): Promise<FormState> {
-  const file = form.get("documentFile");
-  form.delete("documentFile");
-  if (file instanceof File && file.size > 0) {
-    if (file.size > MAX_FILE_BYTES) {
-      return { problem: `The document must be at most ${MAX_FILE_BYTES / (1024 * 1024)} MB.`, values: valuesOf(form) };
-    }
-    const upload = await beginAgendaDocumentUploadAction(associationId);
-    const response = await fetch(upload.url, {
-      method: "PUT",
-      headers: { "Content-Type": file.type || "application/octet-stream" },
-      body: file,
-    }).catch(() => null);
-    if (!response?.ok) {
-      return { problem: "The document didn't upload. Check your connection and try again.", values: valuesOf(form) };
-    }
-    form.set("documentUploadId", upload.uploadId);
-  }
-  return action(form);
-}
-
-function valuesOf(form: FormData): Record<string, string> {
-  return Object.fromEntries([...form.entries()].map(([key, value]) => [key, String(value)]));
+  return withUploadedFile(
+    form,
+    {
+      fileField: "documentFile",
+      uploadField: "documentUploadId",
+      what: "The document",
+      begin: () => beginAgendaDocumentUploadAction(associationId),
+    },
+    action,
+  );
 }
 
 /** A document's title and file, for a conflict item's first contract or any later attachment. */

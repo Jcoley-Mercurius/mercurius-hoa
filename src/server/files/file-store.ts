@@ -13,7 +13,13 @@ import { supabaseObjectStorage, type ObjectStorage } from "./object-storage";
  *      records under a new key, and records it in the same transaction as the
  *      change that uses it.
  *
- * Nothing here deletes a kept file, and a kept file is never overwritten.
+ * Nothing here deletes a kept file, and a kept file is never overwritten; the
+ * records bucket itself refuses a delete (the records_keep_every_file trigger).
+ *
+ * The virus scanner is an adapter, asked about every file before it leaves
+ * quarantine. The first release has none: NO_SCANNER passes every file unscanned,
+ * a recorded risk, and a ClamAV service is a gate before the first live
+ * Association (D-123).
  */
 
 export { MAX_FILE_BYTES } from "./file-types";
@@ -41,6 +47,19 @@ export class FileRefused extends Error {
   }
 }
 
+/** What a virus scanner says about a file's bytes. */
+export type ScanResult = { verdict: "clean" } | { verdict: "not_scanned" } | { verdict: "infected"; threat: string };
+
+/** The scanner seam (D-132): a ClamAV service later, a fake in tests. */
+export interface FileScanner {
+  scan(bytes: Uint8Array): Promise<ScanResult>;
+}
+
+/** The first release's scanner: none. Every file is kept unscanned (a recorded risk, D-123). */
+export const NO_SCANNER: FileScanner = {
+  scan: () => Promise.resolve({ verdict: "not_scanned" }),
+};
+
 export interface KeepRequest {
   associationId: string;
   uploadId: string;
@@ -62,7 +81,10 @@ export interface FileStore {
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
-export function createFileStore(storage: ObjectStorage = supabaseObjectStorage()): FileStore {
+export function createFileStore(
+  storage: ObjectStorage = supabaseObjectStorage(),
+  scanner: FileScanner = NO_SCANNER,
+): FileStore {
   return {
     async beginUpload(associationId) {
       // The quarantine key names the Association, so an upload can only ever be
@@ -86,6 +108,11 @@ export function createFileStore(storage: ObjectStorage = supabaseObjectStorage()
       }
       const type = detectFileType(bytes);
       if (!type || !types.includes(type)) throw new FileRefused(`The file must be ${describeTypes(types)}.`);
+      // A file the scanner refuses stays in quarantine and is never kept.
+      const scan = await scanner.scan(bytes);
+      if (scan.verdict === "infected") {
+        throw new FileRefused("The virus check found a problem in this file, so it wasn't kept. Ask the sender for a clean copy.");
+      }
 
       const file: StoredFile = {
         id: randomUUID(),

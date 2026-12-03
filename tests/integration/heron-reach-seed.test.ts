@@ -1,7 +1,9 @@
+import { readFile } from "node:fs/promises";
+
 import { afterAll, describe, expect, it } from "vitest";
 
 import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
-import { getBidRequest, listBidRequests } from "@/server/bid-requests/queries";
+import { getBidRequest, getCandidateBids, listBidRequests } from "@/server/bid-requests/queries";
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
 import { createFileStore } from "@/server/files/file-store";
@@ -12,8 +14,10 @@ import { signIn } from "@/server/people/sign-in";
 import {
   DANA_WHITFIELD,
   DANA_WHITFIELD_EMAIL,
+  GULFLINE_BID_FILE,
   HERON_REACH,
   LANDSCAPE_BID_REQUEST,
+  LANDSCAPE_SCOPE_DOCUMENT,
   MARJORIE_KEANE,
   MORGAN_REYES,
   PAST_BOARD_MEETING_CORRECTED_PLACE,
@@ -193,7 +197,7 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     expect(landscape?.candidates.map((c) => [c.businessName, c.source, c.outcome, c.notConsidered])).toEqual([
       ["Caloosa Turf & Tree Co.", "manager", "awaiting", null],
       ["Big Cypress Grounds", "manager", "awaiting", null],
-      ["Gulfline Grounds LLC", "incumbent", "awaiting", null],
+      ["Gulfline Grounds LLC", "incumbent", "bid_received", null],
     ]);
     // Every fictional address is at example.com (D-151).
     expect(landscape?.candidates.every((c) => c.email?.endsWith(".example.com"))).toBe(true);
@@ -201,10 +205,63 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     const audit = (await listAuditEntries(database, associationId)).filter((e) => e.command.startsWith("bid_request."));
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       ["bid_request.open", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
+      ["bid_request.attach_scope_document", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
       ["bid_request.add_candidate", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
       ["bid_request.add_candidate", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
       ["bid_request.add_candidate", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
+      // R−12: Wednesday 4 November 2026, 2:00 pm EST.
+      ["bid_request.record_bid", DANA_WHITFIELD.name, "2026-11-04T19:00:00.000Z"],
     ]);
+  });
+
+  it("attaches the scope document and records Gulfline's “same price as last year” Bid at R−12 (D-155)", async () => {
+    const subdomain = uniqueSubdomain("heronreach");
+    const files = createFileStore();
+    const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain, files });
+    const [summary] = await listBidRequests(database, associationId);
+    const landscape = (await getBidRequest(database, associationId, summary!.id, R))!;
+
+    // The scope document, a watermarked fictional PDF (D-154).
+    expect(landscape.scopeDocuments.map((d) => d.title)).toEqual([LANDSCAPE_SCOPE_DOCUMENT.title]);
+    const scope = await database.inAssociation(associationId, (tx) => files.read(tx, landscape.scopeDocuments[0]!.fileId));
+    expect(Buffer.from(scope!.bytes).equals(await readFile(LANDSCAPE_SCOPE_DOCUMENT.file))).toBe(true);
+
+    const gulfline = landscape.candidates.find((c) => c.businessName === "Gulfline Grounds LLC")!;
+    const { versions } = (await getCandidateBids(database, associationId, landscape.id, gulfline.id))!;
+    expect(versions).toHaveLength(1);
+    expect(versions[0]).toMatchObject({
+      version: 1,
+      recordedAt: new Date("2026-11-04T19:00:00.000Z"),
+      enteredBy: { kind: "manager", name: DANA_WHITFIELD.name },
+      receivedOn: "2026-11-04", // R−12, before the R−1 due date
+      channel: "email",
+      amountCents: 58_800_00,
+      priceBasis: "per_year",
+      annualEquivalentCents: 58_800_00,
+      termMonths: 12,
+      startOn: "2027-01-16", // the desired start, R+61
+      thirtyDayCancellation: "yes",
+      generalLiability: "on_file",
+      workersComp: "on_file",
+      priceTerms: "Same price as last year. Billed monthly at $4,900.",
+      late: false,
+      possibleDuplicateOf: null,
+    });
+    // Every Scope Line included, but irrigation repairs at extra cost.
+    expect(versions[0]!.marks.map((m) => [m.mark, m.note])).toEqual([
+      ["included", null],
+      ["included", null],
+      ["included", null],
+      ["included", null],
+      ["included", null],
+      ["extra_cost", "$65/hr"],
+      ["included", null],
+      ["included", null],
+    ]);
+    // The original file is the seed's watermarked PDF.
+    const original = await database.inAssociation(associationId, (tx) => files.read(tx, versions[0]!.fileId));
+    expect(original?.file.contentType).toBe("application/pdf");
+    expect(Buffer.from(original!.bytes).equals(await readFile(GULFLINE_BID_FILE))).toBe(true);
   });
 
   it("makes Dana Whitfield the Manager actor, who can't sign in", async () => {

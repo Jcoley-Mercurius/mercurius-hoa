@@ -1,10 +1,16 @@
 import { formatDollars } from "@/lib/money";
 import type { CompetitiveBidsFigure } from "@/server/bid-requests/competitive-bids";
 import type {
+  BidChannel,
   BidRequestState,
+  BidStatement,
   CandidateOutcome,
   CandidateSource,
   CompetitiveBidsAnswer,
+  GeneralLiabilityCover,
+  PriceBasis,
+  ScopeLineMark,
+  WorkersCompCover,
 } from "@/server/db/schema.generated";
 
 /** How the Workspace names a Bid Request's states and a Candidate's facts. Pure. */
@@ -55,4 +61,73 @@ export function describeCompetitiveBidsFigure(figure: CompetitiveBidsFigure): st
     "competitive Bids (§ 720.3055(1)). Whether that is measured per year or over the whole contract is an open " +
     "legal question, so the answer is yours; the app never checks it."
   );
+}
+
+// ---------------------------------------------------------------------------
+// The Bid form's choices (D-052)
+// ---------------------------------------------------------------------------
+
+const options = <T extends string>(names: Record<T, string>) =>
+  (Object.entries(names) as [T, string][]).map(([value, label]) => ({ value, label }));
+
+export const BID_CHANNEL_NAMES: Record<BidChannel, string> = {
+  email: "E-mail",
+  paper: "Paper",
+  other: "Other",
+};
+export const BID_CHANNELS = options(BID_CHANNEL_NAMES);
+
+export const PRICE_BASIS_NAMES: Record<PriceBasis, string> = {
+  per_year: "Per year",
+  per_month: "Per month",
+  one_time: "One-time",
+  unit_rates: "Unit rates only",
+};
+export const PRICE_BASES = options(PRICE_BASIS_NAMES);
+
+export const BID_STATEMENT_NAMES: Record<BidStatement, string> = {
+  yes: "Yes",
+  no: "No",
+  not_stated: "Not stated",
+};
+export const BID_STATEMENTS = options(BID_STATEMENT_NAMES);
+
+export const GENERAL_LIABILITY_NAMES: Record<GeneralLiabilityCover, string> = {
+  on_file: "Certificate on file",
+  not_provided: "Not provided",
+};
+export const GENERAL_LIABILITY_COVERS = options(GENERAL_LIABILITY_NAMES);
+
+export const WORKERS_COMP_NAMES: Record<WorkersCompCover, string> = {
+  on_file: "Certificate on file",
+  exemption_on_file: "Exemption on file",
+  not_provided: "Not provided",
+};
+export const WORKERS_COMP_COVERS = options(WORKERS_COMP_NAMES);
+
+/** Not stated is the default, and is never read as excluded. */
+export const SCOPE_LINE_MARK_NAMES: Record<ScopeLineMark, string> = {
+  included: "Included",
+  excluded: "Excluded",
+  extra_cost: "Extra cost",
+  not_stated: "Not stated",
+};
+export const SCOPE_LINE_MARKS = options(SCOPE_LINE_MARK_NAMES);
+
+const BASIS_SUFFIX: Record<PriceBasis, string> = {
+  per_year: " per year",
+  per_month: " per month",
+  one_time: " one-time",
+  unit_rates: " in unit rates",
+};
+
+/** "$58,800 per year", or "Unit rates only" when no amount is named. */
+export function describeAmount(amountCents: number | null, basis: PriceBasis): string {
+  if (amountCents === null) return PRICE_BASIS_NAMES.unit_rates;
+  return `${formatDollars(amountCents)}${BASIS_SUFFIX[basis]}`;
+}
+
+/** The annual equivalent as shown, or why there is none. */
+export function describeAnnualEquivalent(annualCents: number | null): string {
+  return annualCents === null ? "None for a one-time price or unit rates" : formatDollars(annualCents);
 }

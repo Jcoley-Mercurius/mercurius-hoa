@@ -17,6 +17,7 @@ import { createCommandRunner, type Actor } from "@/server/commands/command";
 import type { Database } from "@/server/db/database";
 import { createFileStore, type FileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
+import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/server/bid-requests/bids";
 import { addCandidate, openBidRequest } from "@/server/bid-requests/commands";
 import { addAgendaItem, createNotice, editNotice, publishNotice } from "@/server/notices/commands";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
@@ -28,7 +29,8 @@ import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/s
  * in US Eastern time; the fiscal year is the calendar year.
  *
  * Later tickets extend it with the Roster, documents, Contracts, the landscape
- * Bid Request's Referrals and Bids, and the past Members' Meeting (D-153 to D-155).
+ * Bid Request's Referrals and other Bids, and the past Members' Meeting (D-153 to
+ * D-155).
  */
 
 export const HERON_REACH_TIME_ZONE = "America/New_York";
@@ -96,12 +98,16 @@ export const HERON_REACH_TIMELINE = {
   pastBoardMeetingCorrected: -38,
   pastBoardMeeting: -35,
   landscapeOpened: -30,
+  /** Gulfline e-mails its "same price as last year" Bid, and Dana records it that day (D-155). */
+  gulflineBidRecorded: -12,
   landscapeBidsDue: -1,
   nextBoardMeetingDrafted: -2,
   nextBoardMeeting: 7,
   /** Gulfline's landscape Contract ends (D-154); the new one is wanted the day after. */
   gulflineContractEnds: 60,
   landscapeDesiredStart: 61,
+  /** Gulfline's insurance certificates renew in the spring. */
+  gulflineInsuranceExpires: 150,
 } as const;
 
 /** Where and when the Board meets (D-155). */
@@ -167,6 +173,34 @@ export const LANDSCAPE_BID_REQUEST = {
     "Debris removal",
   ],
   competitiveBidsRequired: "yes",
+} as const;
+
+/** The scope document Dana attaches when she opens it (D-042): a short watermarked fictional PDF (D-154). */
+export const LANDSCAPE_SCOPE_DOCUMENT = {
+  title: "Landscape maintenance scope of work",
+  file: new URL("./files/landscape-scope-of-work.pdf", import.meta.url),
+} as const;
+
+/**
+ * Gulfline's "same price as last year" Bid, e-mailed and recorded at R−12 (D-155):
+ * $58,800 a year billed monthly, 12 months, the Board may cancel on 30 days'
+ * notice, and every Scope Line included but irrigation repairs at $65 an hour.
+ */
+export const GULFLINE_BID_FILE = new URL("./files/gulfline-landscape-bid.pdf", import.meta.url);
+export const GULFLINE_BID_EXTRA_COST = { scopeLine: "Irrigation repairs", note: "$65/hr" } as const;
+export const GULFLINE_BID = {
+  channel: "email",
+  amountCents: 58_800_00,
+  priceBasis: "per_year",
+  termMonths: 12,
+  thirtyDayCancellation: "yes",
+  generalLiability: "on_file",
+  workersComp: "on_file",
+  priceTerms: "Same price as last year. Billed monthly at $4,900.",
+  beyondScope: null,
+  otherExclusions: null,
+  licencesStated: null,
+  managerNote: null,
 } as const;
 
 /** The Candidates Dana adds when she opens it (D-155). Referred ones come with the Referral side. */
@@ -301,7 +335,7 @@ export async function seedHeronReach({
   // (D-155). Re-bidding from Gulfline's Contract comes with Contracts (ticket 22).
   at(HERON_REACH_TIMELINE.landscapeOpened);
   const desiredStart = calendarDay(HERON_REACH_TIMELINE.landscapeDesiredStart);
-  const { bidRequestId } = await run(openBidRequest, DANA_WHITFIELD, {
+  const { bidRequestId, scopeLineIds } = await run(openBidRequest, DANA_WHITFIELD, {
     associationId,
     title: LANDSCAPE_BID_REQUEST.title(Number(desiredStart.slice(0, 4))),
     scope: LANDSCAPE_BID_REQUEST.scope,
@@ -311,9 +345,41 @@ export async function seedHeronReach({
     incumbentContractEndsOn: calendarDay(HERON_REACH_TIMELINE.gulflineContractEnds),
     competitiveBidsRequired: LANDSCAPE_BID_REQUEST.competitiveBidsRequired,
   });
+  const scopeDocument = await files.beginUpload(associationId);
+  await putUpload(scopeDocument.url, await readFile(LANDSCAPE_SCOPE_DOCUMENT.file), "application/pdf");
+  await run(attachScopeDocument, DANA_WHITFIELD, {
+    associationId,
+    bidRequestId,
+    uploadId: scopeDocument.uploadId,
+    title: LANDSCAPE_SCOPE_DOCUMENT.title,
+  });
+  const candidateIds = new Map<string, string>();
   for (const candidate of LANDSCAPE_CANDIDATES) {
-    await run(addCandidate, DANA_WHITFIELD, { associationId, bidRequestId, ...candidate });
+    const { candidateId } = await run(addCandidate, DANA_WHITFIELD, { associationId, bidRequestId, ...candidate });
+    candidateIds.set(candidate.businessName, candidateId);
   }
+
+  // Gulfline's Bid, e-mailed and recorded the same day, with its original PDF.
+  at(HERON_REACH_TIMELINE.gulflineBidRecorded);
+  const gulflineBid = await files.beginUpload(associationId);
+  await putUpload(gulflineBid.url, await readFile(GULFLINE_BID_FILE), "application/pdf");
+  await run(recordBid, DANA_WHITFIELD, {
+    associationId,
+    bidRequestId,
+    candidateId: candidateIds.get("Gulfline Grounds LLC")!,
+    uploadId: gulflineBid.uploadId,
+    ...GULFLINE_BID,
+    receivedOn: calendarDay(HERON_REACH_TIMELINE.gulflineBidRecorded),
+    startOn: desiredStart,
+    generalLiabilityExpiresOn: calendarDay(HERON_REACH_TIMELINE.gulflineInsuranceExpires),
+    workersCompExpiresOn: calendarDay(HERON_REACH_TIMELINE.gulflineInsuranceExpires),
+    scopeLines: LANDSCAPE_BID_REQUEST.scopeLines.map(
+      (description, index): ScopeLineMarkInput =>
+        description === GULFLINE_BID_EXTRA_COST.scopeLine
+          ? { scopeLineId: scopeLineIds[index]!, mark: "extra_cost", note: GULFLINE_BID_EXTRA_COST.note }
+          : { scopeLineId: scopeLineIds[index]!, mark: "included" },
+    ),
+  });
 
   // The next Board Meeting, a draft waiting to be published (N1).
   at(HERON_REACH_TIMELINE.nextBoardMeetingDrafted);
