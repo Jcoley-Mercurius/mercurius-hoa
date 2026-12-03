@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
-import { getBidRequest, getCandidateBids, listBidRequests } from "@/server/bid-requests/queries";
+import { getBidComparison, getBidRequest, getCandidateBids, listBidRequests } from "@/server/bid-requests/queries";
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
 import { createFileStore } from "@/server/files/file-store";
@@ -12,6 +12,7 @@ import { arrangeNotices, loadPublicNotices, loadPublicPhoto, loadPublicSite } fr
 import { managedAssociations } from "@/server/people/invitations";
 import { signIn } from "@/server/people/sign-in";
 import {
+  DANA_GULFLINE_NOTE,
   DANA_WHITFIELD,
   DANA_WHITFIELD_EMAIL,
   GULFLINE_BID_FILE,
@@ -211,6 +212,7 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       ["bid_request.add_candidate", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
       // R−12: Wednesday 4 November 2026, 2:00 pm EST.
       ["bid_request.record_bid", DANA_WHITFIELD.name, "2026-11-04T19:00:00.000Z"],
+      ["bid_request.write_note", DANA_WHITFIELD.name, "2026-11-04T19:00:00.000Z"],
     ]);
   });
 
@@ -262,6 +264,25 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     const original = await database.inAssociation(associationId, (tx) => files.read(tx, versions[0]!.fileId));
     expect(original?.file.contentType).toBe("application/pdf");
     expect(Buffer.from(original!.bytes).equals(await readFile(GULFLINE_BID_FILE))).toBe(true);
+  });
+
+  it("has Dana's note on Gulfline's Bid in the Bid Comparison, and leaves the overall note to the presenter (D-053)", async () => {
+    const subdomain = uniqueSubdomain("heronreach");
+    const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
+    const [summary] = await listBidRequests(database, associationId);
+    const { comparison } = (await getBidComparison(database, associationId, summary!.id, R))!;
+
+    expect(comparison.stamp).toBe("Bidding open as of November 16, 2026");
+    expect(comparison.vendors.map((v) => [v.businessName, v.source])).toEqual([["Gulfline Grounds LLC", "Incumbent"]]);
+    expect(comparison.summaryRows.find((row) => row.key === "managerNote")!.cells).toEqual([
+      { lines: [DANA_GULFLINE_NOTE], flags: [], writtenBy: DANA_WHITFIELD.name },
+    ]);
+    expect(comparison.overallNote).toBeNull();
+    // Caloosa's e-mailed Bid is left for the presenter to record (D-155).
+    expect(comparison.withoutBids.map((c) => [c.businessName, c.response])).toEqual([
+      ["Big Cypress Grounds", "Awaiting"],
+      ["Caloosa Turf & Tree Co.", "Awaiting"],
+    ]);
   });
 
   it("makes Dana Whitfield the Manager actor, who can't sign in", async () => {

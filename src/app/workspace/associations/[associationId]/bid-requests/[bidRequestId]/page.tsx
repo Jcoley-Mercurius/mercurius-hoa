@@ -45,6 +45,12 @@ export default async function BidRequestPage({ params }: Props) {
         <strong>{BID_REQUEST_STATE_NAMES[request.state]}</strong>, opened{" "}
         {formatInstant(request.createdAt, request.timeZone)}
       </p>
+      <p className="mt-4">
+        <Link href={`/associations/${associationId}/bid-requests/${request.id}/comparison`} prefetch={false}>
+          Bid Comparison
+        </Link>
+        : the Bids side by side for the Board, with your notes.
+      </p>
 
       <section aria-labelledby="details-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="details-heading" className="mb-4 text-2xl font-semibold">

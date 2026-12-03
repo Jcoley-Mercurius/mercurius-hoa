@@ -19,6 +19,7 @@ import { createFileStore, type FileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
 import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/server/bid-requests/bids";
 import { addCandidate, openBidRequest } from "@/server/bid-requests/commands";
+import { writeComparisonNote } from "@/server/bid-requests/notes";
 import { addAgendaItem, createNotice, editNotice, publishNotice } from "@/server/notices/commands";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
 
@@ -200,8 +201,15 @@ export const GULFLINE_BID = {
   beyondScope: null,
   otherExclusions: null,
   licencesStated: null,
-  managerNote: null,
 } as const;
+
+/**
+ * Dana's note on Gulfline's Bid, written when she records it (D-053). The overall
+ * note is left empty for the presenter to write.
+ */
+export const DANA_GULFLINE_NOTE =
+  "Incumbent since 2023, with few owner complaints this year. Irrigation repairs are billed on top at $65/hr, " +
+  "as they are now.";
 
 /** The Candidates Dana adds when she opens it (D-155). Referred ones come with the Referral side. */
 export const LANDSCAPE_CANDIDATES = [
@@ -379,6 +387,12 @@ export async function seedHeronReach({
           ? { scopeLineId: scopeLineIds[index]!, mark: "extra_cost", note: GULFLINE_BID_EXTRA_COST.note }
           : { scopeLineId: scopeLineIds[index]!, mark: "included" },
     ),
+  });
+  await run(writeComparisonNote, DANA_WHITFIELD, {
+    associationId,
+    bidRequestId,
+    candidateId: candidateIds.get("Gulfline Grounds LLC")!,
+    note: DANA_GULFLINE_NOTE,
   });
 
   // The next Board Meeting, a draft waiting to be published (N1).

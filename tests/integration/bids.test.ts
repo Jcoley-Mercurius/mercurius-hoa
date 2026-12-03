@@ -81,7 +81,6 @@ function gulfline(scopeLineIds: string[]): Omit<BidForm, "uploadId"> {
     beyondScope: null,
     otherExclusions: "Storm clean-up after a named storm.",
     licencesStated: "Lee County landscape contractor licence",
-    managerNote: "Incumbent; no change from the current Contract.",
   };
 }
 
@@ -162,7 +161,6 @@ describe("recording a Bid with its original file", () => {
         beyondScope: null,
         otherExclusions: "Storm clean-up after a named storm.",
         licencesStated: "Lee County landscape contractor licence",
-        managerNote: "Incumbent; no change from the current Contract.",
         late: false,
         possibleDuplicateOf: null,
         marks: [

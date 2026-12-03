@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 
 import { parseDollars } from "@/lib/money";
 import { attachScopeDocument, recordBid, type BidForm } from "@/server/bid-requests/bids";
+import { writeComparisonNote } from "@/server/bid-requests/notes";
 import {
   addCandidate,
   addScopeLine,
@@ -294,7 +295,6 @@ export async function recordBidAction(
     beyondScope: text(form, "beyondScope"),
     otherExclusions: text(form, "otherExclusions"),
     licencesStated: text(form, "licencesStated"),
-    managerNote: text(form, "managerNote"),
     reason: text(form, "reason"),
   };
   let version = 0;
@@ -304,4 +304,27 @@ export async function recordBidAction(
   if (refused) return refused;
   refresh();
   return { problem: null, saved: version > 1 ? `Version ${version} recorded. Every earlier version is kept.` : "Bid recorded." };
+}
+
+// ---------------------------------------------------------------------------
+// The Manager's notes on the Bid Comparison (D-053)
+// ---------------------------------------------------------------------------
+
+/** Writes, changes or clears the note on one Candidate's Bid, or the overall note when candidateId is null. */
+export async function writeComparisonNoteAction(
+  associationId: string,
+  bidRequestId: string,
+  candidateId: string | null,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const note = text(form, "note");
+  const refused = await attempt(
+    () => peopleServices().run(writeComparisonNote, actor, { associationId, bidRequestId, candidateId, note }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: note.trim() ? "Note saved." : "Note cleared." };
 }

@@ -18,6 +18,7 @@ import { getCandidateBids, type BidVersionView, type ScopeLineView } from "@/ser
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../../../session";
 import { RecordBidForm } from "../../../bid-forms";
+import { ComparisonNoteForm } from "../../../note-forms";
 
 type Props = { params: Promise<{ associationId: string; bidRequestId: string; candidateId: string }> };
 
@@ -25,8 +26,9 @@ export const metadata: Metadata = { title: "Bid" };
 
 /**
  * One Candidate's Bid (D-043, D-052, D-108): every version, newest first, each
- * with its original file, late and possible-duplicate flags and who entered it,
- * and the one form to record the Bid or its next version.
+ * with its original file, late and possible-duplicate flags and who entered it;
+ * the Manager's note on the Bid (D-053); and the one form to record the Bid or
+ * its next version.
  */
 export default async function CandidateBidPage({ params }: Props) {
   const { associationId, bidRequestId, candidateId } = await params;
@@ -34,7 +36,7 @@ export default async function CandidateBidPage({ params }: Props) {
   const { database } = peopleServices();
   const found = await getCandidateBids(database, associationId, bidRequestId, candidateId);
   if (!found) notFound();
-  const { bidRequest, candidate, versions } = found;
+  const { bidRequest, candidate, versions, note } = found;
   const latest = versions[0] ?? null;
   const open = bidRequest.state === "open";
 
@@ -76,6 +78,30 @@ export default async function CandidateBidPage({ params }: Props) {
           </ol>
         )}
       </section>
+
+      {latest && (
+        <section aria-labelledby="note-heading" className="mt-12 border-t border-border pt-8">
+          <h2 id="note-heading" className="mb-4 text-2xl font-semibold">
+            Your note on this Bid
+          </h2>
+          <p className="mb-4 max-w-prose">
+            {note
+              ? `Note by ${note.writtenBy}, ${formatInstant(note.writtenAt, bidRequest.timeZone)}.`
+              : "No note yet."}{" "}
+            It shows in the{" "}
+            <Link href={`/associations/${associationId}/bid-requests/${bidRequestId}/comparison`} prefetch={false}>
+              Bid Comparison
+            </Link>{" "}
+            with the name of the Manager who wrote it. Changing it never makes a new version of the Bid.
+          </p>
+          <ComparisonNoteForm
+            associationId={associationId}
+            bidRequestId={bidRequestId}
+            candidate={candidate}
+            saved={note?.text ?? null}
+          />
+        </section>
+      )}
 
       {open && (
         <section aria-labelledby="record-bid-heading" className="mt-12 border-t border-border pt-8">
@@ -176,8 +202,6 @@ function VersionCard({
         <dd className="whitespace-pre-line">{text(version.otherExclusions)}</dd>
         <dt className="font-semibold">Licences stated (not verified)</dt>
         <dd className="whitespace-pre-line">{text(version.licencesStated)}</dd>
-        <dt className="font-semibold">Note by {version.enteredBy.name}</dt>
-        <dd className="whitespace-pre-line">{text(version.managerNote)}</dd>
       </dl>
       <table className="mt-5 w-full max-w-3xl border-collapse text-left">
         <caption className="mb-2 text-left font-semibold">Scope Lines, version {version.version}</caption>
