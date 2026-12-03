@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 
 import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
+import { getBidRequest, listBidRequests } from "@/server/bid-requests/queries";
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
 import { createFileStore } from "@/server/files/file-store";
@@ -12,6 +13,7 @@ import {
   DANA_WHITFIELD,
   DANA_WHITFIELD_EMAIL,
   HERON_REACH,
+  LANDSCAPE_BID_REQUEST,
   MARJORIE_KEANE,
   MORGAN_REYES,
   PAST_BOARD_MEETING_CORRECTED_PLACE,
@@ -60,7 +62,9 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       previousWebsite: "none",
     });
 
-    const audit = (await listAuditEntries(database, associationId)).filter((e) => !e.command.startsWith("notice."));
+    const audit = (await listAuditEntries(database, associationId)).filter(
+      (e) => !e.command.startsWith("notice.") && !e.command.startsWith("bid_request."),
+    );
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
       ["association.create", MORGAN_REYES.name, "2026-07-19T18:00:00.000Z"],
@@ -152,6 +156,54 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     ]);
     expect(arranged.past[0]?.previousVersions.map((v) => [v.version, v.place, v.publishedAt])).toEqual([
       [1, "Heron Reach Clubhouse, 4410 Egret Run", new Date("2026-10-07T18:00:00.000Z")],
+    ]);
+  });
+
+  it("has Dana open the landscape Bid Request at R−30 with its Scope Lines and her Candidates (D-155)", async () => {
+    const subdomain = uniqueSubdomain("heronreach");
+    const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
+
+    const [summary, ...others] = await listBidRequests(database, associationId);
+    expect(others).toEqual([]);
+    const landscape = await getBidRequest(database, associationId, summary!.id, R);
+    expect(landscape).toMatchObject({
+      state: "open",
+      // R−30: Saturday 17 October 2026, 2:00 pm EDT.
+      createdAt: new Date("2026-10-17T18:00:00.000Z"),
+      // Named for the year of R+61, when the new contract is wanted.
+      title: "Common-area landscape maintenance, 2027",
+      scope: LANDSCAPE_BID_REQUEST.scope,
+      bidDueOn: "2026-11-15", // R−1
+      desiredStartOn: "2027-01-16", // R+61
+      incumbentContractEndsOn: "2027-01-15", // R+60, when Gulfline's Contract ends
+      competitiveBidsRequired: "yes",
+      // 10% of the 2026 budget, $412,000.
+      competitiveBids: { fiscalYear: 2026, budgetCents: 412_000_00, tenPercentCents: 41_200_00 },
+    });
+    expect(landscape?.scopeLines.map((line) => line.description)).toEqual([
+      "Mowing, edging, blowing",
+      "Shrub and hedge trimming",
+      "Palm trimming (2×/yr)",
+      "Fertilisation and pest control",
+      "Irrigation inspection (monthly)",
+      "Irrigation repairs",
+      "Annual mulch",
+      "Debris removal",
+    ]);
+    expect(landscape?.candidates.map((c) => [c.businessName, c.source, c.outcome, c.notConsidered])).toEqual([
+      ["Caloosa Turf & Tree Co.", "manager", "awaiting", null],
+      ["Big Cypress Grounds", "manager", "awaiting", null],
+      ["Gulfline Grounds LLC", "incumbent", "awaiting", null],
+    ]);
+    // Every fictional address is at example.com (D-151).
+    expect(landscape?.candidates.every((c) => c.email?.endsWith(".example.com"))).toBe(true);
+
+    const audit = (await listAuditEntries(database, associationId)).filter((e) => e.command.startsWith("bid_request."));
+    expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
+      ["bid_request.open", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
+      ["bid_request.add_candidate", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
+      ["bid_request.add_candidate", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
+      ["bid_request.add_candidate", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
     ]);
   });
 

@@ -9,7 +9,15 @@ export type AgendaItemKind = "business" | "closed_session" | "manager_conflict";
 
 export type AssessmentKind = "regular" | "special";
 
+export type BidRequestState = "open";
+
+export type CandidateOutcome = "awaiting" | "bid_received" | "declined" | "no_response";
+
+export type CandidateSource = "incumbent" | "manager";
+
 export type ClosedSessionSubject = "attorney_litigation" | "personnel";
+
+export type CompetitiveBidsAnswer = "no" | "unsure" | "yes";
 
 export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   ? ColumnType<S, I | undefined, U>
@@ -110,6 +118,35 @@ export interface AuditLog {
   detail: Generated<Json>;
   id: Generated<Int8>;
   occurredAt: Timestamp;
+}
+
+export interface BidRequest {
+  associationId: string;
+  bidDueOn: string;
+  competitiveBidsRequired: CompetitiveBidsAnswer;
+  createdAt: Timestamp;
+  desiredStartOn: string | null;
+  id: string;
+  incumbentContractEndsOn: string | null;
+  scope: string;
+  state: Generated<BidRequestState>;
+  title: string;
+}
+
+export interface Candidate {
+  associationId: string;
+  bidRequestId: string;
+  businessName: string;
+  contactName: string | null;
+  createdAt: Timestamp;
+  email: string | null;
+  id: string;
+  notConsideredAt: Timestamp | null;
+  notConsideredReason: string | null;
+  outcome: Generated<CandidateOutcome>;
+  phone: string | null;
+  sequence: Generated<Int8>;
+  source: CandidateSource;
 }
 
 export interface EmailDelivery {
@@ -280,6 +317,15 @@ export interface PeopleVerification {
   value: string;
 }
 
+export interface ScopeLine {
+  associationId: string;
+  bidRequestId: string;
+  createdAt: Timestamp;
+  description: string;
+  id: string;
+  position: number | null;
+}
+
 export interface SiteStatusEvent {
   associationId: string;
   authorisingDirector: string;
@@ -307,6 +353,8 @@ export interface DB {
   association: Association;
   associationBudget: AssociationBudget;
   auditLog: AuditLog;
+  bidRequest: BidRequest;
+  candidate: Candidate;
   emailDelivery: EmailDelivery;
   emailMessage: EmailMessage;
   managerInvitation: ManagerInvitation;
@@ -321,6 +369,7 @@ export interface DB {
   "people.twoFactor": PeopleTwoFactor;
   "people.user": PeopleUser;
   "people.verification": PeopleVerification;
+  scopeLine: ScopeLine;
   siteStatusEvent: SiteStatusEvent;
   storedFile: StoredFile;
 }

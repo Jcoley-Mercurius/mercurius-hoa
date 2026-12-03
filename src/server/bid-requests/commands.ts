@@ -1,0 +1,384 @@
+import { randomUUID } from "node:crypto";
+
+import { CommandRefused, defineCommand } from "@/server/commands/command";
+import { isCalendarDate, optionalText, requiredText } from "@/server/commands/fields";
+import type { Tx } from "@/server/db/database";
+import type { CandidateOutcome, CandidateSource, CompetitiveBidsAnswer, Json } from "@/server/db/schema.generated";
+import { normaliseEmail } from "@/server/people/addresses";
+
+/**
+ * Opening a Bid Request and gathering its Candidates (D-021, D-042, D-043, D-051,
+ * D-110). This ticket sets up the state machine at Open; closing, Selection,
+ * Contract and cancelling come later. Every command here refuses once a Bid
+ * Request is no longer Open.
+ *
+ * The Manager answers "competitive Bids required?" themselves. The 10% figure is
+ * shown beside the answer and never checks it (L-4).
+ */
+
+/** What a Bid Request says about the work (D-042). */
+export interface BidRequestDetails {
+  title: string;
+  /** The free-text scope description. */
+  scope: string;
+  /** YYYY-MM-DD. Required; advisory once set (D-043). */
+  bidDueOn: string;
+  /** YYYY-MM-DD, optional. */
+  desiredStartOn?: string | null;
+  /** The Incumbent's contract end date, YYYY-MM-DD, optional. */
+  incumbentContractEndsOn?: string | null;
+  competitiveBidsRequired: CompetitiveBidsAnswer;
+}
+
+// ---------------------------------------------------------------------------
+// Open and edit (D-042, D-051)
+// ---------------------------------------------------------------------------
+
+/** Opens a Bid Request, Open from the start, with its Scope Lines in the order given. */
+export const openBidRequest = defineCommand<
+  { associationId: string; scopeLines: string[] } & BidRequestDetails,
+  { bidRequestId: string; scopeLineIds: string[] }
+>({
+  name: "bid_request.open",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, associationId }, input) {
+    const details = bidRequestDetails(this.name, input);
+    const lines = input.scopeLines.map((line) => line.trim()).filter((line) => line !== "");
+    if (lines.length === 0) {
+      throw new CommandRefused(this.name, "Write at least one Scope Line. Each Bid is marked against them.");
+    }
+
+    const bidRequestId = randomUUID();
+    await tx.insertInto("bidRequest").values({ id: bidRequestId, associationId, createdAt: now, ...details }).execute();
+    const scopeLines = lines.map((description, index) => ({
+      id: randomUUID(),
+      associationId,
+      bidRequestId,
+      createdAt: now,
+      position: index + 1,
+      description,
+    }));
+    await tx.insertInto("scopeLine").values(scopeLines).execute();
+
+    return {
+      output: { bidRequestId, scopeLineIds: scopeLines.map((line) => line.id) },
+      audit: { bidRequestId, ...details, scopeLines: lines },
+    };
+  },
+});
+
+export const editBidRequest = defineCommand<
+  { associationId: string; bidRequestId: string; changes: Partial<BidRequestDetails> },
+  void
+>({
+  name: "bid_request.edit",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx }, { bidRequestId, changes }) {
+    const current = await openRequest(tx, this.name, bidRequestId);
+    const next = bidRequestDetails(this.name, { ...current, ...changes });
+
+    const changed: Record<string, Json> = {};
+    for (const [field, value] of Object.entries(next) as [keyof typeof next, Json][]) {
+      if (current[field] !== value) changed[field] = { from: current[field], to: value };
+    }
+    if (Object.keys(changed).length === 0) throw new CommandRefused(this.name, "Nothing would change.");
+
+    await tx.updateTable("bidRequest").set(next).where("id", "=", bidRequestId).execute();
+    return { output: undefined, audit: { bidRequestId, changes: changed } };
+  },
+});
+
+function bidRequestDetails(command: string, details: BidRequestDetails) {
+  const answer = details.competitiveBidsRequired;
+  if (answer !== "yes" && answer !== "no" && answer !== "unsure") {
+    throw new CommandRefused(command, "Answer “Competitive Bids required?”: yes, no or unsure.");
+  }
+  return {
+    title: requiredText(command, "The title", details.title),
+    scope: requiredText(command, "The scope", details.scope),
+    bidDueOn: calendarDate(command, "The bid due date", details.bidDueOn, true)!,
+    desiredStartOn: calendarDate(command, "The desired start date", details.desiredStartOn, false),
+    incumbentContractEndsOn: calendarDate(command, "The Incumbent's contract end date", details.incumbentContractEndsOn, false),
+    competitiveBidsRequired: answer,
+  };
+}
+
+function calendarDate(command: string, label: string, value: string | null | undefined, required: boolean) {
+  const date = optionalText(value);
+  if (!date) {
+    if (required) throw new CommandRefused(command, `${label} is required.`);
+    return null;
+  }
+  if (!isCalendarDate(date)) throw new CommandRefused(command, `${label} must be a date such as 2026-12-15.`);
+  return date;
+}
+
+// ---------------------------------------------------------------------------
+// Scope Lines (D-051): edited only while Open
+// ---------------------------------------------------------------------------
+
+export const addScopeLine = defineCommand<
+  { associationId: string; bidRequestId: string; description: string },
+  { scopeLineId: string }
+>({
+  name: "bid_request.add_scope_line",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, associationId }, input) {
+    await openRequest(tx, this.name, input.bidRequestId);
+    const description = requiredText(this.name, "The Scope Line", input.description);
+    const position = (await currentLines(tx, input.bidRequestId)).length + 1;
+    const scopeLineId = randomUUID();
+    await tx
+      .insertInto("scopeLine")
+      .values({ id: scopeLineId, associationId, bidRequestId: input.bidRequestId, createdAt: now, position, description })
+      .execute();
+    return { output: { scopeLineId }, audit: { bidRequestId: input.bidRequestId, scopeLineId, position, description } };
+  },
+});
+
+export const editScopeLine = defineCommand<
+  { associationId: string; bidRequestId: string; scopeLineId: string; description: string },
+  void
+>({
+  name: "bid_request.edit_scope_line",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx }, input) {
+    const line = await currentLine(tx, this.name, input.bidRequestId, input.scopeLineId);
+    const description = requiredText(this.name, "The Scope Line", input.description);
+    if (description === line.description) throw new CommandRefused(this.name, "Nothing would change.");
+    await tx.updateTable("scopeLine").set({ description }).where("id", "=", line.id).execute();
+    return {
+      output: undefined,
+      audit: { bidRequestId: input.bidRequestId, scopeLineId: line.id, from: line.description, to: description },
+    };
+  },
+});
+
+export const moveScopeLine = defineCommand<
+  { associationId: string; bidRequestId: string; scopeLineId: string; direction: "up" | "down" },
+  void
+>({
+  name: "bid_request.move_scope_line",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx }, input) {
+    const line = await currentLine(tx, this.name, input.bidRequestId, input.scopeLineId);
+    const lines = await currentLines(tx, input.bidRequestId);
+    const index = lines.findIndex((other) => other.id === line.id);
+    const neighbour = lines[input.direction === "up" ? index - 1 : index + 1];
+    if (!neighbour) {
+      throw new CommandRefused(
+        this.name,
+        `"${line.description}" is already ${input.direction === "up" ? "first" : "last"}.`,
+      );
+    }
+    // The positions' uniqueness is checked at commit, so the two can swap.
+    await tx.updateTable("scopeLine").set({ position: neighbour.position }).where("id", "=", line.id).execute();
+    await tx.updateTable("scopeLine").set({ position: line.position }).where("id", "=", neighbour.id).execute();
+    return {
+      output: undefined,
+      audit: { bidRequestId: input.bidRequestId, scopeLineId: line.id, from: line.position, to: neighbour.position },
+    };
+  },
+});
+
+/** Takes a line off the list. Its row is kept, with no position. The last line stays. */
+export const removeScopeLine = defineCommand<
+  { associationId: string; bidRequestId: string; scopeLineId: string },
+  void
+>({
+  name: "bid_request.remove_scope_line",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx }, input) {
+    const line = await currentLine(tx, this.name, input.bidRequestId, input.scopeLineId);
+    const lines = await currentLines(tx, input.bidRequestId);
+    if (lines.length === 1) {
+      throw new CommandRefused(this.name, "A Bid Request keeps at least one Scope Line. Add its replacement first.");
+    }
+    await tx.updateTable("scopeLine").set({ position: null }).where("id", "=", line.id).execute();
+    for (const later of lines.filter((other) => other.position > line.position)) {
+      await tx.updateTable("scopeLine").set({ position: later.position - 1 }).where("id", "=", later.id).execute();
+    }
+    return {
+      output: undefined,
+      audit: { bidRequestId: input.bidRequestId, scopeLineId: line.id, position: line.position, description: line.description },
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Candidates (D-021, D-043, D-110)
+// ---------------------------------------------------------------------------
+
+/** A Vendor the Manager adds: from their own contacts, or as the Incumbent. */
+export interface CandidateDetails {
+  source: CandidateSource;
+  businessName: string;
+  contactName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+}
+
+export const addCandidate = defineCommand<
+  { associationId: string; bidRequestId: string } & CandidateDetails,
+  { candidateId: string }
+>({
+  name: "bid_request.add_candidate",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, associationId }, input) {
+    await openRequest(tx, this.name, input.bidRequestId);
+    if (input.source !== "manager" && input.source !== "incumbent") {
+      throw new CommandRefused(this.name, "A Candidate the Manager adds is from their own contacts or the Incumbent.");
+    }
+    const businessName = requiredText(this.name, "The business name", input.businessName);
+    const contactName = optionalText(input.contactName);
+    const phone = optionalText(input.phone);
+    let email: string | null = null;
+    if (optionalText(input.email)) {
+      email = normaliseEmail(input.email!);
+      if (!email) throw new CommandRefused(this.name, "The e-mail address must be an address such as bids@example.com.");
+    }
+
+    const others = await tx
+      .selectFrom("candidate")
+      .select(["businessName", "source"])
+      .where("bidRequestId", "=", input.bidRequestId)
+      .execute();
+    const same = others.find((other) => sameBusiness(other.businessName, businessName));
+    if (same) throw new CommandRefused(this.name, `${same.businessName} is already a Candidate on this Bid Request.`);
+    const incumbent = others.find((other) => other.source === "incumbent");
+    if (input.source === "incumbent" && incumbent) {
+      throw new CommandRefused(this.name, `${incumbent.businessName} is already the Incumbent on this Bid Request.`);
+    }
+
+    const candidateId = randomUUID();
+    const fields = { source: input.source, businessName, contactName, email, phone };
+    await tx
+      .insertInto("candidate")
+      .values({ id: candidateId, associationId, bidRequestId: input.bidRequestId, createdAt: now, ...fields })
+      .execute();
+    return { output: { candidateId }, audit: { bidRequestId: input.bidRequestId, candidateId, ...fields } };
+  },
+});
+
+/** The outcomes the Manager sets by hand. "Bid received" comes from recording the Bid. */
+export type ManualOutcome = Exclude<CandidateOutcome, "bid_received">;
+
+export const setCandidateOutcome = defineCommand<
+  { associationId: string; bidRequestId: string; candidateId: string; outcome: ManualOutcome },
+  void
+>({
+  name: "bid_request.set_candidate_outcome",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx }, input) {
+    const candidate = await candidateOn(tx, this.name, input.bidRequestId, input.candidateId);
+    // Checked as any outcome: a form can send one the type doesn't allow.
+    const outcome = input.outcome as CandidateOutcome;
+    if (outcome === "bid_received") {
+      throw new CommandRefused(this.name, "A Candidate's outcome becomes Bid received when its Bid is recorded.");
+    }
+    if (outcome !== "awaiting" && outcome !== "declined" && outcome !== "no_response") {
+      throw new CommandRefused(this.name, "A Candidate is awaiting, declined or no response.");
+    }
+    if (outcome === candidate.outcome) throw new CommandRefused(this.name, "Nothing would change.");
+    await tx.updateTable("candidate").set({ outcome }).where("id", "=", candidate.id).execute();
+    return {
+      output: undefined,
+      audit: { bidRequestId: input.bidRequestId, candidateId: candidate.id, from: candidate.outcome, to: outcome },
+    };
+  },
+});
+
+/**
+ * Marks a Candidate Not considered, with the Manager's reason (D-110). It stays on
+ * the Bid Request, recorded, and is left out of the Bid Comparison and Bid List.
+ */
+export const markNotConsidered = defineCommand<
+  { associationId: string; bidRequestId: string; candidateId: string; reason: string },
+  void
+>({
+  name: "bid_request.mark_not_considered",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now }, input) {
+    const candidate = await candidateOn(tx, this.name, input.bidRequestId, input.candidateId);
+    if (candidate.notConsideredAt) {
+      throw new CommandRefused(this.name, `${candidate.businessName} is already marked Not considered.`);
+    }
+    const reason = optionalText(input.reason);
+    if (!reason) throw new CommandRefused(this.name, `Give the reason ${candidate.businessName} is not considered.`);
+    await tx
+      .updateTable("candidate")
+      .set({ notConsideredAt: now, notConsideredReason: reason })
+      .where("id", "=", candidate.id)
+      .execute();
+    return { output: undefined, audit: { bidRequestId: input.bidRequestId, candidateId: candidate.id, reason } };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Reading what a command acts on
+// ---------------------------------------------------------------------------
+
+/** A Bid Request that is still Open: the only state anything here may change. */
+async function openRequest(tx: Tx, command: string, bidRequestId: string) {
+  const request = await tx
+    .selectFrom("bidRequest")
+    .select(["state", "title", "scope", "bidDueOn", "desiredStartOn", "incumbentContractEndsOn", "competitiveBidsRequired"])
+    .where("id", "=", bidRequestId)
+    .executeTakeFirst();
+  if (!request) throw new CommandRefused(command, "There is no such Bid Request.");
+  if (request.state !== "open") throw new CommandRefused(command, "This Bid Request is no longer Open.");
+  return {
+    title: request.title,
+    scope: request.scope,
+    bidDueOn: request.bidDueOn,
+    desiredStartOn: request.desiredStartOn,
+    incumbentContractEndsOn: request.incumbentContractEndsOn,
+    competitiveBidsRequired: request.competitiveBidsRequired,
+  };
+}
+
+/** The Bid Request's Scope Lines in order, leaving out any taken off. */
+async function currentLines(tx: Tx, bidRequestId: string) {
+  const rows = await tx
+    .selectFrom("scopeLine")
+    .select(["id", "position", "description"])
+    .where("bidRequestId", "=", bidRequestId)
+    .where("position", "is not", null)
+    .orderBy("position")
+    .execute();
+  return rows.map((row) => ({ ...row, position: row.position! }));
+}
+
+async function currentLine(tx: Tx, command: string, bidRequestId: string, scopeLineId: string) {
+  await openRequest(tx, command, bidRequestId);
+  const line = (await currentLines(tx, bidRequestId)).find((other) => other.id === scopeLineId);
+  if (!line) throw new CommandRefused(command, "That Scope Line is not on this Bid Request.");
+  return line;
+}
+
+async function candidateOn(tx: Tx, command: string, bidRequestId: string, candidateId: string) {
+  await openRequest(tx, command, bidRequestId);
+  const candidate = await tx
+    .selectFrom("candidate")
+    .select(["id", "businessName", "outcome", "notConsideredAt"])
+    .where("id", "=", candidateId)
+    .where("bidRequestId", "=", bidRequestId)
+    .executeTakeFirst();
+  if (!candidate) throw new CommandRefused(command, "That Candidate is not on this Bid Request.");
+  return candidate;
+}
+
+/** Two business names name the same Vendor when they match ignoring case and spacing. */
+function sameBusiness(a: string, b: string): boolean {
+  const normal = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+  return normal(a) === normal(b);
+}
