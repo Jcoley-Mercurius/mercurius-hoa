@@ -1,0 +1,520 @@
+"use client";
+
+import { useActionState } from "react";
+
+import {
+  CheckboxField,
+  Field,
+  FormProblem,
+  SavedStatus,
+  SelectField,
+  SubmitButton,
+  TextAreaField,
+} from "@/components/form";
+import { EMPTY, typed, useRoundedAction } from "../rounded-action";
+import {
+  addOwnerAction,
+  addParcelAction,
+  addRepresentativeAction,
+  applyUploadAction,
+  editOwnerAction,
+  editParcelAction,
+  previewUploadAction,
+  removeOwnerAction,
+  removeParcelAction,
+  removeRepresentativeAction,
+  type UploadPreview as Preview,
+  type UploadState,
+} from "./actions";
+
+/**
+ * The Roster forms (D-056, D-059, D-061). Every change takes an optional reason,
+ * recorded with it. A removal that would leave someone with no access at all
+ * names them and asks the Manager to confirm.
+ */
+
+const SECONDARY = "rounded-md border-2 border-foreground/60 bg-white px-3 py-1 font-semibold";
+
+function ReasonField({ value }: { value: string }) {
+  return (
+    <TextAreaField
+      label="Reason (optional)"
+      hint="Recorded with the change, such as “Sale recorded 10 November”."
+      name="reason"
+      rows={2}
+      defaultValue={value}
+    />
+  );
+}
+
+/** The confirmation a removal needs when it ends someone's access (D-060). */
+function LossOfAccess({ names }: { names: string[] }) {
+  if (names.length === 0) return null;
+  return (
+    <CheckboxField
+      name="confirmLossOfAccess"
+      label="I confirm this ends their Owner Area access"
+      hint={`${names.join(", ")} would hold no Parcel on the Roster, so would lose Owner Area access at once.`}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Upload, preview and apply
+// ---------------------------------------------------------------------------
+
+export function UploadRosterForm({ associationId }: { associationId: string }) {
+  const [state, action] = useActionState<UploadState, FormData>(previewUploadAction.bind(null, associationId), {
+    problem: null,
+  });
+  return (
+    <>
+      <form action={action} aria-label="Upload a Roster CSV" noValidate>
+        <FormProblem message={state.problem} />
+        <Field
+          label="Roster CSV"
+          hint="The file is checked and compared with the Roster first. Nothing is saved until you apply it."
+          name="file"
+          type="file"
+          accept=".csv,text/csv"
+          className="[&_input]:text-base"
+          required
+        />
+        <SubmitButton>Check the file</SubmitButton>
+      </form>
+      {state.preview && <UploadPreview key={state.preview.csv} associationId={associationId} preview={state.preview} />}
+    </>
+  );
+}
+
+function UploadPreview({
+  associationId,
+  preview,
+}: {
+  associationId: string;
+  preview: Preview;
+}) {
+  const [state, action] = useActionState(applyUploadAction.bind(null, associationId), EMPTY);
+  const { diff, problems } = preview;
+
+  if (!diff) {
+    return (
+      <section aria-labelledby="preview-heading" className="mt-10 border-t border-border pt-8">
+        <h2 id="preview-heading" className="text-2xl font-semibold">
+          {problems.length} {problems.length === 1 ? "problem" : "problems"} in {preview.fileName}
+        </h2>
+        <p className="mt-2 max-w-prose">Nothing has been saved. Fix these in your spreadsheet, save it as CSV and upload it again.</p>
+        <table className="mt-4 w-full border-collapse text-left">
+          <caption className="sr-only">Problems, by spreadsheet row</caption>
+          <thead>
+            <tr className="border-b-2 border-foreground/60">
+              <th scope="col" className="w-24 py-2 pr-4">Row</th>
+              <th scope="col" className="py-2">Problem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {problems.map((problem, i) => (
+              <tr key={i} className="border-b border-border align-top">
+                <td className="py-2 pr-4">{problem.row ?? "File"}</td>
+                <td className="py-2">{problem.message}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    );
+  }
+
+  const { changes, removes, losing } = preview;
+  const parcelsInFile = diff.addedParcels.length + diff.changedParcels.length + diff.unchangedParcels;
+
+  return (
+    <section aria-labelledby="preview-heading" className="mt-10 border-t border-border pt-8">
+      <h2 id="preview-heading" className="text-2xl font-semibold">
+        What {preview.fileName} would change
+      </h2>
+      <p className="mt-2 max-w-prose">
+        {preview.rowCount} rows, {parcelsInFile} Parcels: {diff.addedParcels.length} added, {diff.changedParcels.length}{" "}
+        changed, {diff.removedParcels.length} removed and {diff.unchangedParcels} unchanged. Nothing has been saved yet.
+      </p>
+
+      {losing.length > 0 && (
+        <div className="mt-6 rounded-md border-2 border-problem bg-problem-background p-4">
+          <h3 className="font-semibold text-problem">These people would lose Owner Area access</h3>
+          <p className="mt-1">They would hold no Parcel on the Roster after this upload.</p>
+          <ul className="mt-2 list-disc pl-6">
+            {losing.map((name) => (
+              <li key={name}>{name}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {diff.addedParcels.length > 0 && (
+        <PreviewList title={`Parcels added (${diff.addedParcels.length})`}>
+          {diff.addedParcels.map((p) => (
+            <li key={p.parcelId}>
+              {p.parcelId}, {p.propertyAddress}: {p.owners.join(" and ")}
+            </li>
+          ))}
+        </PreviewList>
+      )}
+      {diff.changedParcels.length > 0 && (
+        <PreviewList title={`Parcels changed (${diff.changedParcels.length})`}>
+          {diff.changedParcels.map((c) => (
+            <li key={c.parcelId}>
+              {c.parcelId}:{" "}
+              {[
+                c.propertyAddress && `property address from ${c.propertyAddress.from} to ${c.propertyAddress.to}`,
+                c.ownersAdded.length > 0 && `adds ${c.ownersAdded.join(" and ")}`,
+                c.ownersRemoved.length > 0 && `removes ${c.ownersRemoved.join(" and ")}`,
+              ]
+                .filter(Boolean)
+                .join("; ")}
+            </li>
+          ))}
+        </PreviewList>
+      )}
+      {diff.removedParcels.length > 0 && (
+        <PreviewList title={`Parcels removed (${diff.removedParcels.length})`}>
+          {diff.removedParcels.map((p) => (
+            <li key={p.parcelId}>
+              {p.parcelId}, {p.propertyAddress}: {p.owners.join(" and ")}
+            </li>
+          ))}
+        </PreviewList>
+      )}
+      {diff.changedOwners.length > 0 && (
+        <PreviewList title={`Owners' details changed (${diff.changedOwners.length})`}>
+          {diff.changedOwners.map((o) => (
+            <li key={o.name}>
+              {o.name}: {o.fields.join(", ")}
+            </li>
+          ))}
+        </PreviewList>
+      )}
+      {diff.keptEmails.length > 0 && (
+        <p className="mt-6 max-w-prose">
+          The file leaves out the notice e-mail of {diff.keptEmails.length}{" "}
+          {diff.keptEmails.length === 1 ? "owner" : "owners"} ({diff.keptEmails.join(", ")}). Their e-mail stays on the
+          Roster: an upload never removes one, only a revocation of consent does.
+        </p>
+      )}
+
+      {changes ? (
+        <form action={action} aria-label="Apply this upload" className="mt-8" noValidate>
+          <FormProblem message={state.problem} />
+          <input type="hidden" name="csv" value={preview.csv} />
+          {losing.map((name) => (
+            <input key={name} type="hidden" name="losingAccess" value={name} />
+          ))}
+          {removes && (
+            <CheckboxField
+              name="confirmRemovals"
+              label="I confirm the removals"
+              hint={
+                losing.length > 0
+                  ? `${losing.join(", ")} will lose Owner Area access when this is applied.`
+                  : "Every owner taken off a Parcel still holds another, so nobody loses access."
+              }
+            />
+          )}
+          <ReasonField value="" />
+          <SubmitButton>Apply to the Roster</SubmitButton>
+        </form>
+      ) : (
+        <p className="mt-6 font-semibold">The file matches the Roster. There is nothing to apply.</p>
+      )}
+    </section>
+  );
+}
+
+function PreviewList({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="mt-6">
+      <h3 className="text-xl font-semibold">{title}</h3>
+      <ul className="mt-2 list-disc space-y-1 pl-6">{children}</ul>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Parcels
+// ---------------------------------------------------------------------------
+
+type OwnerOption = { id: string; name: string; holdsParcel: boolean };
+
+/** Choose an owner already on the Roster, or name a new one. */
+function OwnerChoiceFields({ owners, values }: { owners: OwnerOption[]; values: (name: string) => string }) {
+  return (
+    <>
+      <SelectField
+        label="Owner"
+        hint="Someone already on the Roster, such as the owner of another Parcel, or a new owner."
+        name="ownerId"
+        defaultValue={values("ownerId") || "new"}
+        options={[
+          { value: "new", label: "A new owner (enter below)" },
+          ...owners.map((o) => ({ value: o.id, label: o.holdsParcel ? o.name : `${o.name} (holds no Parcel)` })),
+        ]}
+      />
+      <fieldset className="mb-5 border-l-4 border-border pl-4">
+        <legend className="font-semibold">A new owner</legend>
+        <Field label="Owner's name" name="ownerName" autoComplete="off" defaultValue={values("ownerName")} />
+        <TextAreaField
+          label="Mailing address"
+          hint="Where the owner is mailed, which can differ from the property address."
+          name="mailingAddress"
+          rows={3}
+          defaultValue={values("mailingAddress")}
+        />
+      </fieldset>
+    </>
+  );
+}
+
+export function AddParcelForm({ associationId, owners }: { associationId: string; owners: OwnerOption[] }) {
+  const [state, action] = useRoundedAction(addParcelAction.bind(null, associationId));
+  const values = (name: string) => typed(state, name, null);
+  return (
+    <form action={action} aria-label="Add a Parcel" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field label="Parcel ID" hint="As the county writes it." name="parcelIdentification" autoComplete="off" defaultValue={values("parcelIdentification")} required />
+        <Field label="Property address" name="propertyAddress" autoComplete="off" className="[&_input]:max-w-xl" defaultValue={values("propertyAddress")} required />
+        <OwnerChoiceFields owners={owners} values={values} />
+        <ReasonField value={values("reason")} />
+      </div>
+      <SubmitButton>Add the Parcel</SubmitButton>
+    </form>
+  );
+}
+
+export function EditParcelForm({
+  associationId,
+  parcel,
+}: {
+  associationId: string;
+  parcel: { id: string; parcelId: string; propertyAddress: string };
+}) {
+  const [state, action] = useRoundedAction(editParcelAction.bind(null, associationId, parcel.id));
+  return (
+    <form action={action} aria-label="Edit this Parcel" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field label="Parcel ID" name="parcelIdentification" autoComplete="off" defaultValue={typed(state, "parcelIdentification", parcel.parcelId)} required />
+        <Field label="Property address" name="propertyAddress" autoComplete="off" className="[&_input]:max-w-xl" defaultValue={typed(state, "propertyAddress", parcel.propertyAddress)} required />
+        <ReasonField value={typed(state, "reason", null)} />
+      </div>
+      <SubmitButton>Save the Parcel</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+export function RemoveParcelForm({
+  associationId,
+  parcelId,
+  parcelLabel,
+  losing,
+}: {
+  associationId: string;
+  parcelId: string;
+  parcelLabel: string;
+  losing: string[];
+}) {
+  const [state, action] = useRoundedAction(removeParcelAction.bind(null, associationId, parcelId));
+  return (
+    <form action={action} aria-label="Take this Parcel off the Roster" noValidate>
+      <FormProblem message={state.problem} />
+      <input type="hidden" name="parcelLabel" value={parcelLabel} />
+      <div key={state.round}>
+        <p className="mb-4 max-w-prose">
+          The Parcel and its owners stay on record, and it can be added back later. Its owners stop holding it now.
+        </p>
+        <LossOfAccess names={losing} />
+        <ReasonField value={typed(state, "reason", null)} />
+      </div>
+      <SubmitButton>Take off the Roster</SubmitButton>
+    </form>
+  );
+}
+
+export function AddOwnerForm({
+  associationId,
+  parcelId,
+  owners,
+}: {
+  associationId: string;
+  parcelId: string;
+  owners: OwnerOption[];
+}) {
+  const [state, action] = useRoundedAction(addOwnerAction.bind(null, associationId, parcelId));
+  const values = (name: string) => typed(state, name, null);
+  return (
+    <form action={action} aria-label="Add an owner to this Parcel" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <OwnerChoiceFields owners={owners} values={values} />
+        <ReasonField value={values("reason")} />
+      </div>
+      <SubmitButton>Add the owner</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+export function RemoveOwnerForm({
+  associationId,
+  parcelId,
+  owner,
+  losing,
+}: {
+  associationId: string;
+  parcelId: string;
+  owner: { id: string; name: string };
+  losing: string[];
+}) {
+  const [state, action] = useRoundedAction(removeOwnerAction.bind(null, associationId, parcelId, owner.id));
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer underline underline-offset-4">Take {owner.name} off this Parcel</summary>
+      <form action={action} aria-label={`Take ${owner.name} off this Parcel`} className="mt-4" noValidate>
+        <FormProblem message={state.problem} />
+        <div key={state.round}>
+          <LossOfAccess names={losing} />
+          <ReasonField value={typed(state, "reason", null)} />
+        </div>
+        <button type="submit" className={SECONDARY}>
+          Take {owner.name} off
+        </button>
+      </form>
+    </details>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Owners
+// ---------------------------------------------------------------------------
+
+export function EditOwnerForm({
+  associationId,
+  owner,
+}: {
+  associationId: string;
+  owner: {
+    id: string;
+    name: string;
+    mailingAddress: string;
+    noticeEmail: { address: string; consentedOn: string; consentSource: string } | null;
+    telephone: string | null;
+  };
+}) {
+  const [state, action] = useRoundedAction(editOwnerAction.bind(null, associationId, owner.id));
+  return (
+    <form action={action} aria-label="Edit this owner" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field label="Name" name="name" autoComplete="off" defaultValue={typed(state, "name", owner.name)} required />
+        <TextAreaField
+          label="Mailing address"
+          name="mailingAddress"
+          rows={3}
+          defaultValue={typed(state, "mailingAddress", owner.mailingAddress)}
+          required
+        />
+        <fieldset className="mb-5 border-l-4 border-border pl-4">
+          <legend className="font-semibold">Notice e-mail</legend>
+          <p className="mb-4 max-w-prose text-muted-foreground">
+            Only with the owner&apos;s signed consent: give the date and source of the signed form (§ 720.303(4)(a)7).
+            Never shown to other owners.
+          </p>
+          <Field
+            label="Notice e-mail (optional)"
+            name="noticeEmail"
+            type="email"
+            autoComplete="off"
+            defaultValue={typed(state, "noticeEmail", owner.noticeEmail?.address)}
+          />
+          <Field
+            label="Consent date"
+            name="emailConsentedOn"
+            type="date"
+            className="max-w-xs [&_input]:w-56"
+            defaultValue={typed(state, "emailConsentedOn", owner.noticeEmail?.consentedOn)}
+          />
+          <Field
+            label="Consent source"
+            hint="Such as “Signed consent form, mailed”."
+            name="emailConsentSource"
+            autoComplete="off"
+            defaultValue={typed(state, "emailConsentSource", owner.noticeEmail?.consentSource)}
+          />
+        </fieldset>
+        <Field
+          label="Telephone (optional)"
+          hint="Never shown to other owners."
+          name="telephone"
+          type="tel"
+          autoComplete="off"
+          defaultValue={typed(state, "telephone", owner.telephone)}
+        />
+        <ReasonField value={typed(state, "reason", null)} />
+      </div>
+      <SubmitButton>Save the owner</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+export function AddRepresentativeForm({ associationId, ownerId }: { associationId: string; ownerId: string }) {
+  const [state, action] = useRoundedAction(addRepresentativeAction.bind(null, associationId, ownerId));
+  return (
+    <form action={action} aria-label="Add a representative" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field label="Representative's name" name="name" autoComplete="off" defaultValue={typed(state, "name", null)} required />
+        <Field
+          label="Basis"
+          hint="Why they act for the owner, such as managing member, trustee or personal representative."
+          name="basis"
+          autoComplete="off"
+          defaultValue={typed(state, "basis", null)}
+          required
+        />
+        <ReasonField value={typed(state, "reason", null)} />
+      </div>
+      <SubmitButton>Add the representative</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+export function RemoveRepresentativeForm({
+  associationId,
+  ownerId,
+  representative,
+}: {
+  associationId: string;
+  ownerId: string;
+  representative: { id: string; name: string; losesAccessIfRemoved: boolean };
+}) {
+  const [state, action] = useRoundedAction(
+    removeRepresentativeAction.bind(null, associationId, ownerId, representative.id),
+  );
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer underline underline-offset-4">Remove {representative.name}</summary>
+      <form action={action} aria-label={`Remove ${representative.name}`} className="mt-4" noValidate>
+        <FormProblem message={state.problem} />
+        <div key={state.round}>
+          <LossOfAccess names={representative.losesAccessIfRemoved ? [representative.name] : []} />
+          <ReasonField value={typed(state, "reason", null)} />
+        </div>
+        <button type="submit" className={SECONDARY}>
+          Remove {representative.name}
+        </button>
+      </form>
+    </details>
+  );
+}

@@ -22,6 +22,8 @@ import { addCandidate, openBidRequest } from "@/server/bid-requests/commands";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
 import { addAgendaItem, createNotice, editNotice, publishNotice } from "@/server/notices/commands";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
+import { applyRosterUpload } from "@/server/roster/commands";
+import { heronReachRosterCsv } from "./heron-reach-roster";
 
 /**
  * The Heron Reach demo seed (D-148, D-153). It runs the app's own commands as
@@ -29,9 +31,9 @@ import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/s
  * record and audit entry is real. Every date is relative to the reset moment R
  * in US Eastern time; the fiscal year is the calendar year.
  *
- * Later tickets extend it with the Roster, documents, Contracts, the landscape
- * Bid Request's Referrals and other Bids, and the past Members' Meeting (D-153 to
- * D-155).
+ * Later tickets extend it with owner logins and Access Requests, documents,
+ * Contracts, the landscape Bid Request's Referrals and other Bids, and the past
+ * Members' Meeting (D-153 to D-155).
  */
 
 export const HERON_REACH_TIME_ZONE = "America/New_York";
@@ -316,6 +318,8 @@ export async function seedHeronReach({
     fiscalYear: year,
     amountCents: HERON_REACH.budgetCents,
   });
+  // The Roster, uploaded as a CSV: 120 Parcels, matching the declared count (D-070).
+  await run(applyRosterUpload, DANA_WHITFIELD, { associationId, csv: heronReachRosterCsv() });
 
   at(HERON_REACH_TIMELINE.launched);
   await run(launchSite, DANA_WHITFIELD, {
