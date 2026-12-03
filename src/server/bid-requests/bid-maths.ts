@@ -1,4 +1,4 @@
-import type { PriceBasis } from "@/server/db/schema.generated";
+import type { BidRequestState, PriceBasis } from "@/server/db/schema.generated";
 
 /**
  * Bid maths (D-052, D-043, D-108): the annual equivalent, the late flag and the
@@ -49,4 +49,13 @@ export function possibleDuplicates(
     flags.set(current.version, earlier?.version ?? null);
   }
   return flags;
+}
+
+/**
+ * Once the due date has passed, the Manager is prompted to close bidding (D-044).
+ * Only a prompt: bidding never closes by itself. Today and the due date are on
+ * the Association's calendar, so on the due date itself there is no prompt yet.
+ */
+export function biddingPastDue(state: BidRequestState, bidDueOn: string, today: string): boolean {
+  return state === "open" && today > bidDueOn;
 }

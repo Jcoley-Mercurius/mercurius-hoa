@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { parseDollars } from "@/lib/money";
 import { attachScopeDocument, recordBid, type BidForm } from "@/server/bid-requests/bids";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
+import { cancelBidRequest, closeBidding, reopenBidding } from "@/server/bid-requests/closing";
 import {
   addCandidate,
   addScopeLine,
@@ -327,4 +328,64 @@ export async function writeComparisonNoteAction(
   if (refused) return refused;
   refresh();
   return { problem: null, saved: note.trim() ? "Note saved." : "Note cleared." };
+}
+
+// ---------------------------------------------------------------------------
+// Closing, reopening and cancelling (D-044, D-046)
+// ---------------------------------------------------------------------------
+
+export async function closeBiddingAction(
+  associationId: string,
+  bidRequestId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let bidListVersion: number | null = null;
+  const refused = await attempt(async () => {
+    ({ bidListVersion } = await peopleServices().run(closeBidding, actor, {
+      associationId,
+      bidRequestId,
+      closedOn: text(form, "closedOn"),
+      authorisingDirector: text(form, "authorisingDirector"),
+    }));
+  }, typedValues(form));
+  if (refused) return refused;
+  refresh();
+  return {
+    problem: null,
+    saved: bidListVersion === null ? "Bidding closed." : "Bidding closed. The Bid List is ready for you to check.",
+  };
+}
+
+export async function reopenBiddingAction(
+  associationId: string,
+  bidRequestId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () => peopleServices().run(reopenBidding, actor, { associationId, bidRequestId, reason: text(form, "reason") }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Bidding reopened." };
+}
+
+export async function cancelBidRequestAction(
+  associationId: string,
+  bidRequestId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () => peopleServices().run(cancelBidRequest, actor, { associationId, bidRequestId, reason: text(form, "reason") }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Bid Request cancelled." };
 }

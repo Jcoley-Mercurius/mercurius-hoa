@@ -11,7 +11,11 @@ export type AssessmentKind = "regular" | "special";
 
 export type BidChannel = "email" | "other" | "paper";
 
-export type BidRequestState = "open";
+export type BiddingEventKind = "cancelled" | "closed" | "reopened";
+
+export type BidListCause = "bid_corrected" | "bidding_closed" | "cancelled";
+
+export type BidRequestState = "bidding_closed" | "cancelled" | "open";
 
 export type BidStatement = "no" | "not_stated" | "yes";
 
@@ -142,6 +146,40 @@ export interface BidComparisonNote {
   writtenAt: Timestamp;
   writtenById: string;
   writtenByName: string;
+}
+
+export interface BiddingEvent {
+  actorId: string;
+  actorName: string;
+  associationId: string;
+  authorisingDirector: string | null;
+  bidRequestId: string;
+  closedOn: string | null;
+  id: string;
+  kind: BiddingEventKind;
+  occurredAt: Timestamp;
+  reason: string | null;
+  sequence: Generated<Int8>;
+}
+
+export interface BidListEntry {
+  associationId: string;
+  bidListVersionId: string;
+  bidRequestId: string;
+  bidVersionId: string;
+  candidateId: string;
+  position: number;
+}
+
+export interface BidListVersion {
+  associationId: string;
+  bidRequestId: string;
+  bidVersionId: string | null;
+  cause: BidListCause;
+  closedOn: string;
+  id: string;
+  preparedAt: Timestamp;
+  version: number;
 }
 
 export interface BidRequest {
@@ -425,6 +463,9 @@ export interface DB {
   associationBudget: AssociationBudget;
   auditLog: AuditLog;
   bidComparisonNote: BidComparisonNote;
+  biddingEvent: BiddingEvent;
+  bidListEntry: BidListEntry;
+  bidListVersion: BidListVersion;
   bidRequest: BidRequest;
   bidRequestDocument: BidRequestDocument;
   bidScopeLineMark: BidScopeLineMark;

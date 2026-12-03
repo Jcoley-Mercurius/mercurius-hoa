@@ -5,13 +5,20 @@ import { notFound } from "next/navigation";
 import {
   BID_REQUEST_STATE_NAMES,
   COMPETITIVE_BIDS_ANSWER_NAMES,
+  describeAmount,
   describeCompetitiveBidsFigure,
 } from "@/lib/bid-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
-import { getBidRequest } from "@/server/bid-requests/queries";
+import {
+  getBidRequest,
+  type BidListView,
+  type BiddingEventView,
+  type BidRequestDetail,
+} from "@/server/bid-requests/queries";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../session";
 import { AttachScopeDocumentForm } from "../bid-forms";
+import { CancelBidRequestForm, CloseBiddingForm, ReopenBiddingForm } from "../closing-forms";
 import { AddCandidateForm, CandidateList, EditDetailsForm, ScopeLinesEditor } from "../forms";
 
 type Props = { params: Promise<{ associationId: string; bidRequestId: string }> };
@@ -19,9 +26,12 @@ type Props = { params: Promise<{ associationId: string; bidRequestId: string }> 
 export const metadata: Metadata = { title: "Bid Request" };
 
 /**
- * One Bid Request while Open (D-042, D-043, D-051, D-110): its details and the
- * answer to "competitive Bids required?" with the 10% figure, its scope documents
- * and Scope Lines, and its Candidates with their source, outcome and Bid.
+ * One Bid Request (D-042 to D-046, D-051, D-110): where bidding stands, with the
+ * prompt to close once the due date has passed, and closing, reopening and
+ * cancelling; the Bid List once bidding closes; its details and the answer to
+ * "competitive Bids required?" with the 10% figure; its scope documents and Scope
+ * Lines; and its Candidates with their source, outcome and Bid. Only an Open Bid
+ * Request can be changed.
  */
 export default async function BidRequestPage({ params }: Props) {
   const { associationId, bidRequestId } = await params;
@@ -30,6 +40,7 @@ export default async function BidRequestPage({ params }: Props) {
   const request = await getBidRequest(database, associationId, bidRequestId, clock.now());
   if (!request) notFound();
 
+  const open = request.state === "open";
   const figure = describeCompetitiveBidsFigure(request.competitiveBids);
   const date = (value: string | null) => (value ? formatCalendarDate(value) : "Not given");
 
@@ -52,6 +63,9 @@ export default async function BidRequestPage({ params }: Props) {
         : the Bids side by side for the Board, with your notes.
       </p>
 
+      <Bidding associationId={associationId} request={request} />
+      {(!open || request.bidLists.length > 0) && <BidList request={request} />}
+
       <section aria-labelledby="details-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="details-heading" className="mb-4 text-2xl font-semibold">
           Details
@@ -71,12 +85,14 @@ export default async function BidRequestPage({ params }: Props) {
             <span className="mt-1 block max-w-prose text-muted-foreground">{figure}</span>
           </dd>
         </dl>
-        <details className="mt-6">
-          <summary className="cursor-pointer underline underline-offset-4">Edit details</summary>
-          <div className="mt-4">
-            <EditDetailsForm associationId={associationId} bidRequestId={request.id} saved={request} figure={figure} />
-          </div>
-        </details>
+        {open && (
+          <details className="mt-6">
+            <summary className="cursor-pointer underline underline-offset-4">Edit details</summary>
+            <div className="mt-4">
+              <EditDetailsForm associationId={associationId} bidRequestId={request.id} saved={request} figure={figure} />
+            </div>
+          </details>
+        )}
       </section>
 
       <section aria-labelledby="scope-documents-heading" className="mt-12 border-t border-border pt-8">
@@ -95,21 +111,38 @@ export default async function BidRequestPage({ params }: Props) {
             ))}
           </ul>
         )}
-        <h3 id="attach-scope-document" className="mb-3 text-xl font-semibold">
-          Attach a scope document
-        </h3>
-        <AttachScopeDocumentForm associationId={associationId} bidRequestId={request.id} />
+        {open && (
+          <>
+            <h3 id="attach-scope-document" className="mb-3 text-xl font-semibold">
+              Attach a scope document
+            </h3>
+            <AttachScopeDocumentForm associationId={associationId} bidRequestId={request.id} />
+          </>
+        )}
       </section>
 
       <section aria-labelledby="scope-lines-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="scope-lines-heading" className="mb-4 text-2xl font-semibold">
           Scope Lines
         </h2>
-        <p className="mb-6 max-w-prose">
-          Each Bid is marked against every Scope Line as included, excluded, extra cost or not stated. You can change
-          them while the Bid Request is Open; they lock when bidding closes.
-        </p>
-        <ScopeLinesEditor associationId={associationId} bidRequestId={request.id} lines={request.scopeLines} />
+        {open ? (
+          <>
+            <p className="mb-6 max-w-prose">
+              Each Bid is marked against every Scope Line as included, excluded, extra cost or not stated. You can change
+              them while the Bid Request is Open; they lock when bidding closes.
+            </p>
+            <ScopeLinesEditor associationId={associationId} bidRequestId={request.id} lines={request.scopeLines} />
+          </>
+        ) : (
+          <>
+            <p className="mb-6 max-w-prose">Locked when bidding closed.</p>
+            <ol aria-label="Scope Lines" className="list-decimal space-y-1 pl-6">
+              {request.scopeLines.map((line) => (
+                <li key={line.id}>{line.description}</li>
+              ))}
+            </ol>
+          </>
+        )}
       </section>
 
       <section aria-labelledby="candidates-heading" className="mt-12 border-t border-border pt-8">
@@ -117,15 +150,236 @@ export default async function BidRequestPage({ params }: Props) {
           Candidates
         </h2>
         <p className="mb-6 max-w-prose">
-          The Vendors asked to bid, each with where it came from, how it has responded and its Bid. Record each Bid,
-          with its original file, from the Candidate&apos;s link.
+          {open
+            ? "The Vendors asked to bid, each with where it came from, how it has responded and its Bid. Record each Bid, with its original file, from the Candidate's link."
+            : "The Vendors asked to bid, each with how it responded and its Bid. A Bid already recorded can still be corrected from the Candidate's link; no new Candidate or Bid can be added."}
         </p>
-        <CandidateList associationId={associationId} bidRequestId={request.id} candidates={request.candidates} />
-        <h3 id="add-candidate" className="mb-3 text-xl font-semibold">
-          Add a Candidate
-        </h3>
-        <AddCandidateForm associationId={associationId} bidRequestId={request.id} />
+        <CandidateList
+          associationId={associationId}
+          bidRequestId={request.id}
+          candidates={request.candidates}
+          open={open}
+        />
+        {open && (
+          <>
+            <h3 id="add-candidate" className="mb-3 text-xl font-semibold">
+              Add a Candidate
+            </h3>
+            <AddCandidateForm associationId={associationId} bidRequestId={request.id} />
+          </>
+        )}
       </section>
     </main>
   );
+}
+
+/** Where bidding stands, and closing, reopening and cancelling (D-044). */
+function Bidding({ associationId, request }: { associationId: string; request: BidRequestDetail }) {
+  const lastClose = request.history.findLast((event) => event.kind === "closed");
+  const cancel = request.history.find((event) => event.kind === "cancelled");
+  const due = formatCalendarDate(request.bidDueOn);
+
+  return (
+    <section aria-labelledby="bidding-heading" className="mt-12 border-t border-border pt-8">
+      <h2 id="bidding-heading" className="mb-4 text-2xl font-semibold">
+        Bidding
+      </h2>
+
+      {request.state === "open" && request.closePrompt && (
+        <>
+          <div className="mb-6 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
+            <p className="font-semibold">Bids were due on {due}. Close bidding once you have every Bid you expect.</p>
+            <p className="mt-1">Bidding never closes by itself. A Bid that arrives before you close is still recorded, marked late.</p>
+          </div>
+          <CloseBiddingForm associationId={associationId} bidRequestId={request.id} today={request.today} />
+        </>
+      )}
+
+      {request.state === "open" && !request.closePrompt && (
+        <>
+          <p className="mb-4 max-w-prose">
+            Open. Bids are due on {due}. Once that date has passed, you&apos;ll be asked to close bidding; it never closes by
+            itself.
+          </p>
+          <details>
+            <summary className="cursor-pointer underline underline-offset-4">Close bidding now</summary>
+            <div className="mt-4">
+              <CloseBiddingForm associationId={associationId} bidRequestId={request.id} today={request.today} />
+            </div>
+          </details>
+        </>
+      )}
+
+      {request.state === "bidding_closed" && (
+        <>
+          <p className="mb-4 max-w-prose">
+            Bidding closed on <strong>{date(request.closedOn)}</strong>
+            {lastClose?.authorisingDirector && <>, authorised by {lastClose.authorisingDirector}</>}. No new Candidates or
+            Bids can be added, and the Scope Lines are locked.
+          </p>
+          <details>
+            <summary className="cursor-pointer underline underline-offset-4">Reopen bidding</summary>
+            <div className="mt-4">
+              <ReopenBiddingForm associationId={associationId} bidRequestId={request.id} />
+            </div>
+          </details>
+        </>
+      )}
+
+      {request.state === "cancelled" && cancel && (
+        <p className="mb-4 max-w-prose">
+          Cancelled {formatInstant(cancel.at, request.timeZone)} by {cancel.by}: {cancel.reason}
+          <span className="block">Bidding closed on {date(request.closedOn)}.</span>
+        </p>
+      )}
+
+      {request.state !== "cancelled" && (
+        <details className="mt-4">
+          <summary className="cursor-pointer underline underline-offset-4">Cancel this Bid Request</summary>
+          <div className="mt-4">
+            <CancelBidRequestForm associationId={associationId} bidRequestId={request.id} open={request.state === "open"} />
+          </div>
+        </details>
+      )}
+
+      {request.history.length > 0 && (
+        <>
+          <h3 className="mt-8 mb-3 text-xl font-semibold">History</h3>
+          <ol aria-label="Bidding history" className="list-disc space-y-2 pl-6">
+            {request.history.map((event, index) => (
+              <li key={index} className="max-w-prose">
+                <HistoryEntry event={event} timeZone={request.timeZone} />
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </section>
+  );
+}
+
+function HistoryEntry({ event, timeZone }: { event: BiddingEventView; timeZone: string }) {
+  const when = `${formatInstant(event.at, timeZone)} by ${event.by}`;
+  switch (event.kind) {
+    case "closed":
+      return (
+        <>
+          <strong>Bidding closed</strong> as of {date(event.closedOn)}, authorised by {event.authorisingDirector}. Recorded{" "}
+          {when}.
+        </>
+      );
+    case "reopened":
+      return (
+        <>
+          <strong>Bidding reopened</strong> {when}: {event.reason}
+        </>
+      );
+    case "cancelled":
+      return (
+        <>
+          <strong>Cancelled</strong> {when}
+          {event.closedOn && <>, closing bidding as of {date(event.closedOn)}</>}: {event.reason}
+        </>
+      );
+  }
+}
+
+/**
+ * The Bid List (D-046): the latest version, flagged until the Manager Publishes
+ * it, and every earlier version. A Bid corrected after close makes a new one.
+ */
+function BidList({ request }: { request: BidRequestDetail }) {
+  const [latest, ...earlier] = request.bidLists;
+  return (
+    <section aria-labelledby="bid-list-heading" className="mt-12 border-t border-border pt-8">
+      <h2 id="bid-list-heading" className="mb-4 text-2xl font-semibold">
+        Bid List
+      </h2>
+      {!latest ? (
+        <p className="max-w-prose">No Bids were received, so there is no Bid List.</p>
+      ) : (
+        <>
+          {request.state === "open" ? (
+            <p className="mb-4 max-w-prose">
+              Bidding was reopened. This version lists the Bids as of the close on {formatCalendarDate(latest.closedOn)};
+              closing again prepares the next version.
+            </p>
+          ) : (
+            <p className="mb-4 max-w-prose rounded-md bg-notice p-4 font-semibold text-notice-foreground">
+              Ready, not yet published.
+            </p>
+          )}
+          <BidListVersion list={latest} timeZone={request.timeZone} />
+          {earlier.length > 0 && (
+            <details className="mt-6">
+              <summary className="cursor-pointer underline underline-offset-4">Earlier versions ({earlier.length})</summary>
+              <div className="mt-4 space-y-8">
+                {earlier.map((list) => (
+                  <BidListVersion key={list.id} list={list} timeZone={request.timeZone} />
+                ))}
+              </div>
+            </details>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+const CAUSES: Record<BidListView["cause"], string> = {
+  bidding_closed: "when bidding closed",
+  cancelled: "when the Bid Request was cancelled",
+  bid_corrected: "after a Bid was corrected",
+};
+
+function BidListVersion({ list, timeZone }: { list: BidListView; timeZone: string }) {
+  const caption = `Bid List version ${list.version}, for bidding closed ${formatCalendarDate(list.closedOn)}`;
+  return (
+    <div>
+      <p className="mb-1">
+        <strong>Version {list.version}</strong>, prepared {formatInstant(list.preparedAt, timeZone)} {CAUSES[list.cause]}.
+      </p>
+      {list.correctedBid && (
+        <p className="mb-3 max-w-prose text-muted-foreground">
+          {list.correctedBid.businessName}&apos;s Bid, version {list.correctedBid.version}
+          {list.correctedBid.reason && <>: {list.correctedBid.reason}</>}
+        </p>
+      )}
+      {list.entries.length === 0 ? (
+        <p>No Bids are listed.</p>
+      ) : (
+        <table className="mt-3 w-full max-w-3xl border-collapse text-left">
+          <caption className="sr-only">{caption}</caption>
+          <thead>
+            <tr className="border-b-2 border-foreground/60">
+              <th scope="col" className="py-2 pr-4">
+                Vendor
+              </th>
+              <th scope="col" className="py-2 pr-4">
+                Amount
+              </th>
+              <th scope="col" className="py-2">
+                Received
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.entries.map((entry) => (
+              <tr key={entry.candidateId} className="border-b border-border">
+                <th scope="row" className="py-2 pr-4 font-semibold">
+                  {entry.businessName}
+                </th>
+                <td className="py-2 pr-4">{describeAmount(entry.amountCents, entry.priceBasis)}</td>
+                <td className="py-2">{formatCalendarDate(entry.receivedOn)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+function date(value: string | null): string {
+  return value ? formatCalendarDate(value) : "a date not recorded";
 }

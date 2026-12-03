@@ -92,6 +92,7 @@ function input(candidates: CandidateView[], overrides: Partial<BidComparisonInpu
   return {
     state: "open",
     today: "2026-11-16",
+    closedOn: null,
     scopeLines: LINES,
     candidates,
     bidNotes: new Map(),
@@ -194,6 +195,18 @@ describe("the open stamp (D-045)", () => {
     ["2026-12-31", "Bidding open as of December 31, 2026"],
   ])("as of %s", (today, stamp) => {
     expect(bidComparison(input([], { today })).stamp).toBe(stamp);
+  });
+
+  it("gives the close date once bidding is closed, not today", () => {
+    expect(bidComparison(input([], { state: "bidding_closed", closedOn: "2026-11-17", today: "2026-12-02" })).stamp).toBe(
+      "Bidding closed November 17, 2026",
+    );
+  });
+
+  it("says a Cancelled Bid Request is Cancelled, with when bidding closed", () => {
+    expect(bidComparison(input([], { state: "cancelled", closedOn: "2026-11-20", today: "2026-12-02" })).stamp).toBe(
+      "Cancelled. Bidding closed November 20, 2026",
+    );
   });
 
   it("states that it does not rank, score or recommend, and that the lowest Bid need not be selected", () => {
