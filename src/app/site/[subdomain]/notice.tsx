@@ -1,5 +1,6 @@
+import { AgendaStatements } from "@/components/agenda-statements";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
-import { MEETING_TYPE_NAMES, meetingWhen } from "@/lib/meetings";
+import { MEETING_TYPE_NAMES, meetingName, meetingWhen } from "@/lib/meetings";
 import { localDate } from "@/server/clock/calendar";
 import type { PublicNoticeVersion, ShownNotice } from "@/server/site/public-site";
 
@@ -7,7 +8,7 @@ import type { PublicNoticeVersion, ShownNotice } from "@/server/site/public-site
  * One Notice as owners and the public read it: the meeting, its agenda, when it
  * was published and corrected, every earlier version, any withdrawal with its
  * reason, and related Notices. Never who published, authorised or withdrew it
- * (D-010, D-011, D-075, D-081).
+ * (D-010, D-011, D-075, D-081), nor an emergency's reason (D-078).
  */
 export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice; timeZone: string }) {
   const headingId = `notice-${notice.noticeId}`;
@@ -15,7 +16,7 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice;
   return (
     <article aria-labelledby={headingId} className="mt-6 rounded-lg border-2 border-border p-6">
       <h3 id={headingId} className="text-xl font-semibold">
-        {MEETING_TYPE_NAMES[notice.meetingType]}: {meetingWhen(notice)}
+        {meetingName(notice)}: {meetingWhen(notice)}
       </h3>
       {notice.withdrawal && (
         <p className="mt-3 rounded-md bg-notice p-4 text-notice-foreground">
@@ -58,7 +59,7 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice;
                   Version {version.version}, published {formatInstant(version.publishedAt, timeZone)}
                 </h4>
                 <p className="mt-1">
-                  {MEETING_TYPE_NAMES[version.meetingType]}: {meetingWhen(version)}
+                  {meetingName(version)}: {meetingWhen(version)}
                 </p>
                 <VersionBody version={version} level={5} />
               </li>
@@ -93,6 +94,7 @@ function VersionBody({ version, level }: { version: PublicNoticeVersion; level: 
           <li key={item.position}>
             <span className="font-semibold">{item.title}</span>
             {item.description && <p className="whitespace-pre-line">{item.description}</p>}
+            <AgendaStatements item={item} />
           </li>
         ))}
       </ol>

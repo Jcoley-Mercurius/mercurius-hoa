@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { Tx } from "@/server/db/database";
-import { CONTENT_TYPES, describeTypes, detectFileType, type FileType } from "./file-types";
+import { CONTENT_TYPES, describeTypes, detectFileType, MAX_FILE_BYTES, type FileType } from "./file-types";
 import { supabaseObjectStorage, type ObjectStorage } from "./object-storage";
 
 /**
@@ -16,8 +16,7 @@ import { supabaseObjectStorage, type ObjectStorage } from "./object-storage";
  * Nothing here deletes a kept file, and a kept file is never overwritten.
  */
 
-/** The most any one file may be (D-123). */
-export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+export { MAX_FILE_BYTES } from "./file-types";
 
 export interface StoredFile {
   id: string;

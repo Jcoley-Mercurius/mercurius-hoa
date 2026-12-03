@@ -12,6 +12,9 @@ export const CONTENT_TYPES: Record<FileType, string> = {
   pdf: "application/pdf",
 };
 
+/** The most any one file may be (D-123). */
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+
 /** The photo types a browser shows everywhere. */
 export const PHOTO_TYPES: readonly FileType[] = ["jpeg", "png", "webp"];
 

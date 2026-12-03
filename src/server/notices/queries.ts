@@ -1,21 +1,23 @@
 import { siteStatus, type SiteStatus } from "@/server/associations/site-status";
-import { clockTime } from "@/server/clock/calendar";
+import { clockTime, localInstant } from "@/server/clock/calendar";
 import type { Database } from "@/server/db/database";
 import type { MeetingKind, MeetingType } from "@/server/db/schema.generated";
 import {
+  agendaDocuments,
   changedParts,
   publishedVersions,
   withdrawals,
   workingContent,
+  type AgendaDocument,
   type AgendaEntry,
   type NoticeContent,
   type NoticePart,
   type VersionRow,
   type WithdrawalRow,
 } from "./content";
-import type { NoticeSettings } from "./deadline";
+import { noticeDeadline, type BoardMeetingKind, type NoticeDeadline, type NoticeSettings } from "./deadline";
 
-export type { AgendaEntry, NoticeContent, NoticePart } from "./content";
+export type { AgendaDocument, AgendaEntry, NoticeContent, NoticePart } from "./content";
 
 /**
  * What the Workspace shows of Notices: each working copy, every published
@@ -28,7 +30,9 @@ export interface PublishedVersion {
   publishedAt: Date;
   publisher: { id: string; name: string };
   authorisingDirector: string;
-  /** The calculated deadline this version was checked against. */
+  /** Why it was an emergency (D-078). Shown only in the Workspace. */
+  emergencyReason: string | null;
+  /** The calculated deadline this version was checked against; null for an emergency. */
   websiteDeadline: Date | null;
   /** Whether it was published late, after its warning was acknowledged. Shown only in the Workspace. */
   late: boolean;
@@ -67,9 +71,11 @@ export interface NoticeDetail extends NoticeSummary {
   remoteJoining: string | null;
   otherInformation: string | null;
   authorisingDirector: string | null;
+  /** The working copy's reason for an emergency (D-078). */
+  emergencyReason: string | null;
   relatedNoticeId: string | null;
-  /** The working copy's agenda. */
-  agenda: AgendaEntry[];
+  /** The working copy's agenda, each item with its documents (D-076). */
+  agenda: (AgendaEntry & { documents: AgendaDocument[] })[];
   /** Every published version, oldest first. */
   versions: NoticeVersionRecord[];
   /** The Association's facts the deadline is worked out from. */
@@ -110,6 +116,7 @@ export async function getNotice(
     if (!working) return null;
     const versions = (await publishedVersions(tx, associationId, noticeId)).get(noticeId) ?? [];
     const withdrawal = (await withdrawals(tx, associationId, noticeId)).get(noticeId);
+    const documents = await agendaDocuments(tx, noticeId);
 
     const association = await tx
       .selectFrom("association")
@@ -122,8 +129,9 @@ export async function getNotice(
       remoteJoining: working.remoteJoining,
       otherInformation: working.otherInformation,
       authorisingDirector: working.authorisingDirector,
+      emergencyReason: working.emergencyReason,
       relatedNoticeId: working.relatedNoticeId,
-      agenda: working.agenda,
+      agenda: working.agenda.map((item) => ({ ...item, documents: documents.get(item.id) ?? [] })),
       versions: versions.map((row) => ({ ...publicationRecord(row), content: row.content })),
       timeZone: association.timeZone,
       settings: {
@@ -168,7 +176,24 @@ function publicationRecord(row: VersionRow): PublishedVersion {
     publishedAt: row.publishedAt,
     publisher: { id: row.publisherId, name: row.publisherName },
     authorisingDirector: row.authorisingDirector,
+    emergencyReason: row.emergencyReason,
     websiteDeadline: row.websiteDeadline,
     late: row.late,
   };
+}
+
+/**
+ * The deadline the working copy would be checked against if published at
+ * `publishAt`: 48 hours, 14 days when a flag needs it, or none in an emergency.
+ */
+export function workingDeadline(notice: NoticeDetail, publishAt: Date): NoticeDeadline {
+  return noticeDeadline({
+    meetingType: "board_meeting",
+    meetingKind: notice.meetingKind as BoardMeetingKind,
+    agenda: notice.agenda,
+    startsAt: localInstant(notice.meetingDate, notice.startTime, notice.timeZone),
+    timeZone: notice.timeZone,
+    settings: notice.settings,
+    publishAt,
+  });
 }

@@ -8,6 +8,15 @@ export const MEETING_TYPE_NAMES = {
   members_meeting: "Members' Meeting",
 } as const satisfies Record<"board_meeting" | "members_meeting", string>;
 
+/**
+ * "Board Meeting", or "Board Meeting (Emergency meeting)": an emergency is
+ * labelled as one on the Notices Page, never with its reason (D-078).
+ */
+export function meetingName(meeting: { meetingType: "board_meeting" | "members_meeting"; meetingKind: string }): string {
+  const name = MEETING_TYPE_NAMES[meeting.meetingType];
+  return meeting.meetingKind === "emergency" ? `${name} (Emergency meeting)` : name;
+}
+
 /** "Monday, November 23, 2026, 6:30 PM" */
 export function meetingWhen(meeting: { meetingDate: string; startTime: string }): string {
   return `${formatMeetingDate(meeting.meetingDate)}, ${formatClockTime(meeting.startTime)}`;

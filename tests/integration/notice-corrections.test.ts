@@ -74,6 +74,17 @@ async function published(associationId: string, manager: Actor, meeting = MEETIN
   return { noticeId, itemIds };
 }
 
+/** An Agenda Item with no kind or flags, as the Notices Page carries it (D-076). */
+const PLAIN_ITEM = {
+  kind: "business",
+  closedSessionSubject: null,
+  assessment: null,
+  assessmentNature: null,
+  parcelUseRuleChange: false,
+  ownerPetition: false,
+  conflictDisclosure: null,
+};
+
 async function shownOn(associationId: string, now: Date) {
   return arrangeNotices(await loadPublicNotices(database, associationId), now, EASTERN);
 }
@@ -143,9 +154,9 @@ describe("a correction (D-011, D-081)", { timeout: 30_000 }, () => {
         otherInformation: null,
         publishedAt: ON_TIME,
         agenda: [
-          { position: 1, title: "Call to order", description: null },
-          { position: 2, title: "Pool resurfacing", description: null },
-          { position: 3, title: "Adjournment", description: null },
+          { position: 1, title: "Call to order", description: null, ...PLAIN_ITEM },
+          { position: 2, title: "Pool resurfacing", description: null, ...PLAIN_ITEM },
+          { position: 3, title: "Adjournment", description: null, ...PLAIN_ITEM },
         ],
       },
     ]);
