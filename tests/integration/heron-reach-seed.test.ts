@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 
+import { sql } from "kysely";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
@@ -12,13 +13,18 @@ import { arrangeNotices, loadPublicNotices, loadPublicPhoto, loadPublicSite } fr
 import { managedAssociations } from "@/server/people/invitations";
 import { getRoster, getRosterOwner } from "@/server/roster/queries";
 import {
+  fictionalEmail,
   HERON_REACH_DIRECTORS,
   HERON_REACH_ZIP,
   PAT_ALVAREZ,
+  PAT_ALVAREZ_EMAIL,
   SANDPIPER_HOLDINGS,
   TWO_PARCEL_OWNERS,
 } from "@/seed/heron-reach-roster";
-import { signIn } from "@/server/people/sign-in";
+import { ownerAreaAccess } from "@/server/owner-area/access";
+import { ownerAreaVisitor, signInToOwnerArea } from "@/server/owner-area/sign-in";
+import { withCookies } from "@/server/people/accept";
+import { requestPasswordReset, resetPassword, signIn } from "@/server/people/sign-in";
 import {
   DANA_GULFLINE_NOTE,
   DANA_WHITFIELD,
@@ -76,7 +82,7 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     });
 
     const audit = (await listAuditEntries(database, associationId)).filter(
-      (e) => !e.command.startsWith("notice.") && !e.command.startsWith("bid_request."),
+      (e) => !e.command.startsWith("notice.") && !e.command.startsWith("bid_request.") && !e.command.startsWith("owner_area."),
     );
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
@@ -389,5 +395,96 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       password: PASSWORD,
     });
     expect(outcome.kind).toBe("enrol");
+  });
+
+  // Two seeds and several password hashes.
+  it("gives three directors and the other owners logins that can't sign in, and Pat Alvarez one that can (D-150, D-153)", { timeout: 120_000 }, async () => {
+    const subdomain = uniqueSubdomain("heronreach");
+    const patAlvarezPassword = "pat alvarez demo password";
+    const { associationId } = await seedHeronReach({
+      database,
+      clock: new FakeClock(R),
+      resetMoment: R,
+      subdomain,
+      patAlvarezPassword,
+    });
+
+    const grants = await database.inAssociation(associationId, (tx) =>
+      tx.selectFrom("ownerAccess").select(["personId", "invitationId", "ownershipStatement", "grantedAt"]).execute(),
+    );
+    // About 45 fictional logins (D-153), and Pat's.
+    expect(grants).toHaveLength(46);
+    const people = await database.inAssociation(associationId, async (tx) => {
+      const found = [];
+      for (const grant of grants) {
+        const { rows } = await sql<{ name: string; email: string; signInDisabled: boolean }>`
+          select name, email, sign_in_disabled as "signInDisabled" from people.person(${grant.personId}::uuid)
+        `.execute(tx);
+        found.push({ ...rows[0]!, ...grant });
+      }
+      return found;
+    });
+    for (const person of people) {
+      // Each with its recorded request: an accepted invitation and the statement ticked (D-057).
+      expect(person.invitationId).not.toBeNull();
+      expect(person.ownershipStatement).toMatch(/request access to the Heron Reach Owner Area/);
+      // Accepted after launch, all before the past Board Meeting's Notice at R−40.
+      expect(person.grantedAt > new Date("2026-08-18T18:00:00Z")).toBe(true);
+      expect(person.grantedAt < new Date("2026-10-07T18:00:00Z")).toBe(true);
+      // Every one is active now.
+      expect(await ownerAreaAccess(database, associationId, person.personId)).not.toHaveLength(0);
+      expect(person.signInDisabled).toBe(person.name !== PAT_ALVAREZ);
+    }
+    const names = people.map((p) => p.name);
+    expect(names.filter((name) => (HERON_REACH_DIRECTORS as readonly string[]).includes(name))).toHaveLength(3);
+    expect(names).toContain(SANDPIPER_HOLDINGS.representative);
+    // An owner of two Parcels, with one login, and joint owners with one each (D-059).
+    expect(names.filter((name) => (TWO_PARCEL_OWNERS as readonly string[]).includes(name))).not.toHaveLength(0);
+    const roster = await getRoster(database, associationId);
+    expect(
+      roster.parcels.filter((p) => p.owners.length === 2 && p.owners.every((o) => names.includes(o.name))),
+    ).not.toHaveLength(0);
+    expect(people.find((p) => p.name === "Marjorie Keane")?.email).toBe(fictionalEmail("Marjorie Keane"));
+
+    // Pat signs in on the demo's address with a password alone: two-factor off (D-150).
+    // Pat's one login is shared by every demo copy and keeps the password it was
+    // made with, perhaps by an earlier seed of this database; Mercurius resets it
+    // like any other password, then signs in.
+    const site = testServices({ database, clock: new FakeClock(R), surface: "site" });
+    const request = { headers: new Headers(), source: `seed-${subdomain}` };
+    await requestPasswordReset(site, request, { email: PAT_ALVAREZ_EMAIL });
+    const resetLink = site.mailer.linksTo(PAT_ALVAREZ_EMAIL).find((url) => url.includes("/reset-password/"))!;
+    expect(
+      await resetPassword(site, request, {
+        token: resetLink.slice(resetLink.lastIndexOf("/") + 1),
+        newPassword: patAlvarezPassword,
+      }),
+    ).toEqual({ kind: "reset" });
+    const signedIn = await signInToOwnerArea(site, request, associationId, {
+      email: PAT_ALVAREZ_EMAIL,
+      password: patAlvarezPassword,
+    });
+    if (signedIn.kind !== "signed-in") throw new Error(`Pat should sign in: ${JSON.stringify(signedIn)}`);
+    expect(await ownerAreaVisitor(site, associationId, withCookies(request, signedIn.cookies).headers)).toMatchObject({
+      kind: "owner",
+      person: { name: PAT_ALVAREZ, email: PAT_ALVAREZ_EMAIL, twoFactorEnabled: false },
+      identities: [{ name: PAT_ALVAREZ, onBehalfOf: null, bannerAcknowledged: false }],
+    });
+    // A fictional owner's login can't sign in at all.
+    expect(
+      await signInToOwnerArea(site, request, associationId, { email: fictionalEmail("Marjorie Keane"), password: PASSWORD }),
+    ).toMatchObject({ kind: "refused" });
+
+    // Dana invited each, and each accepted for themselves.
+    const audit = (await listAuditEntries(database, associationId)).filter((e) => e.command.startsWith("owner_area."));
+    expect(audit.filter((e) => e.command === "owner_area.invite").every((e) => e.actor.name === DANA_WHITFIELD.name)).toBe(true);
+    expect(audit.filter((e) => e.command === "owner_area.accept_invitation").map((e) => e.actor.kind)).toEqual(
+      Array(46).fill("person"),
+    );
+
+    // Another demo copy gives the same people access through the same logins (D-150).
+    const again = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain: uniqueSubdomain("heronreach") });
+    const pat = people.find((p) => p.name === PAT_ALVAREZ)!;
+    expect(await ownerAreaAccess(database, again.associationId, pat.personId)).toMatchObject([{ name: PAT_ALVAREZ }]);
   });
 });

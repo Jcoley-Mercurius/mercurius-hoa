@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 
 import { SignInForm } from "../forms";
 import { PageFrame } from "../page-frame";
-import { safeNext } from "../paths";
+import { safeNext } from "@/lib/routing/next-path";
 import { currentPerson } from "../session";
 
 export const metadata: Metadata = { title: "Sign in" };

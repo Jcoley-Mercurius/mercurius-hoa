@@ -1,0 +1,44 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+
+import { publicSite } from "../load";
+import { NoAccess, OwnerAreaFrame } from "../owner-area-frame";
+import { requireVisitor } from "../owner-session";
+
+export const metadata: Metadata = { title: "Owner Area" };
+
+type Props = { params: Promise<{ subdomain: string }> };
+
+/**
+ * The Owner Area's home: the shell the Association's documents are posted into
+ * by later tickets. Open only to Parcel Owners the Roster gives access (D-018).
+ */
+export default async function OwnerArea({ params }: Props) {
+  const { subdomain } = await params;
+  const site = await publicSite(subdomain);
+  const visitor = await requireVisitor(site, "/owner-area");
+  if (visitor.kind === "no-access") return <NoAccess site={site} />;
+
+  return (
+    <OwnerAreaFrame subdomain={subdomain} site={site} visitor={visitor} current="/owner-area">
+      <h1 className="text-3xl font-semibold">Owner Area</h1>
+      <p className="mt-4 max-w-prose text-lg">
+        The protected part of {site.displayName}&apos;s website, for Parcel Owners.
+      </p>
+      <ul className="mt-8 space-y-4">
+        <li>
+          <Link href="/owner-area/your-details" className="text-lg font-semibold">
+            Your details
+          </Link>
+          <p className="max-w-prose">Your name, Parcels and mailing address as the Association holds them, and your e-mail notice consent.</p>
+        </li>
+        <li>
+          <Link href="/notices" className="text-lg font-semibold">
+            Meeting notices
+          </Link>
+          <p className="max-w-prose">Notices of Board and members&apos; meetings, with their agendas.</p>
+        </li>
+      </ul>
+    </OwnerAreaFrame>
+  );
+}

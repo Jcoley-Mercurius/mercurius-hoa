@@ -25,13 +25,24 @@ export function uniqueEmail(prefix = "manager", domain = "test.invalid"): string
 
 export const PASSWORD = "correct horse battery staple";
 
-/** Everything the People side needs, with e-mail kept in memory. */
-export function testServices({ database, clock }: { database: Database; clock: Clock }) {
+/**
+ * Everything the People side needs, with e-mail kept in memory. Its logins use
+ * the Workspace's cookies, or an Association site's for the Owner Area.
+ */
+export function testServices({
+  database,
+  clock,
+  surface = "workspace",
+}: {
+  database: Database;
+  clock: Clock;
+  surface?: "workspace" | "site";
+}) {
   const mailer = new MemoryTransport();
   const services: AcceptanceServices = {
     database,
     clock,
-    auth: createPeopleAuth({ database, mailer, clock }),
+    auth: createPeopleAuth({ database, mailer, clock, surface }),
     throttle: createThrottle({ database, clock }),
     run: createCommandRunner({ database, clock, mailer }),
   };

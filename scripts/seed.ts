@@ -8,10 +8,14 @@
  * To add a presenter's Manager login (D-150), set SEED_PRESENTER_NAME,
  * SEED_PRESENTER_EMAIL and SEED_PRESENTER_PASSWORD. They enrol an authenticator
  * app at their first sign-in.
+ *
+ * Pat Alvarez's Owner Area login (D-150) takes SEED_PAT_ALVAREZ_PASSWORD, at
+ * least 12 characters. Without it Pat gets a password nobody knows.
  */
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
 import { HERON_REACH_SUBDOMAIN, seedHeronReach, type Presenter } from "@/seed/heron-reach";
+import { PAT_ALVAREZ_EMAIL } from "@/seed/heron-reach-roster";
 
 const resetMoment = process.env.SEED_RESET_MOMENT ? new Date(process.env.SEED_RESET_MOMENT) : new Date();
 if (Number.isNaN(resetMoment.getTime())) {
@@ -30,9 +34,21 @@ function presenterFromEnvironment(): Presenter | undefined {
 const presenter = presenterFromEnvironment();
 const database = createDatabase();
 try {
-  const { associationId } = await seedHeronReach({ database, clock: new FakeClock(resetMoment), resetMoment, presenter });
+  const patAlvarezPassword = process.env.SEED_PAT_ALVAREZ_PASSWORD || undefined;
+  const { associationId } = await seedHeronReach({
+    database,
+    clock: new FakeClock(resetMoment),
+    resetMoment,
+    presenter,
+    patAlvarezPassword,
+  });
   console.log(`Seeded Heron Reach (${associationId}) at ${HERON_REACH_SUBDOMAIN}, R = ${resetMoment.toISOString()}.`);
   if (presenter) console.log(`Presenter login: ${presenter.email}.`);
+  console.log(
+    patAlvarezPassword
+      ? `Owner Area login: ${PAT_ALVAREZ_EMAIL}, with SEED_PAT_ALVAREZ_PASSWORD.`
+      : `Pat Alvarez (${PAT_ALVAREZ_EMAIL}) has a password nobody knows: set SEED_PAT_ALVAREZ_PASSWORD to sign in as Pat.`,
+  );
 } finally {
   await database.close();
 }

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { internalPath, surfaceForHost } from "@/lib/routing/address";
+import { internalPath, isOwnerAreaPath, surfaceForHost } from "@/lib/routing/address";
 import { surfaceCookie } from "@/lib/routing/surface-cookie";
 
 /**
@@ -17,18 +17,19 @@ export function proxy(request: NextRequest) {
   url.pathname = internalPath(surface, request.nextUrl.pathname);
   const response = NextResponse.rewrite(url);
 
-  if (surface.kind === "workspace" || surface.kind === "staff") {
-    // Private surfaces are never cached or indexed.
+  const ownerArea = surface.kind === "site" && isOwnerAreaPath(request.nextUrl.pathname);
+  if (surface.kind === "workspace" || surface.kind === "staff" || ownerArea) {
+    // Private surfaces, and the Owner Area on an Association's address, are never cached or indexed.
     response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
 
-    // The Workspace's cookie is its People session, set only at sign-in. The
-    // Staff Console holds an anonymous id until staff sign-in (ticket 30).
-    if (surface.kind === "staff") {
-      const cookie = surfaceCookie(surface.kind, request.nextUrl.protocol === "https:");
-      if (!request.cookies.has(cookie.name)) {
-        response.cookies.set(cookie.name, crypto.randomUUID(), cookie.options);
-      }
+  // The Workspace's and the Owner Area's cookies are People sessions, set only at
+  // sign-in. The Staff Console holds an anonymous id until staff sign-in (ticket 30).
+  if (surface.kind === "staff") {
+    const cookie = surfaceCookie(surface.kind, request.nextUrl.protocol === "https:");
+    if (!request.cookies.has(cookie.name)) {
+      response.cookies.set(cookie.name, crypto.randomUUID(), cookie.options);
     }
   }
   return response;

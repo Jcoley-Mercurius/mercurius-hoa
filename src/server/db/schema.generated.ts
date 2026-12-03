@@ -360,6 +360,30 @@ export interface NoticeWithdrawal {
   withdrawnByName: string;
 }
 
+export interface OwnerAccess {
+  associationId: string;
+  bannerAcknowledgedAt: Timestamp | null;
+  grantedAt: Timestamp;
+  id: Generated<string>;
+  invitationId: string | null;
+  ownershipStatement: string | null;
+  personId: string;
+  rosterOwnerId: string | null;
+  rosterRepresentativeId: string | null;
+}
+
+export interface OwnerInvitation {
+  associationId: string;
+  email: string;
+  expiresAt: Timestamp;
+  id: Generated<string>;
+  invitedAt: Timestamp;
+  rosterOwnerId: string | null;
+  rosterRepresentativeId: string | null;
+  sequence: Generated<Int8>;
+  tokenHash: string;
+}
+
 export interface PeopleAccount {
   accessToken: string | null;
   accessTokenExpiresAt: Timestamp | null;
@@ -523,6 +547,8 @@ export interface DB {
   noticeVersion: NoticeVersion;
   noticeVersionAgendaItem: NoticeVersionAgendaItem;
   noticeWithdrawal: NoticeWithdrawal;
+  ownerAccess: OwnerAccess;
+  ownerInvitation: OwnerInvitation;
   "people.account": PeopleAccount;
   "people.attempt": PeopleAttempt;
   "people.session": PeopleSession;

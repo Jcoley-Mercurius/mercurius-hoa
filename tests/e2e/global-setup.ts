@@ -6,7 +6,7 @@ import { createCommandRunner } from "@/server/commands/command";
 import { createDatabase } from "@/server/db/database";
 import { MemoryTransport } from "@/server/mail/transport";
 import { seedHeronReach } from "@/seed/heron-reach";
-import { invitedManager, STAFF } from "../integration/support";
+import { invitedManager, PASSWORD, STAFF } from "../integration/support";
 import { NOT_LAUNCHED, OFFLINE, PINNED_R } from "./addresses";
 
 /**
@@ -33,7 +33,8 @@ export default async function globalSetup() {
   const database = createDatabase("postgresql://postgres:postgres@127.0.0.1:54422/postgres");
   try {
     const clock = new FakeClock(PINNED_R);
-    await seedHeronReach({ database, clock, resetMoment: PINNED_R });
+    // Pat Alvarez signs in to the Owner Area with a known password (D-150).
+    await seedHeronReach({ database, clock, resetMoment: PINNED_R, patAlvarezPassword: PASSWORD });
 
     clock.set(PINNED_R);
     const mailer = new MemoryTransport();

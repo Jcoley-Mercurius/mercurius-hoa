@@ -1,0 +1,13 @@
+import type { PublicSite } from "@/server/site/public-site";
+
+/**
+ * The refusal a login without access sees (D-018): a tenant, another resident,
+ * a former owner, or a Manager who owns nothing here.
+ */
+export function noAccessMessage(site: PublicSite): string {
+  return (
+    `This login doesn't have access to the ${site.displayName} Owner Area. ` +
+    "The Owner Area is only for Parcel Owners on the Association's Roster, so tenants and other residents can't have access. " +
+    `If you own a Parcel here, contact ${site.firm.name}.`
+  );
+}
