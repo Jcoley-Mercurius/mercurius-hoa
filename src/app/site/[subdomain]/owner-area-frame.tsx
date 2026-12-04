@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import type { OwnerAreaVisitor } from "@/server/owner-area/sign-in";
 import type { PublicSite } from "@/server/site/public-site";
-import { noAccessMessage } from "./owner-copy";
+import { noAccessMessage, suspendedMessage } from "./owner-copy";
 import { AcknowledgeBannerForm, OwnerSignOutButton } from "./owner-forms";
 
 /**
@@ -32,13 +32,13 @@ export function FirmContact({ site }: { site: PublicSite }) {
   );
 }
 
-/** What a signed-in login without access sees: a clear refusal (D-018). */
-export function NoAccess({ site }: { site: PublicSite }) {
+/** What a signed-in login without access sees: a clear refusal (D-018), or that it is suspended (D-060). */
+export function NoAccess({ site, suspended }: { site: PublicSite; suspended: boolean }) {
   return (
     <main className="mx-auto max-w-3xl px-6 py-10">
-      <h1 className="mb-6 text-3xl font-semibold">No Owner Area access</h1>
+      <h1 className="mb-6 text-3xl font-semibold">{suspended ? "Owner Area access suspended" : "No Owner Area access"}</h1>
       <p role="alert" className="mb-6 max-w-prose">
-        {noAccessMessage(site)}
+        {suspended ? suspendedMessage(site) : noAccessMessage(site)}
       </p>
       <OwnerSignOutButton />
     </main>
@@ -48,6 +48,7 @@ export function NoAccess({ site }: { site: PublicSite }) {
 const NAV = [
   { href: "/owner-area", label: "Owner Area" },
   { href: "/owner-area/your-details", label: "Your details" },
+  { href: "/owner-area/your-login", label: "Your login" },
 ] as const;
 
 export function OwnerAreaFrame({

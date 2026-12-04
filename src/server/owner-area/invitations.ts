@@ -4,7 +4,7 @@ import { hashPassword } from "better-auth/crypto";
 import { sql } from "kysely";
 
 import { siteStatus } from "@/server/associations/site-status";
-import { CommandRefused, defineCommand } from "@/server/commands/command";
+import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
 import type { Database, Tx } from "@/server/db/database";
 import { siteOrigin } from "@/server/env";
 import { isFictionalAddress, normaliseEmail } from "@/server/people/addresses";
@@ -16,7 +16,9 @@ import {
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
 } from "@/server/people/invitations";
-import { rosterPersonFacts, type RosterPerson, type RosterPersonFacts } from "./access";
+import { loadRoster } from "@/server/roster/store";
+import { rosterPersonFacts, suspensionInForce, type RosterPerson, type RosterPersonFacts } from "./access";
+import { personKey, readBulkInvite, type BulkInviteContext, type BulkInvitePlan } from "./bulk-invite-csv";
 import { ownershipStatement } from "./statement";
 
 /**
@@ -54,80 +56,204 @@ export const inviteOwner = defineCommand<InviteOwnerInput, { invitationId: strin
   name: "owner_area.invite",
   actors: ["manager"],
   associationId: (input) => input.associationId,
-  async execute({ tx, now, associationId, sendEmail }, input) {
+  async execute(context, input) {
     const email = normaliseEmail(input.email);
     if (!email) throw new CommandRefused(this.name, `"${input.email.trim()}" is not an e-mail address.`);
 
-    const association = await associationFacts(tx, associationId);
-    if ((await siteStatus(tx, associationId)) !== "live") {
-      throw new CommandRefused(
-        this.name,
-        "The website isn't live, and the invitation link opens on it. Launch the website, then invite owners.",
-      );
-    }
-    const person = await rosterPersonFacts(tx, input.person);
+    const association = await associationFacts(context.tx, context.associationId);
+    await refuseUnlessLive(this.name, context.tx, context.associationId);
+    const person = await rosterPersonFacts(context.tx, input.person);
     if (!person) throw new CommandRefused(this.name, "There is no such person on the Roster.");
     refuseIneligible(this.name, person);
     if (person.accessId) throw new CommandRefused(this.name, `${person.name} already has an Owner Area login.`);
 
-    // A fictional person's login can't sign in, so it can't accept for itself:
-    // only a demo's seed, acting for them, invites one (D-150).
-    const login = await loginForEmail(tx, email);
-    if (login?.signInDisabled && !(association.demo && isFictionalAddress(email))) {
-      throw new CommandRefused(this.name, `${email} belongs to a fictional demo person, who can't sign in.`);
-    }
-
-    const token = randomBytes(32).toString("base64url");
-    const expiresAt = invitationExpiry(now);
-    const { id: invitationId } = await tx
-      .insertInto("ownerInvitation")
-      .values({
-        associationId,
-        rosterOwnerId: "ownerId" in input.person ? input.person.ownerId : null,
-        rosterRepresentativeId: "representativeId" in input.person ? input.person.representativeId : null,
-        email,
-        tokenHash: hashInvitationToken(token),
-        invitedAt: now,
-        expiresAt,
-      })
-      .returning("id")
-      .executeTakeFirstOrThrow();
-
-    const link = ownerInvitationLink(association.subdomain, token);
-    const contact = association.firmName ?? "your community's management office";
-    await sendEmail({
-      kind: "owner_invitation",
-      to: email,
-      audience: "other",
-      subject: `Your invitation to the ${association.name} Owner Area`,
-      text: [
-        `${person.name},`,
-        "",
-        `You're invited to the Owner Area of ${association.name}'s website, where the Association's official documents are posted for Parcel Owners.`,
-        "",
-        login
-          ? "You already have a Mercurius HOA login with this address. Open this link and sign in to accept:"
-          : "Open this link to accept. You'll confirm that you own your Parcel and choose a password:",
-        link,
-        "",
-        `The link works once and expires on ${formatExpiry(expiresAt, association.timeZone)}. If it expires, ask ${contact} for a new one.`,
-        "",
-        "The login is for you alone. Accepting doesn't sign you up for notices by e-mail.",
-        "",
-        "If you weren't expecting this, you can ignore this e-mail.",
-      ].join("\n"),
-      oneTimeLinks: [link],
-    });
+    const sent = await sendOwnerInvitation(this.name, context, association, input.person, person, email);
 
     // The address stays on the invitation (D-146). The audit entry names the
     // person but not the address, which may be their Roster notice e-mail (D-061).
     return {
-      output: { invitationId, token },
+      output: sent,
       audit: {
-        invitationId,
+        invitationId: sent.invitationId,
         person: person.name,
         onBehalfOf: person.onBehalfOf?.name ?? null,
-        expiresAt: expiresAt.toISOString(),
+        expiresAt: sent.expiresAt.toISOString(),
+      },
+    };
+  },
+});
+
+async function refuseUnlessLive(command: string, tx: Tx, associationId: string) {
+  if ((await siteStatus(tx, associationId)) !== "live") {
+    throw new CommandRefused(
+      command,
+      "The website isn't live, and the invitation link opens on it. Launch the website, then invite owners.",
+    );
+  }
+}
+
+/** Records one invitation and e-mails its link. The caller has checked the person may be invited. */
+async function sendOwnerInvitation(
+  command: string,
+  { tx, now, associationId, sendEmail }: CommandContext,
+  association: AssociationFacts,
+  rosterPerson: RosterPerson,
+  person: RosterPersonFacts,
+  email: string,
+): Promise<{ invitationId: string; token: string; expiresAt: Date }> {
+  // A fictional person's login can't sign in, so it can't accept for itself:
+  // only a demo's seed, acting for them, invites one (D-150).
+  const login = await loginForEmail(tx, email);
+  if (login?.signInDisabled && !(association.demo && isFictionalAddress(email))) {
+    throw new CommandRefused(command, `${email} belongs to a fictional demo person, who can't sign in.`);
+  }
+
+  const token = randomBytes(32).toString("base64url");
+  const expiresAt = invitationExpiry(now);
+  const { id: invitationId } = await tx
+    .insertInto("ownerInvitation")
+    .values({
+      associationId,
+      rosterOwnerId: "ownerId" in rosterPerson ? rosterPerson.ownerId : null,
+      rosterRepresentativeId: "representativeId" in rosterPerson ? rosterPerson.representativeId : null,
+      email,
+      tokenHash: hashInvitationToken(token),
+      invitedAt: now,
+      expiresAt,
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+
+  const link = ownerInvitationLink(association.subdomain, token);
+  const contact = association.firmName ?? "your community's management office";
+  await sendEmail({
+    kind: "owner_invitation",
+    to: email,
+    audience: "other",
+    subject: `Your invitation to the ${association.name} Owner Area`,
+    text: [
+      `${person.name},`,
+      "",
+      `You're invited to the Owner Area of ${association.name}'s website, where the Association's official documents are posted for Parcel Owners.`,
+      "",
+      login
+        ? "You already have a Mercurius HOA login with this address. Open this link and sign in to accept:"
+        : "Open this link to accept. You'll confirm that you own your Parcel and choose a password:",
+      link,
+      "",
+      `The link works once and expires on ${formatExpiry(expiresAt, association.timeZone)}. If it expires, ask ${contact} for a new one.`,
+      "",
+      "The login is for you alone. Accepting doesn't sign you up for notices by e-mail.",
+      "",
+      "If you weren't expecting this, you can ignore this e-mail.",
+    ].join("\n"),
+    oneTimeLinks: [link],
+  });
+  return { invitationId, token, expiresAt };
+}
+
+// ---------------------------------------------------------------------------
+// Invite in bulk, from the bulk-invite CSV (a Manager, D-146)
+// ---------------------------------------------------------------------------
+
+/** What the bulk-invite screen shows for a file, before anything is sent. */
+export interface BulkInvitePreview extends BulkInvitePlan {
+  /** Why nothing can be sent at all, such as the website not being live. */
+  blocked: string | null;
+}
+
+async function bulkInviteContext(tx: Tx, associationId: string, now: Date): Promise<BulkInviteContext> {
+  const roster = await loadRoster(tx, associationId);
+  const grants = await tx
+    .selectFrom("ownerAccess")
+    .select(["rosterOwnerId", "rosterRepresentativeId"])
+    .where("associationId", "=", associationId)
+    .execute();
+  const open = await invitationsWithFacts(tx, associationId).execute();
+  const key = (row: { rosterOwnerId: string | null; rosterRepresentativeId: string | null }) =>
+    personKey(row.rosterOwnerId ? { ownerId: row.rosterOwnerId } : { representativeId: row.rosterRepresentativeId! });
+  return {
+    roster,
+    withLogin: new Set(grants.map(key)),
+    invitedOpen: new Set(open.filter((row) => asInvitation(row, now).status === "open").map(key)),
+  };
+}
+
+export async function previewBulkInvite(
+  database: Database,
+  associationId: string,
+  csv: string,
+  now: Date,
+): Promise<BulkInvitePreview> {
+  return database.inAssociation(associationId, async (tx) => {
+    const plan = readBulkInvite(csv, await bulkInviteContext(tx, associationId, now));
+    const live = (await siteStatus(tx, associationId)) === "live";
+    return {
+      ...plan,
+      blocked: live ? null : "The website isn't live, and invitation links open on it. Launch the website, then invite owners.",
+    };
+  });
+}
+
+export interface BulkInviteInput {
+  associationId: string;
+  /** The CSV's text, as previewed. */
+  csv: string;
+  /** How many invitations the preview showed: a Roster that changed since is refused. */
+  expected: number;
+}
+
+/**
+ * Sends every invitation a clean bulk-invite file names, in one go. People who
+ * already have a login are left out. The Roster is unchanged (D-146).
+ */
+export const bulkInviteOwners = defineCommand<BulkInviteInput, { invited: number }>({
+  name: "owner_area.bulk_invite",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const { tx, associationId } = context;
+    await refuseUnlessLive(this.name, tx, associationId);
+    const plan = readBulkInvite(input.csv, await bulkInviteContext(tx, associationId, context.now));
+    if (plan.problems.length > 0) {
+      const count = plan.problems.length;
+      throw new CommandRefused(
+        this.name,
+        `The file has ${count} ${count === 1 ? "problem" : "problems"}. Fix ${count === 1 ? "it" : "them"} and check it again.`,
+      );
+    }
+    if (plan.invitations.length === 0) {
+      throw new CommandRefused(this.name, "Everyone in the file already has a login. There is nobody to invite.");
+    }
+    if (plan.invitations.length !== input.expected) {
+      throw new CommandRefused(
+        this.name,
+        "The Roster or the logins have changed since this preview. Check the file again to see who it would invite now.",
+      );
+    }
+
+    const association = await associationFacts(tx, associationId);
+    const sent: { invitationId: string; person: string; onBehalfOf: string | null; emailFrom: string }[] = [];
+    for (const invitation of plan.invitations) {
+      const person = (await rosterPersonFacts(tx, invitation.person))!;
+      const { invitationId } = await sendOwnerInvitation(
+        this.name,
+        context,
+        association,
+        invitation.person,
+        person,
+        invitation.email,
+      );
+      sent.push({ invitationId, person: invitation.name, onBehalfOf: invitation.onBehalfOf, emailFrom: invitation.emailFrom });
+    }
+
+    // Names and where each address came from; never the addresses (D-061).
+    return {
+      output: { invited: sent.length },
+      audit: {
+        rows: plan.rowCount,
+        invited: sent,
+        alreadyHaveLogin: plan.alreadyHaveLogin.map((p) => (p.onBehalfOf ? `${p.name} (for ${p.onBehalfOf})` : p.name)),
       },
     };
   },
@@ -294,6 +420,8 @@ function refuseUnlessOpen(command: string, status: InvitationStatus) {
 // Reads
 // ---------------------------------------------------------------------------
 
+type AssociationFacts = Awaited<ReturnType<typeof associationFacts>>;
+
 async function associationFacts(tx: Tx, associationId: string) {
   const row = await tx
     .selectFrom("association")
@@ -428,7 +556,17 @@ export interface RosterPersonAccess {
   /** The basis, for a representative. */
   basis: string | null;
   /** Their login, if they have accepted: its e-mail shown beside the notice e-mail (D-059). */
-  login: { email: string; grantedAt: Date; active: boolean } | null;
+  login: {
+    personId: string;
+    email: string;
+    grantedAt: Date;
+    /** Whether it gives access now: the Roster gives it, and it isn't suspended. */
+    active: boolean;
+    /** The Manager's suspension in force, if any (D-060). */
+    suspension: { suspendedAt: Date; reason: string } | null;
+    /** Whether it signs in with an authenticator app, which a Manager can reset (D-126). */
+    twoFactorEnabled: boolean;
+  } | null;
   /** The latest invitation, if any. */
   invitation: { email: string; invitedAt: Date; expiresAt: Date; status: InvitationStatus } | null;
   /** Why they can't be invited, if they can't: see RosterPersonFacts. */
@@ -480,8 +618,19 @@ export async function ownerAreaAccessForOwner(
           .select(["personId", "grantedAt"])
           .where("id", "=", facts.accessId)
           .executeTakeFirstOrThrow();
-        const { rows } = await sql<{ email: string }>`select email from people.person(${access.personId}::uuid)`.execute(tx);
-        login = { email: rows[0]?.email ?? "", grantedAt: access.grantedAt, active: facts.ineligible === null };
+        const { rows } = await sql<{ email: string; twoFactorEnabled: boolean }>`
+          select p.email, people.second_factor_enabled(p.id) as "twoFactorEnabled"
+          from people.person(${access.personId}::uuid) p
+        `.execute(tx);
+        const suspension = await suspensionInForce(tx, associationId, access.personId);
+        login = {
+          personId: access.personId,
+          email: rows[0]?.email ?? "",
+          grantedAt: access.grantedAt,
+          active: facts.ineligible === null && suspension === null,
+          suspension: suspension && { suspendedAt: suspension.suspendedAt, reason: suspension.reason },
+          twoFactorEnabled: rows[0]?.twoFactorEnabled ?? false,
+        };
       }
       const invitation = latest ? asInvitation(latest, now) : null;
       result.push({

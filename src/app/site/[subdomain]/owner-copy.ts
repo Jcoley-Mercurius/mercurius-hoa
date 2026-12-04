@@ -11,3 +11,11 @@ export function noAccessMessage(site: PublicSite): string {
     `If you own a Parcel here, contact ${site.firm.name}.`
   );
 }
+
+/** What a suspended login sees (D-060). The Manager's reason is theirs, not shown here. */
+export function suspendedMessage(site: PublicSite): string {
+  return (
+    `This login's access to the ${site.displayName} Owner Area has been suspended by the Association's management. ` +
+    `To ask about it, contact ${site.firm.name}.`
+  );
+}

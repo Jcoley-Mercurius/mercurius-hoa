@@ -26,6 +26,10 @@ import {
   removeParcelAction,
   removeRepresentativeAction,
   revokeConsentAction,
+  ownerLoginAction,
+  previewBulkInviteAction,
+  sendBulkInviteAction,
+  type BulkInviteState,
   type UploadPreview as Preview,
   type UploadState,
 } from "./actions";
@@ -628,5 +632,202 @@ export function InviteOwnerForm({
       </div>
       <SubmitButton>{again ? "Send a new invitation" : "Invite to the Owner Area"}</SubmitButton>
     </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// An owner's login: suspend, lift, reset the second factor (D-060, D-126)
+// ---------------------------------------------------------------------------
+
+const LOGIN_FORMS = {
+  suspend: {
+    summary: "Suspend this login",
+    explain:
+      "They lose Owner Area access from their next page, for every Parcel and entity the login acts for, until a Manager lifts the suspension. The Roster doesn't change.",
+    hint: "Recorded with the suspension, such as “Login shared with a tenant”. Not shown to the owner.",
+    submit: "Suspend the login",
+  },
+  lift: {
+    summary: "Lift the suspension",
+    explain: "Their access comes back at once, as long as the Roster still shows them holding a Parcel.",
+    hint: "Recorded with the change, such as “Spoke to the owner on 3 December”.",
+    submit: "Lift the suspension",
+  },
+  reset: {
+    summary: "Reset their two-step sign-in",
+    explain:
+      "For an owner who has lost their authenticator app. They then sign in with their e-mail and password alone, and can set the app up again. They are e-mailed that it happened. Check it is really them first.",
+    hint: "Recorded with the reset, such as “Lost phone; confirmed by call to the number on file”.",
+    submit: "Reset two-step sign-in",
+  },
+} as const;
+
+/** One of a Manager's actions on an owner's login. Each needs a reason, which is recorded. */
+export function OwnerLoginForm({
+  associationId,
+  ownerId,
+  personId,
+  name,
+  what,
+}: {
+  associationId: string;
+  ownerId: string;
+  personId: string;
+  name: string;
+  what: keyof typeof LOGIN_FORMS;
+}) {
+  const copy = LOGIN_FORMS[what];
+  const [state, action] = useRoundedAction(ownerLoginAction.bind(null, associationId, ownerId, personId, what));
+  return (
+    <details className="mt-4" open={state.problem !== null || undefined}>
+      <summary className="cursor-pointer underline underline-offset-4">{copy.summary}</summary>
+      <form action={action} aria-label={`${copy.summary}: ${name}`} className="mt-4" noValidate>
+        <p className="mb-4 max-w-prose">{copy.explain}</p>
+        <FormProblem message={state.problem} />
+        <div key={state.round}>
+          <TextAreaField label="Reason" hint={copy.hint} name="reason" rows={2} defaultValue={typed(state, "reason", null)} required />
+        </div>
+        <button type="submit" className={SECONDARY}>
+          {copy.submit}
+        </button>
+      </form>
+    </details>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Bulk invite: check the file, then send (D-146)
+// ---------------------------------------------------------------------------
+
+export function BulkInviteForm({ associationId }: { associationId: string }) {
+  const [state, action] = useActionState<BulkInviteState, FormData>(previewBulkInviteAction.bind(null, associationId), {
+    problem: null,
+  });
+  return (
+    <>
+      <form action={action} aria-label="Check a bulk-invite CSV" noValidate>
+        <FormProblem message={state.problem} />
+        <Field
+          label="Bulk-invite CSV"
+          hint="The file is checked against the Roster first. Nobody is invited until you send."
+          name="file"
+          type="file"
+          accept=".csv,text/csv"
+          className="[&_input]:text-base"
+          required
+        />
+        <SubmitButton>Check the file</SubmitButton>
+      </form>
+      {state.preview && <BulkInvitePreview key={state.preview.csv} associationId={associationId} preview={state.preview} />}
+    </>
+  );
+}
+
+function BulkInvitePreview({
+  associationId,
+  preview,
+}: {
+  associationId: string;
+  preview: NonNullable<BulkInviteState["preview"]>;
+}) {
+  const [state, action] = useActionState(sendBulkInviteAction.bind(null, associationId), EMPTY);
+  const { problems, invitations, alreadyHaveLogin } = preview;
+
+  if (problems.length > 0) {
+    return (
+      <section aria-labelledby="preview-heading" className="mt-10 border-t border-border pt-8">
+        <h2 id="preview-heading" className="text-2xl font-semibold">
+          {problems.length} {problems.length === 1 ? "problem" : "problems"} in {preview.fileName}
+        </h2>
+        <p className="mt-2 max-w-prose">Nobody has been invited. Fix these in your spreadsheet, save it as CSV and check it again.</p>
+        <table className="mt-4 w-full border-collapse text-left">
+          <caption className="sr-only">Problems, by spreadsheet row</caption>
+          <thead>
+            <tr className="border-b-2 border-foreground/60">
+              <th scope="col" className="w-24 py-2 pr-4">Row</th>
+              <th scope="col" className="py-2">Problem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {problems.map((problem, i) => (
+              <tr key={i} className="border-b border-border align-top">
+                <td className="py-2 pr-4">{problem.row ?? "File"}</td>
+                <td className="py-2">{problem.message}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    );
+  }
+
+  return (
+    <section aria-labelledby="preview-heading" className="mt-10 border-t border-border pt-8">
+      <h2 id="preview-heading" className="text-2xl font-semibold">
+        Who {preview.fileName} would invite
+      </h2>
+      <p className="mt-2 max-w-prose">
+        {preview.rowCount} rows: {invitations.length} {invitations.length === 1 ? "person" : "people"} to invite
+        {alreadyHaveLogin.length > 0 && `, ${alreadyHaveLogin.length} who already ${alreadyHaveLogin.length === 1 ? "has" : "have"} a login`}.
+        Nothing has been sent yet. The addresses are kept on the invitations only: the Roster doesn&apos;t change.
+      </p>
+
+      {invitations.length > 0 && (
+        <table className="mt-6 w-full border-collapse text-left">
+          <caption className="sr-only">The invitations to send</caption>
+          <thead>
+            <tr className="border-b-2 border-foreground/60">
+              <th scope="col" className="py-2 pr-4">Person</th>
+              <th scope="col" className="py-2 pr-4">Invitation goes to</th>
+              <th scope="col" className="py-2">Rows</th>
+            </tr>
+          </thead>
+          <tbody>
+            {invitations.map((invitation) => (
+              <tr key={invitation.email} className="border-b border-border align-top">
+                <th scope="row" className="py-2 pr-4 font-normal">
+                  {invitation.name}
+                  {invitation.onBehalfOf && `, for ${invitation.onBehalfOf}`}
+                  {invitation.replacesOpenInvitation && (
+                    <span className="block text-sm">Replaces the invitation already sent</span>
+                  )}
+                </th>
+                <td className="py-2 pr-4">
+                  {invitation.email}
+                  {invitation.emailFrom === "notice_email" && <span className="block text-sm">The notice e-mail on the Roster</span>}
+                </td>
+                <td className="py-2">{invitation.rows.join(", ")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {alreadyHaveLogin.length > 0 && (
+        <PreviewList title={`Already have a login (${alreadyHaveLogin.length}), so left out`}>
+          {alreadyHaveLogin.map((person) => (
+            <li key={`${person.name}-${person.rows[0]}`}>
+              {person.name}
+              {person.onBehalfOf && `, for ${person.onBehalfOf}`} (row {person.rows.join(", ")})
+            </li>
+          ))}
+        </PreviewList>
+      )}
+
+      {preview.blocked ? (
+        <p className="mt-6 font-semibold">{preview.blocked}</p>
+      ) : invitations.length > 0 ? (
+        <form action={action} aria-label="Send these invitations" className="mt-8" noValidate>
+          <FormProblem message={state.problem} />
+          <input type="hidden" name="csv" value={preview.csv} />
+          <input type="hidden" name="expected" value={invitations.length} />
+          <SubmitButton>
+            Send {invitations.length} {invitations.length === 1 ? "invitation" : "invitations"}
+          </SubmitButton>
+        </form>
+      ) : (
+        <p className="mt-6 font-semibold">Everyone in the file already has a login. There is nobody to invite.</p>
+      )}
+    </section>
   );
 }

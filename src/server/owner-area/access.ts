@@ -14,7 +14,8 @@ import type { Database, Tx } from "@/server/db/database";
  *
  * This matches who the Roster's removals warn about (`accessHolders`). It is
  * worked out on every request and never stored, so a recorded sale, death or
- * removal ends access at once. Suspension (ticket 14) adds one more condition.
+ * removal ends access at once. A Manager's suspension of the login, while in
+ * force, ends it too: for every person on the Roster the login acts as.
  */
 
 /** A person on the Roster: an owner who is a person, or an entity's representative. */
@@ -35,7 +36,11 @@ export interface OwnerAreaIdentity {
 
 /** The SQL condition that a grant `a`, through owner `o` and representative `r`, gives access now. */
 const GIVES_ACCESS = sql`
-  (
+  not exists (
+    select 1 from public.owner_login_suspension s
+    where s.association_id = a.association_id and s.person_id = a.person_id and s.lifted_at is null
+  )
+  and (
     (a.roster_owner_id is not null and not exists (
       select 1 from public.roster_representative cr where cr.owner_id = o.id and cr.ended_at is null
     ))
@@ -80,6 +85,34 @@ export async function activeAccess(tx: Tx, associationId: string, personId: stri
 
 export function ownerAreaAccess(database: Database, associationId: string, personId: string) {
   return database.inAssociation(associationId, (tx) => activeAccess(tx, associationId, personId));
+}
+
+/** A Manager's suspension of a login here, while it is in force (D-060). */
+export interface Suspension {
+  id: string;
+  suspendedAt: Date;
+  reason: string;
+}
+
+export async function suspensionInForce(tx: Tx, associationId: string, personId: string): Promise<Suspension | null> {
+  const row = await tx
+    .selectFrom("ownerLoginSuspension")
+    .select(["id", "suspendedAt", "reason"])
+    .where("associationId", "=", associationId)
+    .where("personId", "=", personId)
+    .where("liftedAt", "is", null)
+    .executeTakeFirst();
+  return row ?? null;
+}
+
+/** Owner Area access for a login and, when it has none, whether it is suspended here. */
+export function ownerAreaAccessOrSuspension(database: Database, associationId: string, personId: string) {
+  return database.inAssociation(associationId, async (tx) => {
+    const identities = await activeAccess(tx, associationId, personId);
+    if (identities.length > 0) return { identities, suspended: false };
+    const suspended = (await suspensionInForce(tx, associationId, personId)) !== null;
+    return { identities, suspended };
+  });
 }
 
 // ---------------------------------------------------------------------------

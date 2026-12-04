@@ -278,6 +278,18 @@ export interface EmailMessage {
   withheld: string | null;
 }
 
+export interface LoginEmailChange {
+  associationId: string;
+  confirmedAt: Timestamp | null;
+  expiresAt: Timestamp;
+  id: Generated<string>;
+  newEmail: string;
+  personId: string;
+  requestedAt: Timestamp;
+  sequence: Generated<Int8>;
+  tokenHash: string;
+}
+
 export interface ManagerInvitation {
   associationId: string;
   email: string;
@@ -382,6 +394,16 @@ export interface OwnerInvitation {
   rosterRepresentativeId: string | null;
   sequence: Generated<Int8>;
   tokenHash: string;
+}
+
+export interface OwnerLoginSuspension {
+  associationId: string;
+  id: Generated<string>;
+  liftedAt: Timestamp | null;
+  liftReason: string | null;
+  personId: string;
+  reason: string;
+  suspendedAt: Timestamp;
 }
 
 export interface PeopleAccount {
@@ -541,6 +563,7 @@ export interface DB {
   candidate: Candidate;
   emailDelivery: EmailDelivery;
   emailMessage: EmailMessage;
+  loginEmailChange: LoginEmailChange;
   managerInvitation: ManagerInvitation;
   managerRole: ManagerRole;
   notice: Notice;
@@ -549,6 +572,7 @@ export interface DB {
   noticeWithdrawal: NoticeWithdrawal;
   ownerAccess: OwnerAccess;
   ownerInvitation: OwnerInvitation;
+  ownerLoginSuspension: OwnerLoginSuspension;
   "people.account": PeopleAccount;
   "people.attempt": PeopleAttempt;
   "people.session": PeopleSession;

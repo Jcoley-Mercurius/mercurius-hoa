@@ -12,7 +12,7 @@ import {
   type Request,
   type SignedInPerson,
 } from "@/server/people/sign-in";
-import { ownerAreaAccess, type OwnerAreaIdentity } from "./access";
+import { ownerAreaAccessOrSuspension, type OwnerAreaIdentity } from "./access";
 import { acceptOwnerInvitation, viewOwnerInvitation } from "./invitations";
 
 /**
@@ -26,8 +26,11 @@ import { acceptOwnerInvitation, viewOwnerInvitation } from "./invitations";
 
 export type OwnerAreaVisitor =
   | { kind: "signed-out" }
-  /** Signed in, but the Roster gives this login no access here: a tenant, a non-owner, a former owner. */
-  | { kind: "no-access"; person: SignedInPerson }
+  /**
+   * Signed in, but without access here: the Roster gives it none (a tenant, a
+   * non-owner, a former owner), or a Manager has suspended it (D-060).
+   */
+  | { kind: "no-access"; person: SignedInPerson; suspended: boolean }
   | { kind: "owner"; person: SignedInPerson; identities: OwnerAreaIdentity[] };
 
 /** Who is visiting the Owner Area on this request, and whether they have access now. */
@@ -38,15 +41,15 @@ export async function ownerAreaVisitor(
 ): Promise<OwnerAreaVisitor> {
   const person = await signedInPerson(services, headers);
   if (!person) return { kind: "signed-out" };
-  const identities = await ownerAreaAccess(services.database, associationId, person.id);
-  return identities.length > 0 ? { kind: "owner", person, identities } : { kind: "no-access", person };
+  const { identities, suspended } = await ownerAreaAccessOrSuspension(services.database, associationId, person.id);
+  return identities.length > 0 ? { kind: "owner", person, identities } : { kind: "no-access", person, suspended };
 }
 
 export type OwnerSignInResult =
   | { kind: "signed-in"; cookies: Headers }
   | { kind: "second-factor"; cookies: Headers }
   /** The password was right, but the login has no access here; it has been signed out again. */
-  | { kind: "no-access" }
+  | { kind: "no-access"; suspended: boolean }
   | Refusal;
 
 interface SessionOptions {
@@ -89,12 +92,15 @@ async function afterSession(
   associationId: string,
   cookies: Headers,
   { keepWithoutAccess = false }: SessionOptions,
-): Promise<{ kind: "signed-in"; cookies: Headers } | { kind: "no-access" }> {
+): Promise<{ kind: "signed-in"; cookies: Headers } | { kind: "no-access"; suspended: boolean }> {
   const signedIn = withCookies(request, cookies);
   const visitor = await ownerAreaVisitor(services, associationId, signedIn.headers);
-  if (visitor.kind === "owner" || keepWithoutAccess) return { kind: "signed-in", cookies };
+  if (visitor.kind === "owner") return { kind: "signed-in", cookies };
+  // A suspended login is never kept signed in, not even to accept an invitation.
+  const suspended = visitor.kind === "no-access" && visitor.suspended;
+  if (keepWithoutAccess && !suspended) return { kind: "signed-in", cookies };
   await signOut(services, signedIn.headers);
-  return { kind: "no-access" };
+  return { kind: "no-access", suspended };
 }
 
 // ---------------------------------------------------------------------------

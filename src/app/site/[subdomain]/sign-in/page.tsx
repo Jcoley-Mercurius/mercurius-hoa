@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { safeNext } from "@/lib/routing/next-path";
 import { publicSite } from "../load";
 import { FirmContact } from "../owner-area-frame";
-import { noAccessMessage } from "../owner-copy";
+import { noAccessMessage, suspendedMessage } from "../owner-copy";
 import { OwnerSignInForm } from "../owner-forms";
 import { currentVisitor } from "../owner-session";
 
@@ -33,7 +33,7 @@ export default async function OwnerSignIn({ params, searchParams }: Props) {
       )}
       {refused && (
         <p role="alert" className="mb-6 max-w-prose rounded-md border-2 border-problem bg-problem-background p-4 font-semibold text-problem">
-          {noAccessMessage(site)}
+          {refused === "suspended" ? suspendedMessage(site) : noAccessMessage(site)}
         </p>
       )}
       <p className="mb-6 max-w-prose">

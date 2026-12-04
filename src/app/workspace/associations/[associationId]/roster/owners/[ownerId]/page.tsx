@@ -11,6 +11,7 @@ import {
   AddRepresentativeForm,
   EditOwnerForm,
   InviteOwnerForm,
+  OwnerLoginForm,
   RecordConsentForm,
   RemoveRepresentativeForm,
   RevokeConsentForm,
@@ -28,6 +29,9 @@ const CONSENT_STATUS: Record<string, string> = {
 
 const ACCESS_STATUS: Record<string, string> = {
   invited: "Invitation sent.",
+  suspended: "Login suspended. It has no Owner Area access until the suspension is lifted.",
+  lifted: "Suspension lifted.",
+  reset: "Two-step sign-in reset. The owner has been e-mailed.",
 };
 
 export const metadata: Metadata = { title: "Owner" };
@@ -93,6 +97,26 @@ export default async function OwnerPage({ params, searchParams }: Props) {
                   {person.basis && `, ${person.basis}`}
                 </h3>
                 <AccessState person={person} timeZone={timeZone} />
+                {person.login && (
+                  <>
+                    <OwnerLoginForm
+                      associationId={associationId}
+                      ownerId={owner.id}
+                      personId={person.login.personId}
+                      name={person.name}
+                      what={person.login.suspension ? "lift" : "suspend"}
+                    />
+                    {person.login.twoFactorEnabled && (
+                      <OwnerLoginForm
+                        associationId={associationId}
+                        ownerId={owner.id}
+                        personId={person.login.personId}
+                        name={person.name}
+                        what="reset"
+                      />
+                    )}
+                  </>
+                )}
                 {!person.login && person.ineligible === null && (
                   <InviteOwnerForm
                     associationId={associationId}
@@ -219,10 +243,22 @@ function AccessState({ person, timeZone }: { person: RosterPersonAccess; timeZon
   const { login, invitation } = person;
   if (login) {
     return (
-      <p className="mt-2 max-w-prose">
-        Login <strong>{login.email}</strong>, since {formatInstant(login.grantedAt, timeZone)}.{" "}
-        {login.active ? "Has access." : "No access now: the Roster shows no Parcel giving it."}
-      </p>
+      <>
+        <p className="mt-2 max-w-prose">
+          Login <strong>{login.email}</strong>, since {formatInstant(login.grantedAt, timeZone)}.{" "}
+          {login.active
+            ? "Has access."
+            : person.ineligible !== null
+              ? "No access now: the Roster shows no Parcel giving it."
+              : "No access now: suspended."}{" "}
+          {login.twoFactorEnabled ? "Signs in with an authenticator app." : "Signs in with a password alone."}
+        </p>
+        {login.suspension && (
+          <p className="mt-2 max-w-prose rounded-md border-2 border-problem bg-problem-background p-3">
+            <strong>Suspended</strong> on {formatInstant(login.suspension.suspendedAt, timeZone)}: {login.suspension.reason}
+          </p>
+        )}
+      </>
     );
   }
   if (person.ineligible === "no_parcel") {

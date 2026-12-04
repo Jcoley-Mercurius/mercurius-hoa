@@ -21,7 +21,7 @@ export default async function YourDetailsPage({ params, searchParams }: Props) {
   const { consent } = await searchParams;
   const site = await publicSite(subdomain);
   const visitor = await requireVisitor(site, "/owner-area/your-details");
-  if (visitor.kind === "no-access") return <NoAccess site={site} />;
+  if (visitor.kind === "no-access") return <NoAccess site={site} suspended={visitor.suspended} />;
   const details = await yourDetails(ownerAreaServices().database, site.associationId, visitor.person.id);
 
   return (

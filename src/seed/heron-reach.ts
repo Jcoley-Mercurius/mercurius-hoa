@@ -22,6 +22,7 @@ import { addCandidate, openBidRequest } from "@/server/bid-requests/commands";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
 import { addAgendaItem, createNotice, editNotice, publishNotice } from "@/server/notices/commands";
 import { acceptOwnerInvitation, inviteOwner, viewOwnerInvitation } from "@/server/owner-area/invitations";
+import { suspendOwnerLogin } from "@/server/owner-area/logins";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
 import { applyRosterUpload } from "@/server/roster/commands";
 import { getRoster, getRosterOwner } from "@/server/roster/queries";
@@ -41,7 +42,7 @@ import {
  * record and audit entry is real. Every date is relative to the reset moment R
  * in US Eastern time; the fiscal year is the calendar year.
  *
- * Later tickets extend it with a suspended login and Access Requests, documents,
+ * Later tickets extend it with Access Requests, documents,
  * Contracts, the landscape Bid Request's Referrals and other Bids, and the past
  * Members' Meeting (D-153 to D-155).
  */
@@ -115,6 +116,8 @@ export const HERON_REACH_TIMELINE = {
   landscapeOpened: -30,
   /** Gulfline e-mails its "same price as last year" Bid, and Dana records it that day (D-155). */
   gulflineBidRecorded: -12,
+  /** Dana suspends one fictional owner's login (D-153). */
+  ownerLoginSuspended: -5,
   landscapeBidsDue: -1,
   nextBoardMeetingDrafted: -2,
   nextBoardMeeting: 7,
@@ -349,6 +352,7 @@ export async function seedHeronReach({
   // Owner Area logins (D-150, D-153): Pat Alvarez, who can sign in, and fictional
   // owners who can't, each invited by Dana and accepted, one a day.
   const owners = await heronReachOwnerLogins(database, associationId);
+  const ownerLogins: string[] = [];
   for (const [index, owner] of owners.entries()) {
     at(HERON_REACH_TIMELINE.firstOwnerLogin + index);
     const { token } = await run(inviteOwner, DANA_WHITFIELD, {
@@ -360,7 +364,7 @@ export async function seedHeronReach({
     // Alvarez, with access in every demo, keeping the password set first.
     const invitation = (await viewOwnerInvitation(database, associationId, token, clock.now()))!;
     const existing = invitation.existingLoginId;
-    await run(acceptOwnerInvitation, { kind: "person", id: existing ?? randomUUID(), name: owner.name }, {
+    const { personId } = await run(acceptOwnerInvitation, { kind: "person", id: existing ?? randomUUID(), name: owner.name }, {
       associationId,
       token,
       statement: invitation.statement,
@@ -370,6 +374,7 @@ export async function seedHeronReach({
           ? { kind: "password", password: patAlvarezPassword }
           : { kind: "fictional" },
     });
+    ownerLogins.push(personId);
   }
 
   // The past Board Meeting, published on time, then corrected for a room change,
@@ -443,6 +448,14 @@ export async function seedHeronReach({
     note: DANA_GULFLINE_NOTE,
   });
 
+  // One login suspended (D-153): the last owner to accept, a fictional one.
+  at(HERON_REACH_TIMELINE.ownerLoginSuspended);
+  await run(suspendOwnerLogin, DANA_WHITFIELD, {
+    associationId,
+    personId: ownerLogins.at(-1)!,
+    reason: HERON_REACH_SUSPENSION_REASON,
+  });
+
   // The next Board Meeting, a draft waiting to be published (N1).
   at(HERON_REACH_TIMELINE.nextBoardMeetingDrafted);
   await draftBoardMeeting(
@@ -460,6 +473,10 @@ export async function seedHeronReach({
 
   return { associationId, presenterId };
 }
+
+/** Why Dana suspended the one suspended login (D-153). */
+export const HERON_REACH_SUSPENSION_REASON =
+  "The tenant at this Parcel says the owner gave them the login. Suspended until the owner calls the office.";
 
 /** How many directors, and other owners, have fictional Owner Area logins (D-153: about 45 in all). */
 export const HERON_REACH_FICTIONAL_OWNER_LOGINS = { directors: 3, others: 42 } as const;

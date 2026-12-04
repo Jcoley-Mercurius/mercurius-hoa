@@ -14,10 +14,16 @@ import {
   signInToOwnerArea,
   verifyOwnerAreaSecondFactor,
 } from "@/server/owner-area/sign-in";
+import {
+  changeOwnPassword,
+  confirmLoginEmailChange,
+  requestOwnEmailChange,
+  viewLoginEmailChange,
+} from "@/server/owner-area/your-login";
 import { currentRequest, ownerAreaServices } from "@/server/people/runtime";
 import { signOut } from "@/server/people/sign-in";
 import { loadPublicSite, type PublicSite } from "@/server/site/public-site";
-import { noAccessMessage } from "./owner-copy";
+import { noAccessMessage, suspendedMessage } from "./owner-copy";
 
 /** What an Owner Area form shows after its action. */
 export interface OwnerFormState {
@@ -61,7 +67,7 @@ export async function ownerSignInAction(subdomain: string, _previous: OwnerFormS
     case "signed-in":
       redirect(next ?? "/owner-area");
     case "no-access":
-      return { problem: noAccessMessage(site), values: { email } };
+      return { problem: outcome.suspended ? suspendedMessage(site) : noAccessMessage(site), values: { email } };
     default:
       return { problem: outcome.message, values: { email } };
   }
@@ -85,7 +91,7 @@ export async function ownerSecondFactorAction(
     case "signed-in":
       redirect(next ?? "/owner-area");
     case "no-access":
-      redirect("/sign-in?refused=1");
+      redirect(outcome.suspended ? "/sign-in?refused=suspended" : "/sign-in?refused=1");
     case "start-again":
       redirect(withNext("/sign-in", next));
     default:
@@ -176,4 +182,66 @@ export async function revokeOwnConsentAction(subdomain: string, ownerId: string)
   );
   if (refused) return refused;
   redirect("/owner-area/your-details?consent=revoked");
+}
+
+// ---------------------------------------------------------------------------
+// Your login: the owner's own e-mail and password (D-062)
+// ---------------------------------------------------------------------------
+
+/** The signed-in owner of this site; anyone else is sent to sign in. */
+async function signedInOwner(site: PublicSite) {
+  const request = await currentRequest();
+  const visitor = await ownerAreaVisitor(ownerAreaServices(), site.associationId, request.headers);
+  if (visitor.kind !== "owner") redirect("/sign-in?next=%2Fowner-area%2Fyour-login");
+  return { request, person: visitor.person };
+}
+
+export async function changeOwnPasswordAction(subdomain: string, _previous: OwnerFormState, form: FormData): Promise<OwnerFormState> {
+  const site = await liveSite(subdomain);
+  const { request, person } = await signedInOwner(site);
+  const outcome = await changeOwnPassword(ownerAreaServices(), request, site.associationId, person, {
+    currentPassword: text(form, "currentPassword"),
+    newPassword: text(form, "newPassword"),
+  });
+  if (outcome.kind === "changed") redirect("/owner-area/your-login?changed=password");
+  return { problem: outcome.message };
+}
+
+export async function requestEmailChangeAction(
+  subdomain: string,
+  _previous: OwnerFormState,
+  form: FormData,
+): Promise<OwnerFormState> {
+  const site = await liveSite(subdomain);
+  const { request, person } = await signedInOwner(site);
+  const newEmail = text(form, "newEmail");
+  const outcome = await requestOwnEmailChange(ownerAreaServices(), request, site.associationId, person, {
+    newEmail,
+    password: text(form, "password"),
+  });
+  if (outcome.kind === "requested") redirect("/owner-area/your-login?changed=email-requested");
+  return { problem: outcome.message, values: { newEmail } };
+}
+
+/** From the link sent to the new address. The link is the credential; the owner need not be signed in. */
+export async function confirmEmailChangeAction(subdomain: string, token: string): Promise<OwnerFormState> {
+  const site = await liveSite(subdomain);
+  const services = ownerAreaServices();
+  const request = await currentRequest();
+  const seconds = await services.throttle.secondsToWait("invitation", request.source);
+  if (seconds > 0) return { problem: "There have been several unsuccessful attempts from here. Try again shortly." };
+  const view = await viewLoginEmailChange(services.database, site.associationId, token, services.clock.now());
+  if (!view) {
+    await services.throttle.record("invitation", request.source, "failed");
+    return { problem: "This link isn't valid." };
+  }
+  const refused = await attempt(() =>
+    services.run(
+      confirmLoginEmailChange,
+      { kind: "person", id: view.personId, name: view.name },
+      { associationId: site.associationId, token },
+    ),
+  );
+  if (refused) return refused;
+  redirect("/owner-area/your-login?changed=email");
 }

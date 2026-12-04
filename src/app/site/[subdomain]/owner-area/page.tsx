@@ -17,7 +17,7 @@ export default async function OwnerArea({ params }: Props) {
   const { subdomain } = await params;
   const site = await publicSite(subdomain);
   const visitor = await requireVisitor(site, "/owner-area");
-  if (visitor.kind === "no-access") return <NoAccess site={site} />;
+  if (visitor.kind === "no-access") return <NoAccess site={site} suspended={visitor.suspended} />;
 
   return (
     <OwnerAreaFrame subdomain={subdomain} site={site} visitor={visitor} current="/owner-area">

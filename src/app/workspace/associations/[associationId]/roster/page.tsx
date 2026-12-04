@@ -13,7 +13,7 @@ import { RosterHistory } from "./history";
 
 type Props = {
   params: Promise<{ associationId: string }>;
-  searchParams: Promise<{ uploaded?: string; removed?: string }>;
+  searchParams: Promise<{ uploaded?: string; removed?: string; invited?: string }>;
 };
 
 export const metadata: Metadata = { title: "Roster" };
@@ -24,7 +24,7 @@ export const metadata: Metadata = { title: "Roster" };
  */
 export default async function RosterPage({ params, searchParams }: Props) {
   const { associationId } = await params;
-  const { uploaded, removed } = await searchParams;
+  const { uploaded, removed, invited } = await searchParams;
   await requireManagerOf(associationId);
   const { database } = peopleServices();
   const [record, roster, changes] = await Promise.all([
@@ -46,7 +46,13 @@ export default async function RosterPage({ params, searchParams }: Props) {
         it is never published.
       </p>
       <p role="status" className="mt-4 min-h-6 font-semibold text-success">
-        {uploaded ? "The upload was applied to the Roster." : removed ? `Parcel ${removed} was taken off the Roster.` : null}
+        {uploaded
+          ? "The upload was applied to the Roster."
+          : removed
+            ? `Parcel ${removed} was taken off the Roster.`
+            : invited
+              ? `${invited} ${invited === "1" ? "invitation was" : "invitations were"} sent. The Roster is unchanged.`
+              : null}
       </p>
 
       <section aria-labelledby="summary-heading" className="mt-8 border-t border-border pt-8">
@@ -72,6 +78,13 @@ export default async function RosterPage({ params, searchParams }: Props) {
             {roster.parcels.length === 0 ? "Load the Roster from a CSV" : "Upload a new Roster CSV"}
           </Link>
         </p>
+        {roster.parcels.length > 0 && (
+          <p className="mt-2">
+            <Link href={`/associations/${associationId}/roster/invite`} className="font-semibold">
+              Invite owners to the Owner Area in bulk
+            </Link>
+          </p>
+        )}
       </section>
 
       <section aria-labelledby="list-heading" className="mt-12 border-t border-border pt-8">
