@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-import { editAssociationRecord, launchSite } from "@/server/associations/commands";
 import { listAuditEntries } from "@/server/associations/queries";
 import { FakeClock } from "@/server/clock/clock";
 import { CommandRefused } from "@/server/commands/command";
@@ -21,20 +20,23 @@ import {
 import { acceptAsNewLogin, withCookies } from "@/server/people/accept";
 import { createPeopleAuth } from "@/server/people/auth";
 import { inviteManager } from "@/server/people/invitations";
-import { completeEnrolment, signedInPerson, type Request } from "@/server/people/sign-in";
-import { addOwnerToParcel, applyRosterUpload, removeOwnerFromParcel } from "@/server/roster/commands";
-import { getRoster, getRosterOwner } from "@/server/roster/queries";
-import { ROSTER_TEMPLATE } from "@/server/roster/roster-csv";
+import { completeEnrolment, signedInPerson } from "@/server/people/sign-in";
+import { addOwnerToParcel, removeOwnerFromParcel } from "@/server/roster/commands";
+import { getRosterOwner } from "@/server/roster/queries";
 import { setupKeyFromUri, totpCode } from "../support/totp";
 import {
-  createTestAssociation,
-  invitationToken,
-  invitedManager,
-  PASSWORD,
-  STAFF,
-  testServices,
-  uniqueEmail,
-} from "./support";
+  ADA_NOTICE_EMAIL,
+  ADA_TELEPHONE,
+  browser,
+  keep,
+  launchedAssociation,
+  P1,
+  P2,
+  P3,
+  P4,
+  signedInOwner,
+} from "./owner-support";
+import { createTestAssociation, invitationToken, invitedManager, PASSWORD, STAFF, testServices, uniqueEmail } from "./support";
 
 // Every sign-in checks a scrypt password hash, so these take longer than most.
 vi.setConfig({ testTimeout: 60_000 });
@@ -42,77 +44,9 @@ vi.setConfig({ testTimeout: 60_000 });
 const database = createDatabase();
 afterAll(() => database.close());
 
-/** A browser: one place on the network, holding the cookies it has been given. */
-function browser(): Request {
-  return { headers: new Headers(), source: `203.0.113.${Math.floor(Math.random() * 250)}-${randomUUID()}` };
-}
-
-function keep(request: Request, outcome: object): Request {
-  return "cookies" in outcome && outcome.cookies instanceof Headers ? withCookies(request, outcome.cookies) : request;
-}
-
-const ADA_NOTICE_EMAIL = "ada.notice@test.invalid";
-const ADA_TELEPHONE = "(239) 555-0111";
-const P1 = "99-45-24-01-00001.0010";
-const P2 = "99-45-24-01-00001.0020";
-const P3 = "99-45-24-01-00001.0030";
-const P4 = "99-45-24-01-00001.0040";
-
-/** Ada owns two Parcels; Sandpiper is an LLC with a representative; Grace and Lin own one each. */
-function rosterCsv(): string {
-  const quote = (cell: string) => (/[",\r\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell);
-  const rows = [
-    [P1, "1 Egret Run", "Ada Lovelace", "1 Egret Run", "", "", ADA_NOTICE_EMAIL, "2026-01-22", "Signed consent form", ADA_TELEPHONE],
-    [P2, "5 Egret Run", "Ada Lovelace", "1 Egret Run"],
-    [P3, "9 Egret Run", "Sandpiper Holdings LLC", "PO Box 9, Fort Myers", "Daniel Price", "Managing member"],
-    [P4, "13 Egret Run", "Grace Hopper", "13 Egret Run"],
-    ["99-45-24-01-00001.0050", "17 Egret Run", "Lin Existing", "17 Egret Run"],
-  ];
-  const lines = rows.map((cells) => [...cells, ...Array(10 - cells.length).fill("")].map(quote).join(","));
-  return [ROSTER_TEMPLATE.trim(), ...lines].join("\r\n");
-}
-
-/** A launched Association with the Roster above, its Manager, and Owner Area services. */
-async function launchedAssociation({ launch = true } = {}) {
-  const clock = new FakeClock(new Date());
-  const services = testServices({ database, clock, surface: "site" });
-  const { associationId, subdomain } = await createTestAssociation(services.run);
-  const manager = await invitedManager(services, associationId);
-  await services.run(editAssociationRecord, manager, {
-    associationId,
-    changes: { displayName: "Test Lakes", firmName: "Lakeside Management", firmPhone: "(239) 555-0199" },
-  });
-  await services.run(applyRosterUpload, manager, { associationId, csv: rosterCsv() });
-  if (launch) await services.run(launchSite, manager, { associationId, authorisingDirector: "A Director" });
-
-  const roster = await getRoster(database, associationId);
-  const ownerId = (name: string) => roster.owners.find((o) => o.name === name)!.id;
-  const parcelId = (id: string) => roster.parcels.find((p) => p.parcelId === id)!.id;
-  return { clock, services, associationId, subdomain, manager, ownerId, parcelId };
-}
-
-type Setup = Awaited<ReturnType<typeof launchedAssociation>>;
-
-/** Invites a person on the Roster, accepts with a new login and signs in on the Association's address. */
-async function signedInOwner(setup: Setup, person: { ownerId: string } | { representativeId: string }) {
-  const { services, associationId, manager } = setup;
-  const email = uniqueEmail("owner");
-  await services.run(inviteOwner, manager, { associationId, person, email });
-  const token = invitationToken(services.mailer, email);
-  const view = (await viewOwnerInvitation(database, associationId, token, services.clock.now()))!;
-  expect(await acceptAsNewOwnerLogin(services, browser(), associationId, { token, statement: view.statement, password: PASSWORD })).toEqual({
-    kind: "accepted",
-    email,
-  });
-  const request = browser();
-  const signedIn = await signInToOwnerArea(services, request, associationId, { email, password: PASSWORD });
-  expect(signedIn.kind).toBe("signed-in");
-  return { email, token, view, request: keep(request, signedIn) };
-}
-
 describe("inviting a Parcel Owner and signing in to the Owner Area", () => {
   it("records the written request on acceptance, then signs in on the Association's own address", async () => {
-    const setup = await launchedAssociation();
+    const setup = await launchedAssociation(database);
     const { services, associationId, subdomain, manager, ownerId } = setup;
     const email = uniqueEmail("ada");
 
@@ -198,9 +132,9 @@ describe("inviting a Parcel Owner and signing in to the Owner Area", () => {
   });
 
   it("ends access on the next request once the owner holds no Parcel, and follows the Roster back", async () => {
-    const setup = await launchedAssociation();
+    const setup = await launchedAssociation(database);
     const { services, associationId, manager, ownerId, parcelId } = setup;
-    const { email, request } = await signedInOwner(setup, { ownerId: ownerId("Grace Hopper") });
+    const { email, request } = await signedInOwner(database, setup, { ownerId: ownerId("Grace Hopper") });
     expect((await ownerAreaVisitor(services, associationId, request.headers)).kind).toBe("owner");
 
     await services.run(removeOwnerFromParcel, manager, {
@@ -217,6 +151,7 @@ describe("inviting a Parcel Owner and signing in to the Owner Area", () => {
     });
     expect(await signInToOwnerArea(services, browser(), associationId, { email, password: PASSWORD })).toEqual({
       kind: "no-access",
+      suspended: false,
     });
     expect(await ownerAreaAccessForOwner(database, associationId, ownerId("Grace Hopper"), services.clock.now())).toMatchObject([
       { login: { email, active: false }, ineligible: "no_parcel" },
@@ -232,7 +167,7 @@ describe("inviting a Parcel Owner and signing in to the Owner Area", () => {
   });
 
   it("refuses Owner Area access to a login with no recorded request, even one named on the Roster", async () => {
-    const setup = await launchedAssociation();
+    const setup = await launchedAssociation(database);
     const { services, associationId } = setup;
     // A Manager whose name matches an owner, but who never made a request.
     const grace = await invitedManager(services, associationId, "Grace Hopper");
@@ -240,6 +175,7 @@ describe("inviting a Parcel Owner and signing in to the Owner Area", () => {
     const request = browser();
     expect(await signInToOwnerArea(services, request, associationId, { email: grace.email, password: PASSWORD })).toEqual({
       kind: "no-access",
+      suspended: false,
     });
     // Signed out again: the refusal leaves no session behind.
     expect(await ownerAreaVisitor(services, associationId, request.headers)).toEqual({ kind: "signed-out" });
@@ -267,7 +203,7 @@ describe("inviting a Parcel Owner and signing in to the Owner Area", () => {
   });
 
   it("invites an entity's representative, not the entity, and shows them the entity's Parcels", async () => {
-    const setup = await launchedAssociation();
+    const setup = await launchedAssociation(database);
     const { services, associationId, manager, ownerId } = setup;
     const sandpiper = ownerId("Sandpiper Holdings LLC");
 
@@ -276,7 +212,7 @@ describe("inviting a Parcel Owner and signing in to the Owner Area", () => {
     ).rejects.toThrow("Sandpiper Holdings LLC is an entity. Invite one of its representatives; each has their own login (D-059).");
 
     const representativeId = (await getRosterOwner(database, associationId, sandpiper))!.representatives[0]!.id;
-    const { view, request } = await signedInOwner(setup, { representativeId });
+    const { view, request } = await signedInOwner(database, setup, { representativeId });
     expect(view.statement).toBe(
       `I act for Sandpiper Holdings LLC (Managing member), which owns Parcel ${P3}, and request access to the Test Lakes Owner Area on its behalf.`,
     );
@@ -298,9 +234,9 @@ describe("inviting a Parcel Owner and signing in to the Owner Area", () => {
   });
 
   it("shows Your details without the Roster's e-mail or telephone, and lets the owner revoke consent", async () => {
-    const setup = await launchedAssociation();
+    const setup = await launchedAssociation(database);
     const { services, associationId, ownerId } = setup;
-    const { request } = await signedInOwner(setup, { ownerId: ownerId("Ada Lovelace") });
+    const { request } = await signedInOwner(database, setup, { ownerId: ownerId("Ada Lovelace") });
     const visitor = await ownerAreaVisitor(services, associationId, request.headers);
     if (visitor.kind !== "owner") throw new Error("Ada should have access.");
     const actor = { kind: "person" as const, id: visitor.person.id, name: visitor.person.name };
@@ -343,7 +279,7 @@ describe("inviting a Parcel Owner and signing in to the Owner Area", () => {
   it("lets a login the address already has accept by signing in on the site, with its second factor", async () => {
     const clock = new FakeClock(new Date());
     const workspace = testServices({ database, clock });
-    const setup = await launchedAssociation();
+    const setup = await launchedAssociation(database);
     const { services, associationId, manager, ownerId } = setup;
 
     // Lin is a Manager elsewhere, with an authenticator, and owns a Parcel here.
@@ -401,7 +337,7 @@ describe("inviting a Parcel Owner and signing in to the Owner Area", () => {
   });
 
   it("refuses an invitation before the website is live, to an owner holding nothing, or to one who has a login", async () => {
-    const notLive = await launchedAssociation({ launch: false });
+    const notLive = await launchedAssociation(database, { launch: false });
     await expect(
       notLive.services.run(inviteOwner, notLive.manager, {
         associationId: notLive.associationId,
@@ -410,9 +346,9 @@ describe("inviting a Parcel Owner and signing in to the Owner Area", () => {
       }),
     ).rejects.toThrow("The website isn't live, and the invitation link opens on it. Launch the website, then invite owners.");
 
-    const setup = await launchedAssociation();
+    const setup = await launchedAssociation(database);
     const { services, associationId, manager, ownerId, parcelId } = setup;
-    await signedInOwner(setup, { ownerId: ownerId("Grace Hopper") });
+    await signedInOwner(database, setup, { ownerId: ownerId("Grace Hopper") });
     await expect(
       services.run(inviteOwner, manager, { associationId, person: { ownerId: ownerId("Grace Hopper") }, email: uniqueEmail() }),
     ).rejects.toThrow("Grace Hopper already has an Owner Area login.");
@@ -435,7 +371,7 @@ describe("inviting a Parcel Owner and signing in to the Owner Area", () => {
   });
 
   it("accepts only the newest invitation, before it expires, and keeps fictional logins to demos", async () => {
-    const setup = await launchedAssociation();
+    const setup = await launchedAssociation(database);
     const { services, associationId, manager, ownerId, clock } = setup;
     const person = { ownerId: ownerId("Ada Lovelace") };
     const first = uniqueEmail();

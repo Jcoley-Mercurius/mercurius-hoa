@@ -7,6 +7,9 @@ import {
   acceptAsExistingOwnerAction,
   acceptAsNewOwnerAction,
   acknowledgeBannerAction,
+  changeOwnPasswordAction,
+  confirmEmailChangeAction,
+  requestEmailChangeAction,
   ownerSecondFactorAction,
   ownerSignInAction,
   ownerSignOutAction,
@@ -162,5 +165,61 @@ export function RevokeOwnConsentForm({ subdomain, ownerId }: { subdomain: string
         </button>
       </form>
     </details>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Your login (D-062)
+// ---------------------------------------------------------------------------
+
+export function ChangeEmailForm({ subdomain, currentEmail }: { subdomain: string; currentEmail: string }) {
+  const [state, action] = useActionState(requestEmailChangeAction.bind(null, subdomain), EMPTY);
+  return (
+    <form action={action} aria-label="Change your login e-mail" noValidate>
+      <FormProblem message={state.problem} />
+      <input type="hidden" name="username" autoComplete="username" value={currentEmail} />
+      <Field
+        label="New login e-mail"
+        hint="We'll e-mail a link to this address. The change happens when you open it."
+        name="newEmail"
+        type="email"
+        autoComplete="email"
+        spellCheck={false}
+        defaultValue={state.values?.newEmail}
+        required
+      />
+      <Field label="Your current password" name="password" type="password" autoComplete="current-password" required />
+      <SubmitButton>Send the confirmation link</SubmitButton>
+    </form>
+  );
+}
+
+export function ChangePasswordForm({ subdomain, currentEmail }: { subdomain: string; currentEmail: string }) {
+  const [state, action] = useActionState(changeOwnPasswordAction.bind(null, subdomain), EMPTY);
+  return (
+    <form action={action} aria-label="Change your password" noValidate>
+      <FormProblem message={state.problem} />
+      <input type="hidden" name="username" autoComplete="username" value={currentEmail} />
+      <Field label="Current password" name="currentPassword" type="password" autoComplete="current-password" required />
+      <Field
+        label="New password"
+        hint={`At least ${MIN_PASSWORD_LENGTH} characters. A password manager can make one for you.`}
+        name="newPassword"
+        type="password"
+        autoComplete="new-password"
+        required
+      />
+      <SubmitButton>Change my password</SubmitButton>
+    </form>
+  );
+}
+
+export function ConfirmEmailChangeForm({ subdomain, token }: { subdomain: string; token: string }) {
+  const [state, action] = useActionState(confirmEmailChangeAction.bind(null, subdomain, token), EMPTY);
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <SubmitButton>Confirm my new login e-mail</SubmitButton>
+    </form>
   );
 }

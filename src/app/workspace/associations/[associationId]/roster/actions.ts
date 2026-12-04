@@ -3,7 +3,13 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 
-import { inviteOwner } from "@/server/owner-area/invitations";
+import {
+  bulkInviteOwners,
+  inviteOwner,
+  previewBulkInvite,
+  type BulkInvitePreview,
+} from "@/server/owner-area/invitations";
+import { liftOwnerLoginSuspension, resetOwnerSecondFactor, suspendOwnerLogin } from "@/server/owner-area/logins";
 import { peopleServices } from "@/server/people/runtime";
 import {
   addOwnerToParcel,
@@ -352,4 +358,72 @@ export async function inviteOwnerAction(
   );
   if (refused) return refused;
   redirect(`/associations/${associationId}/roster/owners/${ownerId}?access=invited`);
+}
+
+/** What a Manager does to an owner's login: suspend it, lift the suspension, reset its second factor (D-060, D-126). */
+const LOGIN_COMMANDS = {
+  suspend: suspendOwnerLogin,
+  lift: liftOwnerLoginSuspension,
+  reset: resetOwnerSecondFactor,
+} as const;
+
+const LOGIN_DONE = { suspend: "suspended", lift: "lifted", reset: "reset" } as const;
+
+export async function ownerLoginAction(
+  associationId: string,
+  ownerId: string,
+  personId: string,
+  what: keyof typeof LOGIN_COMMANDS,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () => peopleServices().run(LOGIN_COMMANDS[what], actor, { associationId, personId, reason: text(form, "reason") }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  redirect(`/associations/${associationId}/roster/owners/${ownerId}?access=${LOGIN_DONE[what]}`);
+}
+
+// ---------------------------------------------------------------------------
+// Bulk invite: preview, then send (D-146)
+// ---------------------------------------------------------------------------
+
+export interface BulkInviteState {
+  problem: string | null;
+  preview?: BulkInvitePreview & { fileName: string; csv: string };
+}
+
+/** Reads the chosen file and previews who it would invite. Nothing is sent and the Roster is unchanged. */
+export async function previewBulkInviteAction(
+  associationId: string,
+  _previous: BulkInviteState,
+  form: FormData,
+): Promise<BulkInviteState> {
+  await requireManagerOf(associationId);
+  const file = form.get("file");
+  if (!(file instanceof File) || file.size === 0) return { problem: "Choose the bulk-invite CSV to check." };
+  if (file.size > MAX_CSV_BYTES) return { problem: "That file is too large. Use the bulk-invite template." };
+  if (!/\.(csv|txt)$/i.test(file.name)) {
+    return { problem: "Upload the file as a CSV. In a spreadsheet, use Save As and choose CSV." };
+  }
+  const csv = await file.text();
+  const { database, clock } = peopleServices();
+  const preview = await previewBulkInvite(database, associationId, csv, clock.now());
+  return { problem: null, preview: { ...preview, fileName: file.name, csv } };
+}
+
+export async function sendBulkInviteAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let invited = 0;
+  const refused = await attempt(async () => {
+    ({ invited } = await peopleServices().run(bulkInviteOwners, actor, {
+      associationId,
+      csv: text(form, "csv"),
+      expected: Number(text(form, "expected")),
+    }));
+  });
+  if (refused) return refused;
+  redirect(`/associations/${associationId}/roster?invited=${invited}`);
 }

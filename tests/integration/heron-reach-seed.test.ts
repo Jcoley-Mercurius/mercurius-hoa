@@ -31,6 +31,7 @@ import {
   DANA_WHITFIELD_EMAIL,
   GULFLINE_BID_FILE,
   HERON_REACH,
+  HERON_REACH_SUSPENSION_REASON,
   LANDSCAPE_BID_REQUEST,
   LANDSCAPE_SCOPE_DOCUMENT,
   MARJORIE_KEANE,
@@ -431,10 +432,24 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       // Accepted after launch, all before the past Board Meeting's Notice at R−40.
       expect(person.grantedAt > new Date("2026-08-18T18:00:00Z")).toBe(true);
       expect(person.grantedAt < new Date("2026-10-07T18:00:00Z")).toBe(true);
-      // Every one is active now.
-      expect(await ownerAreaAccess(database, associationId, person.personId)).not.toHaveLength(0);
       expect(person.signInDisabled).toBe(person.name !== PAT_ALVAREZ);
     }
+    // About 45 active and one suspended (D-153): the last fictional owner to accept, by Dana.
+    const active: string[] = [];
+    for (const person of people) {
+      if ((await ownerAreaAccess(database, associationId, person.personId)).length > 0) active.push(person.name);
+    }
+    expect(active).toHaveLength(45);
+    const suspended = people.filter((p) => !active.includes(p.name));
+    expect(suspended).toHaveLength(1);
+    expect(suspended[0]!.name).not.toBe(PAT_ALVAREZ);
+    const [suspension] = (await listAuditEntries(database, associationId)).filter(
+      (e) => e.command === "owner_area.suspend_login",
+    );
+    expect(suspension).toMatchObject({
+      actor: { name: DANA_WHITFIELD.name },
+      detail: { person: suspended[0]!.name, reason: HERON_REACH_SUSPENSION_REASON },
+    });
     const names = people.map((p) => p.name);
     expect(names.filter((name) => (HERON_REACH_DIRECTORS as readonly string[]).includes(name))).toHaveLength(3);
     expect(names).toContain(SANDPIPER_HOLDINGS.representative);
