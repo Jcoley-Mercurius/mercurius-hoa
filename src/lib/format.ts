@@ -32,3 +32,8 @@ export function formatMeetingDate(date: string): string {
 export function formatClockTime(time: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", timeStyle: "short" }).format(new Date(`1970-01-01T${time}:00Z`));
 }
+
+/** A file's size for a download link: "48 KB", "2.4 MB". */
+export function formatFileSize(bytes: number): string {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

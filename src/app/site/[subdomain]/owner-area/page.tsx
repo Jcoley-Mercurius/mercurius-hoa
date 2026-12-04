@@ -10,8 +10,8 @@ export const metadata: Metadata = { title: "Owner Area" };
 type Props = { params: Promise<{ subdomain: string }> };
 
 /**
- * The Owner Area's home: the shell the Association's documents are posted into
- * by later tickets. Open only to Parcel Owners the Roster gives access (D-018).
+ * The Owner Area's home: links to the Association's documents, meeting notices,
+ * Bid Lists and the owner's own details. Open only to Parcel Owners the Roster gives access (D-018).
  */
 export default async function OwnerArea({ params }: Props) {
   const { subdomain } = await params;
@@ -26,6 +26,15 @@ export default async function OwnerArea({ params }: Props) {
         The protected part of {site.displayName}&apos;s website, for Parcel Owners.
       </p>
       <ul className="mt-8 space-y-4">
+        <li>
+          <Link href="/owner-area/documents" className="text-lg font-semibold">
+            Association documents
+          </Link>
+          <p className="max-w-prose">
+            The governing documents, rules, budgets, financial reports, insurance policies and other records the
+            Association posts.
+          </p>
+        </li>
         <li>
           <Link href="/owner-area/your-details" className="text-lg font-semibold">
             Your details

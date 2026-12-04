@@ -31,6 +31,8 @@ export interface StoredFile {
   sizeBytes: number;
   sha256: string;
   storedAt: Date;
+  /** The file's own name, as the browser gave it, when the use records one. */
+  fileName?: string | null;
 }
 
 /** An upload address handed to the browser, and the id a command keeps it by. */
@@ -68,6 +70,10 @@ export interface KeepRequest {
   /** At most MAX_FILE_BYTES. */
   maxBytes: number;
   now: Date;
+  /** The file's own name, kept for a download when its type alone wouldn't do (D-100). */
+  fileName?: string | null;
+  /** Called with the file's bytes once it passes every check, before it is kept. */
+  inspect?: (bytes: Uint8Array) => void;
 }
 
 export interface FileStore {
@@ -93,7 +99,7 @@ export function createFileStore(
       return { uploadId, url: await storage.signUpload("quarantine", uploadId) };
     },
 
-    async keep(tx, { associationId, uploadId, types, maxBytes, now }) {
+    async keep(tx, { associationId, uploadId, types, maxBytes, now, fileName, inspect }) {
       if (!new RegExp(`^${associationId}/${UUID}$`).test(uploadId)) {
         throw new FileRefused("That upload doesn't belong to this Association.");
       }
@@ -106,8 +112,8 @@ export function createFileStore(
           `The file is ${megabytes(bytes.length, "up")}; the most allowed is ${megabytes(limit, "down")}.`,
         );
       }
-      const type = detectFileType(bytes);
-      if (!type || !types.includes(type)) throw new FileRefused(`The file must be ${describeTypes(types)}.`);
+      const type = detectFileType(bytes) ?? "other";
+      if (!types.includes(type)) throw new FileRefused(`The file must be ${describeTypes(types)}.`);
       // A file the scanner refuses stays in quarantine and is never kept.
       const scan = await scanner.scan(bytes);
       if (scan.verdict === "infected") {
@@ -121,7 +127,9 @@ export function createFileStore(
         sizeBytes: bytes.length,
         sha256: createHash("sha256").update(bytes).digest("hex"),
         storedAt: now,
+        fileName: keptName(fileName),
       };
+      inspect?.(bytes);
       const storageKey = `${associationId}/${file.id}`;
       await storage.move({ bucket: "quarantine", key: uploadId }, { bucket: "records", key: storageKey });
       await tx.insertInto("storedFile").values({ ...file, storageKey }).execute();
@@ -141,15 +149,23 @@ export function createFileStore(
         sizeBytes: Number(row.sizeBytes),
         sha256: row.sha256,
         storedAt: row.storedAt,
+        fileName: row.fileName,
       };
       return { file, bytes };
     },
   };
 }
 
+/** A browser's file name, without any folder, trimmed to what stored_file allows; null when there's none. */
+function keptName(name: string | null | undefined): string | null {
+  const base = (name ?? "").split(/[\\/]/).at(-1)!.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  return base === "" ? null : base.slice(0, 255);
+}
+
 /**
  * How a kept file is served (D-123): with its recorded type, never sniffed, and
  * downloaded rather than opened, except PDFs. An image still shows in an <img>.
+ * A file kept with its own name is offered under that name.
  */
 export function fileResponse(file: StoredFile, bytes: Uint8Array, { cache }: { cache: "private" | "public" }): Response {
   const inline = file.contentType === CONTENT_TYPES.pdf;
@@ -157,7 +173,7 @@ export function fileResponse(file: StoredFile, bytes: Uint8Array, { cache }: { c
     headers: {
       "Content-Type": file.contentType,
       "Content-Length": String(bytes.length),
-      "Content-Disposition": inline ? "inline" : "attachment",
+      "Content-Disposition": `${inline ? "inline" : "attachment"}${file.fileName ? `; filename*=UTF-8''${encodeURIComponent(file.fileName)}` : ""}`,
       "X-Content-Type-Options": "nosniff",
       // Protected files are never cached (D-119). Public ones are rechecked on each
       // use, so a site taken offline stops serving them at once.

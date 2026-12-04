@@ -17,6 +17,8 @@ import { createCommandRunner, type Actor } from "@/server/commands/command";
 import type { Database } from "@/server/db/database";
 import { createFileStore, type FileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
+import { REDACTION_CHECKLIST } from "@/lib/association-documents";
+import { addAssociationDocument, confirmNoneAsOf, publishToOwnerArea } from "@/server/association-documents/commands";
 import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/server/bid-requests/bids";
 import { addCandidate, openBidRequest } from "@/server/bid-requests/commands";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
@@ -37,6 +39,13 @@ import {
   SANDPIPER_HOLDINGS,
   TWO_PARCEL_OWNERS,
 } from "./heron-reach-roster";
+import {
+  HERON_REACH_DOCUMENTS,
+  HERON_REACH_DOCUMENTS_UPLOADED,
+  HERON_REACH_NONE_SECTIONS,
+  seedDocumentPdf,
+  type SeedDocument,
+} from "./heron-reach-documents";
 
 /**
  * The Heron Reach demo seed (D-148, D-153). It runs the app's own commands as
@@ -44,8 +53,8 @@ import {
  * record and audit entry is real. Every date is relative to the reset moment R
  * in US Eastern time; the fiscal year is the calendar year.
  *
- * Later tickets extend it with documents, Contracts, the landscape Bid Request's Referrals and other Bids, and the past
- * Members' Meeting (D-153 to D-155).
+ * Later tickets extend it with more documents, Contracts, the landscape Bid Request's Referrals and other Bids, and
+ * the past Members' Meeting (D-153 to D-155).
  */
 
 export const HERON_REACH_TIME_ZONE = "America/New_York";
@@ -108,12 +117,19 @@ export const HERON_REACH = {
 export const HERON_REACH_TIMELINE = {
   created: -120,
   recordKept: -119,
+  /** Dana uploads the founding documents, rules and insurance policies, and confirms j and k as none (D-154). */
+  documentsUploaded: HERON_REACH_DOCUMENTS_UPLOADED,
+  /** The site launches, and Dana publishes what she uploaded. */
   launched: -90,
   /** The first owner is invited and accepts; one more each day after, ending before R−40. */
   firstOwnerLogin: -89,
+  /** Dana posts the clubhouse rental form under Other documents. */
+  clubhouseFormPosted: -42,
   pastBoardMeetingPublished: -40,
   pastBoardMeetingCorrected: -38,
   pastBoardMeeting: -35,
+  /** The day after the past Board Meeting approves them, Dana posts the earlier meeting's minutes. */
+  minutesPosted: -34,
   landscapeOpened: -30,
   /** Gulfline e-mails its "same price as last year" Bid, and Dana records it that day (D-155). */
   gulflineBidRecorded: -12,
@@ -347,12 +363,23 @@ export async function seedHeronReach({
   // The Roster, uploaded as a CSV: 120 Parcels, matching the declared count (D-070).
   await run(applyRosterUpload, DANA_WHITFIELD, { associationId, csv: heronReachRosterCsv() });
 
+  // Association documents (D-154): the founding documents, rules and insurance
+  // policies uploaded before launch, with j and k confirmed as none.
+  const calendarDay = (days: number) => localDate(relativeToR(resetMoment, days), HERON_REACH_TIME_ZONE);
+  const uploadDocument = (document: SeedDocument) => addSeedDocument(run, files, associationId, document, calendarDay);
+  at(HERON_REACH_TIMELINE.documentsUploaded);
+  const foundingDocuments = HERON_REACH_DOCUMENTS.filter((document) => document.posted === HERON_REACH_TIMELINE.launched);
+  const foundingIds: string[] = [];
+  for (const document of foundingDocuments) foundingIds.push(await uploadDocument(document));
+  for (const section of HERON_REACH_NONE_SECTIONS) await run(confirmNoneAsOf, DANA_WHITFIELD, { associationId, section });
+
   at(HERON_REACH_TIMELINE.launched);
   await run(launchSite, DANA_WHITFIELD, {
     associationId,
     authorisingDirector: MARJORIE_KEANE,
     previousWebsite: { kind: "none" },
   });
+  for (const documentId of foundingIds) await publishSeedDocument(run, associationId, documentId);
 
   // Owner Area logins (D-150, D-153): Pat Alvarez, who can sign in, and fictional
   // owners who can't, each invited by Dana and accepted, one a day.
@@ -382,9 +409,17 @@ export async function seedHeronReach({
     ownerLogins.push(personId);
   }
 
+  // The clubhouse rental form, posted under Other documents.
+  const postedLater = async (days: number) => {
+    at(days);
+    for (const document of HERON_REACH_DOCUMENTS.filter((candidate) => candidate.posted === days)) {
+      await publishSeedDocument(run, associationId, await uploadDocument(document));
+    }
+  };
+  await postedLater(HERON_REACH_TIMELINE.clubhouseFormPosted);
+
   // The past Board Meeting, published on time, then corrected for a room change,
   // still on time (D-155): "Corrected" and the earlier version show.
-  const calendarDay = (days: number) => localDate(relativeToR(resetMoment, days), HERON_REACH_TIME_ZONE);
   const pastMeetingDate = calendarDay(HERON_REACH_TIMELINE.pastBoardMeeting);
   at(HERON_REACH_TIMELINE.pastBoardMeetingPublished);
   const past = await draftBoardMeeting(run, associationId, pastMeetingDate, PAST_BOARD_MEETING_AGENDA);
@@ -396,6 +431,9 @@ export async function seedHeronReach({
     changes: { place: PAST_BOARD_MEETING_CORRECTED_PLACE },
   });
   await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: past });
+
+  // The earlier meeting's minutes, approved at the past Board Meeting, posted the day after.
+  await postedLater(HERON_REACH_TIMELINE.minutesPosted);
 
   // The landscape re-bid, opened a month before R with bids due the day before it
   // (D-155). Re-bidding from Gulfline's Contract comes with Contracts (ticket 22).
@@ -557,6 +595,36 @@ async function heronReachOwnerLogins(database: Database, associationId: string) 
     },
     ...others.map(byOwner),
   ];
+}
+
+/** Dana uploads a seed document, its posted copy a watermarked fictional PDF with no separate original. */
+async function addSeedDocument(
+  run: ReturnType<typeof createCommandRunner>,
+  files: FileStore,
+  associationId: string,
+  document: SeedDocument,
+  calendarDay: (days: number) => string,
+): Promise<string> {
+  const upload = await files.beginUpload(associationId);
+  await putUpload(upload.url, seedDocumentPdf(document), "application/pdf");
+  const { documentId } = await run(addAssociationDocument, DANA_WHITFIELD, {
+    associationId,
+    section: document.section,
+    title: document.title,
+    documentDate: typeof document.date === "number" ? calendarDay(document.date) : document.date,
+    postedCopy: { uploadId: upload.uploadId, fileName: `${document.title}.pdf` },
+  });
+  return documentId;
+}
+
+/** Dana publishes a seed document after the (5)(g) confirmation, authorised by Marjorie Keane. */
+async function publishSeedDocument(run: ReturnType<typeof createCommandRunner>, associationId: string, documentId: string) {
+  await run(publishToOwnerArea, DANA_WHITFIELD, {
+    associationId,
+    record: { type: "association_document", documentId },
+    authorisingDirector: MARJORIE_KEANE,
+    redactionConfirmed: REDACTION_CHECKLIST,
+  });
 }
 
 /** Dana drafts a Board Meeting Notice, with Marjorie Keane as its authorising director. */

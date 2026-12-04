@@ -11,6 +11,7 @@ export function WorkspaceNav({ associationId }: { associationId: string }) {
     { href: base, label: "Needs attention" },
     { href: `${base}/record`, label: "Association record" },
     { href: `${base}/homepage`, label: "Homepage" },
+    { href: `${base}/documents`, label: "Association documents", within: true },
     { href: `${base}/roster`, label: "Roster", within: true },
     { href: `${base}/access-requests`, label: "Access Requests", within: true },
     { href: `${base}/notices`, label: "Notices", within: true },
