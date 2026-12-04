@@ -77,6 +77,7 @@ describe("isOwnerAreaPath", () => {
     ["/owner-area/your-details", true],
     ["/sign-in", true],
     ["/sign-in/code", true],
+    ["/access-request", true],
     ["/confirm-email/abc123", true],
     ["/invitation/abc123", true],
     ["/", false],

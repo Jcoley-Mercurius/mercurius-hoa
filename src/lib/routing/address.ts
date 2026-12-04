@@ -61,12 +61,13 @@ export function internalPath(surface: Surface, pathname: string): string {
   }
 }
 
-/** The paths on an Association's address that sign in to, or are, its Owner Area. */
-const OWNER_AREA_PATHS = ["/owner-area", "/sign-in", "/invitation", "/confirm-email"];
+/** The paths on an Association's address that sign in to, ask for, or are, its Owner Area. */
+const OWNER_AREA_PATHS = ["/owner-area", "/sign-in", "/invitation", "/confirm-email", "/access-request"];
 
 /**
  * Whether a path on an Association's address is private: the Owner Area, its
- * sign-in, an invitation link or a link confirming a new login e-mail. Such responses are never cached or indexed
+ * sign-in, the Access Request form, an invitation link or a link confirming a new
+ * login e-mail. Such responses are never cached or indexed
  * (D-119); the rest of the Public Site may be.
  */
 export function isOwnerAreaPath(pathname: string): boolean {

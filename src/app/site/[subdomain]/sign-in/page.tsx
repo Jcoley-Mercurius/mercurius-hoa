@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { safeNext } from "@/lib/routing/next-path";
@@ -41,7 +42,10 @@ export default async function OwnerSignIn({ params, searchParams }: Props) {
       </p>
       <OwnerSignInForm subdomain={subdomain} next={next} />
       <p className="mt-8 max-w-prose">
-        Forgotten your password, or own a Parcel here and have no login? Contact <FirmContact site={site} />.
+        Own a Parcel here and have no login? <Link href="/access-request">Ask for Owner Area access</Link>.
+      </p>
+      <p className="mt-2 max-w-prose">
+        Forgotten your password? Contact <FirmContact site={site} />.
       </p>
     </main>
   );

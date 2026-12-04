@@ -83,7 +83,7 @@ export const inviteOwner = defineCommand<InviteOwnerInput, { invitationId: strin
   },
 });
 
-async function refuseUnlessLive(command: string, tx: Tx, associationId: string) {
+export async function refuseUnlessLive(command: string, tx: Tx, associationId: string) {
   if ((await siteStatus(tx, associationId)) !== "live") {
     throw new CommandRefused(
       command,
@@ -92,14 +92,19 @@ async function refuseUnlessLive(command: string, tx: Tx, associationId: string) 
   }
 }
 
-/** Records one invitation and e-mails its link. The caller has checked the person may be invited. */
-async function sendOwnerInvitation(
+/**
+ * Records one invitation and e-mails its link. The caller has checked the person
+ * may be invited. For a granted Access Request, it is the set-up link (D-058),
+ * naming the request, and its e-mail says the request was granted.
+ */
+export async function sendOwnerInvitation(
   command: string,
   { tx, now, associationId, sendEmail }: CommandContext,
   association: AssociationFacts,
   rosterPerson: RosterPerson,
   person: RosterPersonFacts,
   email: string,
+  accessRequestId: string | null = null,
 ): Promise<{ invitationId: string; token: string; expiresAt: Date }> {
   // A fictional person's login can't sign in, so it can't accept for itself:
   // only a demo's seed, acting for them, invites one (D-150).
@@ -120,6 +125,7 @@ async function sendOwnerInvitation(
       tokenHash: hashInvitationToken(token),
       invitedAt: now,
       expiresAt,
+      accessRequestId,
     })
     .returning("id")
     .executeTakeFirstOrThrow();
@@ -127,14 +133,18 @@ async function sendOwnerInvitation(
   const link = ownerInvitationLink(association.subdomain, token);
   const contact = association.firmName ?? "your community's management office";
   await sendEmail({
-    kind: "owner_invitation",
+    kind: accessRequestId ? "access_request_granted" : "owner_invitation",
     to: email,
     audience: "other",
-    subject: `Your invitation to the ${association.name} Owner Area`,
+    subject: accessRequestId
+      ? `Your ${association.name} Owner Area access is ready to set up`
+      : `Your invitation to the ${association.name} Owner Area`,
     text: [
       `${person.name},`,
       "",
-      `You're invited to the Owner Area of ${association.name}'s website, where the Association's official documents are posted for Parcel Owners.`,
+      accessRequestId
+        ? `Your request for access to the Owner Area of ${association.name}'s website has been granted. The Owner Area is where the Association's official documents are posted for Parcel Owners.`
+        : `You're invited to the Owner Area of ${association.name}'s website, where the Association's official documents are posted for Parcel Owners.`,
       "",
       login
         ? "You already have a Mercurius HOA login with this address. Open this link and sign in to accept:"
@@ -259,7 +269,7 @@ export const bulkInviteOwners = defineCommand<BulkInviteInput, { invited: number
   },
 });
 
-function refuseIneligible(command: string, person: RosterPersonFacts) {
+export function refuseIneligible(command: string, person: RosterPersonFacts) {
   switch (person.ineligible) {
     case null:
       return;
@@ -420,9 +430,9 @@ function refuseUnlessOpen(command: string, status: InvitationStatus) {
 // Reads
 // ---------------------------------------------------------------------------
 
-type AssociationFacts = Awaited<ReturnType<typeof associationFacts>>;
+export type AssociationFacts = Awaited<ReturnType<typeof associationFacts>>;
 
-async function associationFacts(tx: Tx, associationId: string) {
+export async function associationFacts(tx: Tx, associationId: string) {
   const row = await tx
     .selectFrom("association")
     .select(["legalName", "displayName", "demo", "timeZone", "subdomain", "firmName"])
@@ -440,6 +450,8 @@ async function associationFacts(tx: Tx, associationId: string) {
 interface InvitationRow {
   id: string;
   email: string;
+  /** The Access Request whose grant sent it, if any (D-058). */
+  accessRequestId: string | null;
   invitedAt: Date;
   expiresAt: Date;
   person: RosterPerson;
@@ -457,6 +469,7 @@ function invitationsWithFacts(tx: Tx, associationId: string) {
       "i.expiresAt",
       "i.rosterOwnerId",
       "i.rosterRepresentativeId",
+      "i.accessRequestId",
       eb
         .exists(eb.selectFrom("ownerAccess as a").select("a.id").whereRef("a.invitationId", "=", "i.id"))
         .$castTo<boolean>()
@@ -489,6 +502,7 @@ function asInvitation(
     expiresAt: Date;
     rosterOwnerId: string | null;
     rosterRepresentativeId: string | null;
+    accessRequestId: string | null;
     accepted: boolean;
     replaced: boolean;
   },
@@ -497,6 +511,7 @@ function asInvitation(
   return {
     id: row.id,
     email: row.email,
+    accessRequestId: row.accessRequestId,
     invitedAt: row.invitedAt,
     expiresAt: row.expiresAt,
     person: row.rosterOwnerId ? { ownerId: row.rosterOwnerId } : { representativeId: row.rosterRepresentativeId! },
@@ -515,6 +530,8 @@ async function invitationByToken(tx: Tx, associationId: string, token: string, n
 export interface OwnerInvitationView {
   email: string;
   status: InvitationStatus;
+  /** Whether it is the set-up link of a granted Access Request (D-058). */
+  fromAccessRequest: boolean;
   name: string;
   onBehalfOf: { name: string; basis: string } | null;
   parcels: { parcelId: string; propertyAddress: string }[];
@@ -540,6 +557,7 @@ export async function viewOwnerInvitation(
     return {
       email: invitation.email,
       status: invitation.status,
+      fromAccessRequest: invitation.accessRequestId !== null,
       name: person.name,
       onBehalfOf: person.onBehalfOf,
       parcels: person.parcels,

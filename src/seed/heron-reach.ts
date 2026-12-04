@@ -21,6 +21,7 @@ import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/serve
 import { addCandidate, openBidRequest } from "@/server/bid-requests/commands";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
 import { addAgendaItem, createNotice, editNotice, publishNotice } from "@/server/notices/commands";
+import { accessRequestStatement, submitAccessRequest } from "@/server/owner-area/access-requests";
 import { acceptOwnerInvitation, inviteOwner, viewOwnerInvitation } from "@/server/owner-area/invitations";
 import { suspendOwnerLogin } from "@/server/owner-area/logins";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
@@ -34,6 +35,7 @@ import {
   PAT_ALVAREZ,
   PAT_ALVAREZ_EMAIL,
   SANDPIPER_HOLDINGS,
+  TWO_PARCEL_OWNERS,
 } from "./heron-reach-roster";
 
 /**
@@ -42,8 +44,7 @@ import {
  * record and audit entry is real. Every date is relative to the reset moment R
  * in US Eastern time; the fiscal year is the calendar year.
  *
- * Later tickets extend it with Access Requests, documents,
- * Contracts, the landscape Bid Request's Referrals and other Bids, and the past
+ * Later tickets extend it with documents, Contracts, the landscape Bid Request's Referrals and other Bids, and the past
  * Members' Meeting (D-153 to D-155).
  */
 
@@ -118,6 +119,10 @@ export const HERON_REACH_TIMELINE = {
   gulflineBidRecorded: -12,
   /** Dana suspends one fictional owner's login (D-153). */
   ownerLoginSuspended: -5,
+  /** A tenant asks for Owner Area access on the website's form (D-153). */
+  tenantAccessRequest: -3,
+  /** An owner with no login yet asks on the form, matching the Roster cleanly (D-153). */
+  ownerAccessRequest: -1,
   landscapeBidsDue: -1,
   nextBoardMeetingDrafted: -2,
   nextBoardMeeting: 7,
@@ -456,6 +461,12 @@ export async function seedHeronReach({
     reason: HERON_REACH_SUSPENSION_REASON,
   });
 
+  // Two waiting Access Requests from the website's form (D-153): a tenant, then
+  // an owner who matches the Roster cleanly. Their receipts are kept unsent (D-151).
+  const requests = heronReachAccessRequests();
+  at(HERON_REACH_TIMELINE.tenantAccessRequest);
+  await askOnTheForm(run, associationId, requests.tenant);
+
   // The next Board Meeting, a draft waiting to be published (N1).
   at(HERON_REACH_TIMELINE.nextBoardMeetingDrafted);
   await draftBoardMeeting(
@@ -464,6 +475,9 @@ export async function seedHeronReach({
     calendarDay(HERON_REACH_TIMELINE.nextBoardMeeting),
     nextBoardMeetingAgenda(pastMeetingDate),
   );
+
+  at(HERON_REACH_TIMELINE.ownerAccessRequest);
+  await askOnTheForm(run, associationId, requests.owner);
 
   let presenterId: string | null = null;
   if (presenter) {
@@ -481,6 +495,45 @@ export const HERON_REACH_SUSPENSION_REASON =
 /** How many directors, and other owners, have fictional Owner Area logins (D-153: about 45 in all). */
 export const HERON_REACH_FICTIONAL_OWNER_LOGINS = { directors: 3, others: 42 } as const;
 
+/** Owners who aren't directors, Pat Alvarez or the LLC, in Roster order: the first ones get logins. */
+function otherOwnersInRosterOrder(): string[] {
+  const skipped = new Set<string>([...HERON_REACH_DIRECTORS, PAT_ALVAREZ, SANDPIPER_HOLDINGS.name]);
+  return [...new Set(heronReachRosterRows().map((row) => row.ownerName))].filter((name) => !skipped.has(name));
+}
+
+export interface SeedAccessRequest {
+  name: string;
+  /** As typed on the form: the street only. */
+  propertyAddress: string;
+  email: string;
+}
+
+/**
+ * The two waiting Access Requests (D-153): the next owner in Roster order after
+ * those with logins, at their own Parcel; and a tenant at the Parcel one of the
+ * two-Parcel owners lets.
+ */
+export function heronReachAccessRequests(): { owner: SeedAccessRequest; tenant: SeedAccessRequest } {
+  const rows = heronReachRosterRows();
+  const street = (address: string) => address.split(",")[0]!;
+  const ownerName = otherOwnersInRosterOrder()[HERON_REACH_FICTIONAL_OWNER_LOGINS.others - 1]!;
+  const ownersParcel = rows.find((row) => row.ownerName === ownerName)!;
+  const letParcel = rows.filter((row) => row.ownerName === TWO_PARCEL_OWNERS[0]).at(-1)!;
+  return {
+    owner: { name: ownerName, propertyAddress: street(ownersParcel.propertyAddress), email: fictionalEmail(ownerName) },
+    tenant: { name: "Jordan Pike", propertyAddress: street(letParcel.propertyAddress), email: fictionalEmail("Jordan Pike") },
+  };
+}
+
+/** Someone asks on the website's form, as the form does once its human check has passed. */
+async function askOnTheForm(run: ReturnType<typeof createCommandRunner>, associationId: string, request: SeedAccessRequest) {
+  await run(submitAccessRequest, { kind: "person", id: randomUUID(), name: request.name }, {
+    associationId,
+    ...request,
+    statement: accessRequestStatement(HERON_REACH.displayName),
+  });
+}
+
 /**
  * Who has an Owner Area login, in the order they accepted: three directors, Pat
  * Alvarez, Sandpiper's representative, then owners in Roster order, joint and
@@ -491,10 +544,7 @@ async function heronReachOwnerLogins(database: Database, associationId: string) 
   const ids = new Map(roster.owners.map((owner) => [owner.name, owner.id]));
   const sandpiper = await getRosterOwner(database, associationId, ids.get(SANDPIPER_HOLDINGS.name)!);
   const directors = HERON_REACH_DIRECTORS.slice(0, HERON_REACH_FICTIONAL_OWNER_LOGINS.directors);
-  const skipped = new Set<string>([...HERON_REACH_DIRECTORS, PAT_ALVAREZ, SANDPIPER_HOLDINGS.name]);
-  const others = [...new Set(heronReachRosterRows().map((row) => row.ownerName))]
-    .filter((name) => !skipped.has(name))
-    .slice(0, HERON_REACH_FICTIONAL_OWNER_LOGINS.others - 1);
+  const others = otherOwnersInRosterOrder().slice(0, HERON_REACH_FICTIONAL_OWNER_LOGINS.others - 1);
 
   const byOwner = (name: string) => ({ name, email: fictionalEmail(name), person: { ownerId: ids.get(name)! } });
   return [

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { meetingName, meetingWhen } from "@/lib/meetings";
 import { publicNotices, publicSite } from "./load";
 
-/** The fixed-template homepage (D-066). The Access Request link comes with ticket 15. */
+/** The fixed-template homepage (D-066), with the Owner Area sign-in and the Access Request link. */
 export default async function Homepage({ params }: { params: Promise<{ subdomain: string }> }) {
   const site = await publicSite((await params).subdomain);
   const { next } = await publicNotices(site);
@@ -53,6 +53,9 @@ export default async function Homepage({ params }: { params: Promise<{ subdomain
         <Link href="/sign-in" className="mt-3 inline-block text-lg font-semibold">
           Sign in to the Owner Area
         </Link>
+        <p className="mt-3 max-w-prose">
+          Own a Parcel here and have no login? <Link href="/access-request">Ask for Owner Area access</Link>.
+        </p>
       </section>
 
       <section aria-labelledby="management-heading" className="mt-10">
