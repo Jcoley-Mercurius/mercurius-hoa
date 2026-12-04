@@ -12,6 +12,8 @@ import { getNotice, listNotices, workingDeadline } from "@/server/notices/querie
 import { arrangeNotices, loadPublicNotices, loadPublicPhoto, loadPublicSite } from "@/server/site/public-site";
 import { managedAssociations } from "@/server/people/invitations";
 import { getRoster, getRosterOwner } from "@/server/roster/queries";
+import { listEmailCopies, NOT_SENT_DEMONSTRATION } from "@/server/mail/outbox";
+import { listAccessRequests, viewAccessRequest } from "@/server/owner-area/access-requests";
 import {
   fictionalEmail,
   HERON_REACH_DIRECTORS,
@@ -31,6 +33,7 @@ import {
   DANA_WHITFIELD_EMAIL,
   GULFLINE_BID_FILE,
   HERON_REACH,
+  heronReachAccessRequests,
   HERON_REACH_SUSPENSION_REASON,
   LANDSCAPE_BID_REQUEST,
   LANDSCAPE_SCOPE_DOCUMENT,
@@ -83,7 +86,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     });
 
     const audit = (await listAuditEntries(database, associationId)).filter(
-      (e) => !e.command.startsWith("notice.") && !e.command.startsWith("bid_request.") && !e.command.startsWith("owner_area."),
+      (e) => !e.command.startsWith("notice.") && !e.command.startsWith("bid_request.") && !e.command.startsWith("owner_area.") &&
+        !e.command.startsWith("access_request."),
     );
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
@@ -399,6 +403,34 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
   });
 
   // Two seeds and several password hashes.
+  it("has two waiting Access Requests: a tenant at R−3 and a clean match at R−1, their receipts not sent (D-153, D-151)", async () => {
+    const subdomain = uniqueSubdomain("heronreach");
+    const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
+    const { owner, tenant } = heronReachAccessRequests();
+
+    const { open, decided } = await listAccessRequests(database, associationId, R);
+    expect(decided).toEqual([]);
+    expect(open).toMatchObject([
+      { name: tenant.name, channel: "online", receivedOn: "2026-11-13", state: { kind: "waiting" }, cleanMatch: false },
+      { name: owner.name, channel: "online", receivedOn: "2026-11-15", state: { kind: "waiting" }, cleanMatch: true },
+    ]);
+
+    // The tenant is at the Parcel Harold Lindqvist lets: he is suggested on the address alone.
+    const tenantView = (await viewAccessRequest(database, associationId, open[0]!.id, R))!;
+    expect(tenantView.suggestions).toMatchObject([{ name: TWO_PARCEL_OWNERS[0], nameMatch: null, clean: false }]);
+    expect(tenantView.statement).toBe("I own the Parcel at this property address and request access to the Heron Reach Owner Area.");
+    // The owner has no login yet, so the request can be granted.
+    const ownerView = (await viewAccessRequest(database, associationId, open[1]!.id, R))!;
+    expect(ownerView.suggestions[0]).toMatchObject({ name: owner.name, clean: true, hasLogin: false });
+
+    const receipts = (await listEmailCopies(database, associationId)).filter((m) => m.kind === "access_request_received");
+    expect(receipts.map((m) => [m.recipients, m.status])).toEqual([
+      [[tenant.email], NOT_SENT_DEMONSTRATION],
+      [[owner.email], NOT_SENT_DEMONSTRATION],
+    ]);
+    expect([tenant.email, owner.email].every((email) => email.endsWith("@example.com"))).toBe(true);
+  });
+
   it("gives three directors and the other owners logins that can't sign in, and Pat Alvarez one that can (D-150, D-153)", { timeout: 120_000 }, async () => {
     const subdomain = uniqueSubdomain("heronreach");
     const patAlvarezPassword = "pat alvarez demo password";

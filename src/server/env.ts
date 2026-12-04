@@ -104,3 +104,18 @@ export function localSupabaseServiceRoleKey(): string {
   const signature = createHmac("sha256", LOCAL_SUPABASE_JWT_SECRET).update(unsigned).digest("base64url");
   return `${unsigned}.${signature}`;
 }
+
+/**
+ * The Turnstile keys for the Access Request form's human check (D-165). Without
+ * them, the check is a fake that any page of this app passes, which is only
+ * allowed outside production, or on the end-to-end test server, which says so.
+ */
+export function turnstileKeys(): { siteKey: string; secretKey: string } | null {
+  const siteKey = process.env.TURNSTILE_SITE_KEY;
+  const secretKey = process.env.TURNSTILE_SECRET_KEY;
+  if (siteKey && secretKey) return { siteKey, secretKey };
+  if (process.env.NODE_ENV === "production" && process.env.HOA_FAKE_HUMAN_CHECK !== "1") {
+    throw new Error("TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must be set in production.");
+  }
+  return null;
+}

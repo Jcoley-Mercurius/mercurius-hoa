@@ -105,8 +105,10 @@ export default async function OwnerInvitation({ params }: Props) {
   const intro = (
     <>
       <p className="mb-6 max-w-prose">
-        You&apos;re invited to the Owner Area of {site.displayName}&apos;s website, where the Association&apos;s official
-        documents are posted for Parcel Owners. The Roster has you as:
+        {invitation.fromAccessRequest
+          ? `Your request for access to the Owner Area of ${site.displayName}'s website has been granted. The Owner Area is where the Association's official documents are posted for Parcel Owners.`
+          : `You're invited to the Owner Area of ${site.displayName}'s website, where the Association's official documents are posted for Parcel Owners.`}{" "}
+        The Roster has you as:
       </p>
       <RosterPerson invitation={invitation} />
     </>

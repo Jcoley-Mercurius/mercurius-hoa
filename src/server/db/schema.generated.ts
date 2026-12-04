@@ -5,6 +5,12 @@
 
 import type { ColumnType } from "kysely";
 
+export type AccessRequestChannel = "email" | "online" | "paper";
+
+export type AccessRequestOutcome = "granted" | "held" | "refused";
+
+export type AccessRequestRefusal = "details_dont_match" | "duplicate" | "not_on_roster" | "other" | "tenant_or_resident";
+
 export type AgendaItemKind = "business" | "closed_session" | "manager_conflict";
 
 export type AssessmentKind = "regular" | "special";
@@ -60,6 +66,40 @@ export type SiteStatusChange = "launched" | "taken_offline";
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export type WorkersCompCover = "exemption_on_file" | "not_provided" | "on_file";
+
+export interface AccessRequest {
+  associationId: string;
+  channel: AccessRequestChannel;
+  email: string;
+  fileId: string | null;
+  id: Generated<string>;
+  name: string;
+  propertyAddress: string;
+  receivedOn: string;
+  recordedAt: Timestamp;
+  recordedById: string | null;
+  recordedByName: string | null;
+  sequence: Generated<Int8>;
+  statement: string | null;
+  telephone: string | null;
+}
+
+export interface AccessRequestDecision {
+  accessRequestId: string;
+  associationId: string;
+  decidedAt: Timestamp;
+  decidedById: string;
+  decidedByName: string;
+  heldSuggestions: string[] | null;
+  holdNote: string | null;
+  id: Generated<string>;
+  outcome: AccessRequestOutcome;
+  refusalDetail: string | null;
+  refusalReason: AccessRequestRefusal | null;
+  rosterOwnerId: string | null;
+  rosterRepresentativeId: string | null;
+  sequence: Generated<Int8>;
+}
 
 export interface AgendaItem {
   assessment: AssessmentKind | null;
@@ -385,6 +425,7 @@ export interface OwnerAccess {
 }
 
 export interface OwnerInvitation {
+  accessRequestId: string | null;
   associationId: string;
   email: string;
   expiresAt: Timestamp;
@@ -547,6 +588,8 @@ export interface StoredFile {
 }
 
 export interface DB {
+  accessRequest: AccessRequest;
+  accessRequestDecision: AccessRequestDecision;
   agendaItem: AgendaItem;
   agendaItemDocument: AgendaItemDocument;
   association: Association;
