@@ -18,7 +18,7 @@ import {
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../session";
 import { AttachScopeDocumentForm } from "../bid-forms";
-import { CancelBidRequestForm, CloseBiddingForm, ReopenBiddingForm } from "../closing-forms";
+import { CancelBidRequestForm, CloseBiddingForm, PublishBidListForm, ReopenBiddingForm } from "../closing-forms";
 import { AddCandidateForm, CandidateList, EditDetailsForm, ScopeLinesEditor } from "../forms";
 
 type Props = { params: Promise<{ associationId: string; bidRequestId: string }> };
@@ -64,7 +64,7 @@ export default async function BidRequestPage({ params }: Props) {
       </p>
 
       <Bidding associationId={associationId} request={request} />
-      {(!open || request.bidLists.length > 0) && <BidList request={request} />}
+      {(!open || request.bidLists.length > 0) && <BidList associationId={associationId} request={request} />}
 
       <section aria-labelledby="details-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="details-heading" className="mb-4 text-2xl font-semibold">
@@ -286,10 +286,12 @@ function HistoryEntry({ event, timeZone }: { event: BiddingEventView; timeZone: 
 
 /**
  * The Bid List (D-046): the latest version, flagged until the Manager Publishes
- * it, and every earlier version. A Bid corrected after close makes a new one.
+ * it, and every earlier version, each with its Publish if it had one. A Bid
+ * corrected after close makes a new version, which is Published in its turn.
  */
-function BidList({ request }: { request: BidRequestDetail }) {
+function BidList({ associationId, request }: { associationId: string; request: BidRequestDetail }) {
   const [latest, ...earlier] = request.bidLists;
+  const inOwnerArea = request.bidLists.find((list) => list.published);
   return (
     <section aria-labelledby="bid-list-heading" className="mt-12 border-t border-border pt-8">
       <h2 id="bid-list-heading" className="mb-4 text-2xl font-semibold">
@@ -299,17 +301,35 @@ function BidList({ request }: { request: BidRequestDetail }) {
         <p className="max-w-prose">No Bids were received, so there is no Bid List.</p>
       ) : (
         <>
-          {request.state === "open" ? (
+          {request.state === "open" && (
             <p className="mb-4 max-w-prose">
               Bidding was reopened. This version lists the Bids as of the close on {formatCalendarDate(latest.closedOn)};
               closing again prepares the next version.
+              {inOwnerArea && <> Version {inOwnerArea.version} stays in the Owner Area meanwhile.</>}
             </p>
-          ) : (
+          )}
+          {request.bidListAwaitsPublish && (
             <p className="mb-4 max-w-prose rounded-md bg-notice p-4 font-semibold text-notice-foreground">
-              Ready, not yet published.
+              {inOwnerArea
+                ? `Correction ready, not yet published. Owners see version ${inOwnerArea.version} until you publish it.`
+                : "Ready, not yet published."}
+            </p>
+          )}
+          {request.state !== "open" && latest.published && (
+            <p className="mb-4 max-w-prose">
+              Published to the Owner Area. It leaves the Owner Area 12 months after bidding closed, and stays here.
             </p>
           )}
           <BidListVersion list={latest} timeZone={request.timeZone} />
+          {request.bidListAwaitsPublish && (
+            <PublishBidListForm
+              associationId={associationId}
+              bidRequestId={request.id}
+              bidListVersionId={latest.id}
+              version={latest.version}
+              correction={inOwnerArea !== undefined}
+            />
+          )}
           {earlier.length > 0 && (
             <details className="mt-6">
               <summary className="cursor-pointer underline underline-offset-4">Earlier versions ({earlier.length})</summary>
@@ -338,6 +358,16 @@ function BidListVersion({ list, timeZone }: { list: BidListView; timeZone: strin
     <div>
       <p className="mb-1">
         <strong>Version {list.version}</strong>, prepared {formatInstant(list.preparedAt, timeZone)} {CAUSES[list.cause]}.
+      </p>
+      <p className="mb-1">
+        {list.published ? (
+          <>
+            Published {formatInstant(list.published.at, timeZone)} by {list.published.by}, authorised by{" "}
+            {list.published.authorisingDirector}.
+          </>
+        ) : (
+          "Not published."
+        )}
       </p>
       {list.correctedBid && (
         <p className="mb-3 max-w-prose text-muted-foreground">

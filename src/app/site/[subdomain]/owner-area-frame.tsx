@@ -47,6 +47,7 @@ export function NoAccess({ site, suspended }: { site: PublicSite; suspended: boo
 
 const NAV = [
   { href: "/owner-area", label: "Owner Area" },
+  { href: "/owner-area/bid-lists", label: "Bid Lists" },
   { href: "/owner-area/your-details", label: "Your details" },
   { href: "/owner-area/your-login", label: "Your login" },
 ] as const;

@@ -92,7 +92,7 @@ describe("opening a Bid Request", () => {
       candidates: [],
     });
     expect(await listBidRequests(database, associationId)).toEqual([
-      { id: bidRequestId, createdAt: R, state: "open", title: LANDSCAPE.title, bidDueOn: "2026-12-15", candidateCount: 0 },
+      { id: bidRequestId, createdAt: R, state: "open", title: LANDSCAPE.title, bidDueOn: "2026-12-15", candidateCount: 0, bidListAwaitsPublish: false },
     ]);
 
     const entry = (await listAuditEntries(database, associationId)).find((e) => e.command === "bid_request.open");

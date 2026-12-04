@@ -211,6 +211,16 @@ export interface BidListEntry {
   position: number;
 }
 
+export interface BidListPublication {
+  associationId: string;
+  authorisingDirector: string;
+  bidListVersionId: string;
+  bidRequestId: string;
+  publishedAt: Timestamp;
+  publisherId: string;
+  publisherName: string;
+}
+
 export interface BidListVersion {
   associationId: string;
   bidRequestId: string;
@@ -598,6 +608,7 @@ export interface DB {
   bidComparisonNote: BidComparisonNote;
   biddingEvent: BiddingEvent;
   bidListEntry: BidListEntry;
+  bidListPublication: BidListPublication;
   bidListVersion: BidListVersion;
   bidRequest: BidRequest;
   bidRequestDocument: BidRequestDocument;

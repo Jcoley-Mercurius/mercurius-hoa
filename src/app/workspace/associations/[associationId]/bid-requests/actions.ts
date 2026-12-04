@@ -7,6 +7,7 @@ import { parseDollars } from "@/lib/money";
 import { attachScopeDocument, recordBid, type BidForm } from "@/server/bid-requests/bids";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
 import { cancelBidRequest, closeBidding, reopenBidding } from "@/server/bid-requests/closing";
+import { publishBidList } from "@/server/bid-requests/publish-bid-list";
 import {
   addCandidate,
   addScopeLine,
@@ -388,4 +389,30 @@ export async function cancelBidRequestAction(
   if (refused) return refused;
   refresh();
   return { problem: null, saved: "Bid Request cancelled." };
+}
+
+// ---------------------------------------------------------------------------
+// Publishing the Bid List (D-046)
+// ---------------------------------------------------------------------------
+
+export async function publishBidListAction(
+  associationId: string,
+  bidRequestId: string,
+  bidListVersionId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let version = 0;
+  const refused = await attempt(async () => {
+    ({ version } = await peopleServices().run(publishBidList, actor, {
+      associationId,
+      bidRequestId,
+      bidListVersionId,
+      authorisingDirector: text(form, "authorisingDirector"),
+    }));
+  }, typedValues(form));
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: `Version ${version} of the Bid List is published to the Owner Area.` };
 }

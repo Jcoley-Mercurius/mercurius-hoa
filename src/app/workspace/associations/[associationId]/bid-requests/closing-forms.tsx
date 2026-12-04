@@ -2,12 +2,12 @@
 
 import { Field, FormProblem, SavedStatus, SubmitButton, TextAreaField } from "@/components/form";
 import { typed, useRoundedAction } from "../rounded-action";
-import { cancelBidRequestAction, closeBiddingAction, reopenBiddingAction } from "./actions";
+import { cancelBidRequestAction, closeBiddingAction, publishBidListAction, reopenBiddingAction } from "./actions";
 
 /**
- * Closing, reopening and cancelling a Bid Request (D-044, D-046). Each is an
- * explicit Manager action, recorded with who took it; reopening and cancelling
- * need a reason.
+ * Closing, reopening and cancelling a Bid Request, and publishing its Bid List
+ * (D-044, D-046). Each is an explicit Manager action, recorded with who took it;
+ * reopening and cancelling need a reason, publishing the authorising director.
  */
 
 export function CloseBiddingForm({
@@ -101,6 +101,45 @@ export function CancelBidRequestForm({
         required
       />
       <SubmitButton>Cancel this Bid Request</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+export function PublishBidListForm({
+  associationId,
+  bidRequestId,
+  bidListVersionId,
+  version,
+  correction,
+}: {
+  associationId: string;
+  bidRequestId: string;
+  bidListVersionId: string;
+  version: number;
+  /** An earlier version is already in the Owner Area. */
+  correction: boolean;
+}) {
+  const [state, action] = useRoundedAction(publishBidListAction.bind(null, associationId, bidRequestId, bidListVersionId));
+  return (
+    <form action={action} aria-label="Publish the Bid List" noValidate className="mt-6">
+      <FormProblem message={state.problem} />
+      <Field
+        key={state.round}
+        label="Authorising director"
+        hint="The director who authorised publishing, typed as they sign. It is recorded with the Publish and never shown to owners."
+        name="authorisingDirector"
+        autoComplete="off"
+        defaultValue={typed(state, "authorisingDirector", null)}
+        required
+      />
+      <p className="mb-6 max-w-prose">
+        {correction
+          ? `Owners will see version ${version} in the Owner Area, marked corrected, with the earlier version below it.`
+          : `Owners will see version ${version} in the Owner Area: each Vendor, amount and date received.`}{" "}
+        It stays there for 12 months after bidding closed.
+      </p>
+      <SubmitButton>Publish version {version}</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
   );
