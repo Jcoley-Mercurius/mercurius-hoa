@@ -3,27 +3,42 @@
  * shown today. It works in calendar dates (YYYY-MM-DD) on the Association's own
  * calendar (D-069); the caller reads "today" in the Association's time zone.
  *
- * Notices come first (D-081): a Notice is shown for 12 months after its meeting,
- * and a withdrawn one until the meeting date. The Notices Page and the meeting's
- * posted documents in the Owner Area share these windows (D-080). Later tickets
- * add Bid Lists, Contracts, replaced documents, fiscal years and certificates.
+ * - A Notice is shown for 12 months after its meeting, and a withdrawn one until
+ *   the meeting date (D-081). The Notices Page and the meeting's posted
+ *   documents in the Owner Area share these windows (D-080).
+ * - A Published Bid List is shown for 12 months after the close of bidding whose
+ *   Bids it lists (D-046; § 720.303(4)(b)1.e, "bids received … within the past
+ *   year"). It is shown from its Publish; this rule only says when it leaves.
+ *
+ * Later tickets add Contracts, replaced documents, fiscal years and certificates.
  */
 
-export type PostedItem = {
-  kind: "notice";
-  /** The meeting's date, YYYY-MM-DD. */
-  meetingDate: string;
-  withdrawn: boolean;
-};
+export type PostedItem =
+  | {
+      kind: "notice";
+      /** The meeting's date, YYYY-MM-DD. */
+      meetingDate: string;
+      withdrawn: boolean;
+    }
+  | {
+      kind: "bid_list";
+      /** The close date of the Published version shown, YYYY-MM-DD. */
+      closedOn: string;
+    };
 
 /** How long a Notice stays after its meeting (D-081). */
 const NOTICE_MONTHS_AFTER_MEETING = 12;
+
+/** How long a Bid List stays after bidding closed (D-046). */
+const BID_LIST_MONTHS_AFTER_CLOSE = 12;
 
 /** The last day an item is shown, YYYY-MM-DD. It is gone from the day after. */
 export function lastDayShown(item: PostedItem): string {
   switch (item.kind) {
     case "notice":
       return item.withdrawn ? item.meetingDate : addCalendarMonths(item.meetingDate, NOTICE_MONTHS_AFTER_MEETING);
+    case "bid_list":
+      return addCalendarMonths(item.closedOn, BID_LIST_MONTHS_AFTER_CLOSE);
   }
 }
 

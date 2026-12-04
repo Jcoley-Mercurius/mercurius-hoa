@@ -1,4 +1,4 @@
-import type { PriceBasis } from "@/server/db/schema.generated";
+import type { BidRequestState, PriceBasis } from "@/server/db/schema.generated";
 import { byName } from "./bid-comparison";
 import type { BidVersionView, CandidateView } from "./queries";
 
@@ -45,4 +45,13 @@ export function prepareBidList(candidates: readonly BidListCandidate[]): BidList
       priceBasis: bid.priceBasis,
       receivedOn: bid.receivedOn,
     }));
+}
+
+/**
+ * Whether a Bid Request's Bid List is flagged in the Workspace as ready, not yet
+ * published (D-046): its latest version waits to be Published. While bidding is
+ * reopened it waits for the next close instead.
+ */
+export function bidListAwaitsPublish(state: BidRequestState, latest: { published: unknown } | undefined): boolean {
+  return state !== "open" && latest !== undefined && latest.published === null;
 }

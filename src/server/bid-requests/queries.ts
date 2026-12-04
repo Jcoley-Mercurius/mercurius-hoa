@@ -14,6 +14,7 @@ import type {
   WorkersCompCover,
 } from "@/server/db/schema.generated";
 import { localDate } from "@/server/clock/calendar";
+import { bidListAwaitsPublish } from "./bid-list";
 import { annualEquivalentCents, biddingPastDue, isLate, possibleDuplicates } from "./bid-maths";
 import { currentCloseDate } from "./closing";
 import { bidComparison, type AttributedNote, type BidComparison } from "./bid-comparison";
@@ -32,6 +33,8 @@ export interface BidRequestSummary {
   bidDueOn: string;
   /** Every Candidate, Not considered ones included. */
   candidateCount: number;
+  /** The latest Bid List version is ready, not yet published (D-046). */
+  bidListAwaitsPublish: boolean;
 }
 
 export interface ScopeLineView {
@@ -119,6 +122,8 @@ export interface BidListView {
   cause: BidListCause;
   /** For a version a correction prepared: the Bid version that corrected it. */
   correctedBid: { businessName: string; version: number; reason: string | null } | null;
+  /** Its Publish to the Owner Area (D-010); null while it is not published. */
+  published: { at: Date; by: string; authorisingDirector: string } | null;
   /** In the order listed: alphabetical by Vendor. */
   entries: { candidateId: string; businessName: string; amountCents: number | null; priceBasis: PriceBasis; receivedOn: string }[];
 }
@@ -145,8 +150,10 @@ export interface BidRequestDetail extends BidRequestSummary {
   closedOn: string | null;
   /** Closes, reopenings and the cancel, oldest first. */
   history: BiddingEventView[];
-  /** Every Bid List version, newest first. The newest is ready, not yet published. */
+  /** Every Bid List version, newest first. */
   bidLists: BidListView[];
+  /** The latest Bid List version is ready, not yet published (D-046). */
+  bidListAwaitsPublish: boolean;
 }
 
 /** Every Bid Request, newest first. */
@@ -167,7 +174,20 @@ export async function listBidRequests(database: Database, associationId: string)
       .groupBy("bidRequest.id")
       .orderBy("bidRequest.createdAt", "desc")
       .execute();
-    return rows.map((row) => ({ ...row, candidateCount: Number(row.candidateCount) }));
+    const latestBidLists = await tx
+      .selectFrom("bidListVersion")
+      .leftJoin("bidListPublication", "bidListPublication.bidListVersionId", "bidListVersion.id")
+      .select(["bidListVersion.bidRequestId", "bidListPublication.publishedAt as published"])
+      .distinctOn("bidListVersion.bidRequestId")
+      .orderBy("bidListVersion.bidRequestId")
+      .orderBy("bidListVersion.version", "desc")
+      .execute();
+    const latestOf = new Map(latestBidLists.map((list) => [list.bidRequestId, list]));
+    return rows.map((row) => ({
+      ...row,
+      candidateCount: Number(row.candidateCount),
+      bidListAwaitsPublish: bidListAwaitsPublish(row.state, latestOf.get(row.id)),
+    }));
   });
 }
 
@@ -208,6 +228,7 @@ export async function getBidRequest(
       .execute();
     const { timeZone, competitiveBids } = await figureAsOf(tx, associationId, now);
     const today = localDate(now, timeZone);
+    const bidLists = await bidListsOf(tx, bidRequestId);
 
     return {
       ...request,
@@ -221,7 +242,8 @@ export async function getBidRequest(
       closePrompt: biddingPastDue(request.state, request.bidDueOn, today),
       closedOn: await currentCloseDate(tx, bidRequestId),
       history: await historyOf(tx, bidRequestId),
-      bidLists: await bidListsOf(tx, bidRequestId),
+      bidLists,
+      bidListAwaitsPublish: bidListAwaitsPublish(request.state, bidLists[0]),
     };
   });
 }
@@ -370,6 +392,7 @@ async function bidListsOf(tx: Tx, bidRequestId: string): Promise<BidListView[]> 
     .selectFrom("bidListVersion")
     .leftJoin("bidVersion", "bidVersion.id", "bidListVersion.bidVersionId")
     .leftJoin("candidate", "candidate.id", "bidVersion.candidateId")
+    .leftJoin("bidListPublication", "bidListPublication.bidListVersionId", "bidListVersion.id")
     .select([
       "bidListVersion.id",
       "bidListVersion.version",
@@ -379,6 +402,9 @@ async function bidListsOf(tx: Tx, bidRequestId: string): Promise<BidListView[]> 
       "candidate.businessName as correctedName",
       "bidVersion.version as correctedVersion",
       "bidVersion.reason as correctedReason",
+      "bidListPublication.publishedAt",
+      "bidListPublication.publisherName",
+      "bidListPublication.authorisingDirector",
     ])
     .where("bidListVersion.bidRequestId", "=", bidRequestId)
     .orderBy("bidListVersion.version", "desc")
@@ -410,6 +436,10 @@ async function bidListsOf(tx: Tx, bidRequestId: string): Promise<BidListView[]> 
     correctedBid:
       version.correctedName && version.correctedVersion
         ? { businessName: version.correctedName, version: version.correctedVersion, reason: version.correctedReason }
+        : null,
+    published:
+      version.publishedAt && version.publisherName && version.authorisingDirector
+        ? { at: version.publishedAt, by: version.publisherName, authorisingDirector: version.authorisingDirector }
         : null,
     entries: entries
       .filter((entry) => entry.bidListVersionId === version.id)

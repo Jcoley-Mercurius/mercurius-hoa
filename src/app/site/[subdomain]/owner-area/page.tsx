@@ -38,6 +38,12 @@ export default async function OwnerArea({ params }: Props) {
           </Link>
           <p className="max-w-prose">Notices of Board and members&apos; meetings, with their agendas.</p>
         </li>
+        <li>
+          <Link href="/owner-area/bid-lists" className="text-lg font-semibold">
+            Bid Lists
+          </Link>
+          <p className="max-w-prose">The Bids received for the Association&apos;s contracts, for 12 months after bidding closed.</p>
+        </li>
       </ul>
     </OwnerAreaFrame>
   );

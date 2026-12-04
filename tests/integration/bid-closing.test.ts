@@ -202,6 +202,7 @@ describe("closing bidding", () => {
         closedOn: "2026-11-16",
         cause: "bidding_closed",
         correctedBid: null,
+        published: null,
         entries: [
           {
             candidateId: ids.bayside,

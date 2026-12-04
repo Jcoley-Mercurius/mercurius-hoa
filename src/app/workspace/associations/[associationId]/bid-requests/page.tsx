@@ -57,7 +57,14 @@ export default async function BidRequestsPage({ params }: Props) {
                   </th>
                   <td className="py-3 pr-4">{formatCalendarDate(request.bidDueOn)}</td>
                   <td className="py-3 pr-4">{request.candidateCount}</td>
-                  <td className="py-3 font-semibold">{BID_REQUEST_STATE_NAMES[request.state]}</td>
+                  <td className="py-3">
+                    <span className="font-semibold">{BID_REQUEST_STATE_NAMES[request.state]}</span>
+                    {request.bidListAwaitsPublish && (
+                      <span className="mt-1 block w-fit rounded-md bg-notice px-2 py-1 text-notice-foreground">
+                        Bid List ready, not yet published
+                      </span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
