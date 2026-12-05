@@ -15,6 +15,8 @@ export type AgendaItemKind = "business" | "closed_session" | "manager_conflict";
 
 export type AssessmentKind = "regular" | "special";
 
+export type AssociationDocumentSection = "articles" | "budgets" | "bylaws" | "conflict_documents" | "declaration" | "director_certifications" | "director_officer_contracts" | "financial_reports" | "insurance" | "other_documents" | "retention_rules" | "rules";
+
 export type BidChannel = "email" | "other" | "paper";
 
 export type BiddingEventKind = "cancelled" | "closed" | "reopened";
@@ -163,6 +165,50 @@ export interface AssociationBudget {
   id: Generated<string>;
   recordedAt: Timestamp;
   sequence: Generated<Int8>;
+}
+
+export interface AssociationDocument {
+  associationId: string;
+  createdAt: Timestamp;
+  id: string;
+  section: AssociationDocumentSection;
+}
+
+export interface AssociationDocumentNone {
+  associationId: string;
+  confirmedAt: Timestamp;
+  confirmedById: string;
+  confirmedByName: string;
+  id: string;
+  noneAsOf: string;
+  section: AssociationDocumentSection;
+}
+
+export interface AssociationDocumentPublication {
+  associationId: string;
+  authorisingDirector: string;
+  documentId: string;
+  documentVersionId: string;
+  publishedAt: Timestamp;
+  publisherId: string;
+  publisherName: string;
+  redactionConfirmed: string[];
+}
+
+export interface AssociationDocumentVersion {
+  addedAt: Timestamp;
+  addedById: string;
+  addedByName: string;
+  associationId: string;
+  documentDate: string;
+  documentId: string;
+  id: string;
+  originalFileId: string | null;
+  postedFileId: string;
+  postedHasTextLayer: boolean;
+  postedIsTagged: boolean;
+  title: string;
+  version: number;
 }
 
 export interface AuditLog {
@@ -590,6 +636,7 @@ export interface SiteStatusEvent {
 export interface StoredFile {
   associationId: string;
   contentType: string;
+  fileName: string | null;
   id: string;
   sha256: string;
   sizeBytes: Int8;
@@ -604,6 +651,10 @@ export interface DB {
   agendaItemDocument: AgendaItemDocument;
   association: Association;
   associationBudget: AssociationBudget;
+  associationDocument: AssociationDocument;
+  associationDocumentNone: AssociationDocumentNone;
+  associationDocumentPublication: AssociationDocumentPublication;
+  associationDocumentVersion: AssociationDocumentVersion;
   auditLog: AuditLog;
   bidComparisonNote: BidComparisonNote;
   biddingEvent: BiddingEvent;

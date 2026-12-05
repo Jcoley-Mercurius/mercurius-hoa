@@ -14,6 +14,10 @@ import { totpCode } from "../support/totp";
 export const expect = baseExpect.configure({ timeout: 30_000 });
 
 export async function expectAxeClean(page: Page) {
+  // Next.js streams a page's metadata after its body, so the heading a test waits
+  // for can show before the <title> arrives. Scan the settled page: every page
+  // has a title, and axe would otherwise fail on one it hasn't received yet.
+  await expect(page).toHaveTitle(/\S/);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();

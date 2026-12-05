@@ -6,7 +6,8 @@ import type { FormState } from "./act";
 /**
  * How a Workspace form sends a file (D-123): the chosen file goes from the
  * browser to a one-time address in quarantine, and the form's action gets the
- * upload's id in place of the file, for its command to check and keep.
+ * upload's id in place of the file, for its command to check and keep, with the
+ * file's own name as <uploadField>Name.
  */
 export async function withUploadedFile(
   form: FormData,
@@ -42,6 +43,7 @@ export async function withUploadedFile(
       return { problem: `${what} didn't upload. Check your connection and try again.`, values: valuesOf(form) };
     }
     form.set(uploadField, upload.uploadId);
+    form.set(`${uploadField}Name`, file.name);
   }
   return action(form);
 }

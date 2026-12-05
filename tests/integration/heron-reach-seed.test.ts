@@ -3,7 +3,9 @@ import { readFile } from "node:fs/promises";
 import { sql } from "kysely";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { listAssociationDocuments } from "@/server/association-documents/queries";
 import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
+import { ownerAssociationDocuments } from "@/server/owner-area/association-documents";
 import { getBidComparison, getBidRequest, getCandidateBids, listBidRequests } from "@/server/bid-requests/queries";
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
@@ -87,7 +89,7 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
 
     const audit = (await listAuditEntries(database, associationId)).filter(
       (e) => !e.command.startsWith("notice.") && !e.command.startsWith("bid_request.") && !e.command.startsWith("owner_area.") &&
-        !e.command.startsWith("access_request."),
+        !e.command.startsWith("access_request.") && !e.command.startsWith("association_document."),
     );
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
@@ -367,6 +369,53 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       ["Big Cypress Grounds", "Awaiting"],
       ["Caloosa Turf & Tree Co.", "Awaiting"],
     ]);
+  });
+
+  it("posts watermarked fictional documents in a, b, c, d, h and Other documents, with j and k none as of R−100 (D-154)", async () => {
+    const subdomain = uniqueSubdomain("heronreach");
+    const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
+
+    const owner = await ownerAssociationDocuments(database, associationId, R);
+    const shown = Object.fromEntries(
+      owner.map((section) => [
+        section.info.section,
+        section.noneAsOf ? `None as of ${section.noneAsOf}` : section.documents.map((d) => [d.title, d.documentDate, d.postedOn]),
+      ]),
+    );
+    expect(shown).toEqual({
+      articles: [
+        ["Articles of Incorporation", "2004-03-15", "2026-08-18"],
+        ["Amendment to the Articles of Incorporation", "2011-06-09", "2026-08-18"],
+      ],
+      bylaws: [["Bylaws", "2004-03-15", "2026-08-18"]],
+      declaration: [["Declaration of Covenants, Conditions and Restrictions", "2004-04-02", "2026-08-18"]],
+      rules: [["Rules and Regulations", "2024-11-16", "2026-08-18"]], // R−730
+      contracts_and_bids: [],
+      budgets: [],
+      financial_reports: [],
+      insurance: [
+        ["Commercial general liability policy", "2025-12-06", "2026-08-18"], // R−345
+        ["Property policy", "2025-12-06", "2026-08-18"],
+        ["Directors and officers liability policy", "2026-06-04", "2026-08-18"], // R−165
+      ],
+      director_certifications: [],
+      director_officer_contracts: "None as of 2026-08-08", // R−100
+      conflict_documents: "None as of 2026-08-08",
+      retention_rules: [],
+      other_documents: [
+        ["Clubhouse rental form", "2026-07-19", "2026-10-05"], // R−120, posted R−42
+        ["Approved minutes of the Board Meeting", "2026-09-14", "2026-10-13"], // R−63, posted R−34
+      ],
+    });
+
+    // Every posted copy passes the accessibility check, and each Publish was confirmed and authorised.
+    const { sections } = await listAssociationDocuments(database, associationId);
+    const documents = sections.flatMap((section) => section.documents);
+    expect(documents).toHaveLength(10);
+    for (const document of documents) {
+      expect(document.accessibilityWarning).toBeNull();
+      expect(document.publication).toMatchObject({ publisherName: DANA_WHITFIELD.name, authorisingDirector: MARJORIE_KEANE });
+    }
   });
 
   it("makes Dana Whitfield the Manager actor, who can't sign in", async () => {
