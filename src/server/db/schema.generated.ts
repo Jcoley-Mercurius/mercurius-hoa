@@ -168,6 +168,7 @@ export interface AssociationBudget {
 }
 
 export interface AssociationDocument {
+  amendsDocumentId: string | null;
   associationId: string;
   createdAt: Timestamp;
   id: string;
@@ -195,6 +196,16 @@ export interface AssociationDocumentPublication {
   redactionConfirmed: string[];
 }
 
+export interface AssociationDocumentRemoval {
+  associationId: string;
+  documentId: string;
+  documentVersionId: string;
+  reason: string;
+  removedAt: Timestamp;
+  removedById: string;
+  removedByName: string;
+}
+
 export interface AssociationDocumentVersion {
   addedAt: Timestamp;
   addedById: string;
@@ -202,6 +213,7 @@ export interface AssociationDocumentVersion {
   associationId: string;
   documentDate: string;
   documentId: string;
+  expiresOn: string | null;
   id: string;
   originalFileId: string | null;
   postedFileId: string;
@@ -654,6 +666,7 @@ export interface DB {
   associationDocument: AssociationDocument;
   associationDocumentNone: AssociationDocumentNone;
   associationDocumentPublication: AssociationDocumentPublication;
+  associationDocumentRemoval: AssociationDocumentRemoval;
   associationDocumentVersion: AssociationDocumentVersion;
   auditLog: AuditLog;
   bidComparisonNote: BidComparisonNote;

@@ -1,7 +1,8 @@
 /**
  * The Association documents page's fixed sections, in statutory order (D-085),
- * and the (5)(g) checklist every Owner Area Publish is confirmed against (D-088).
- * Pure and shared by the Workspace, the Owner Area and the commands.
+ * which of them take amendments or record an expiry date (D-087, D-094), and the
+ * (5)(g) checklist every Owner Area Publish is confirmed against (D-088). Pure
+ * and shared by the Workspace, the Owner Area and the commands.
  */
 
 /** A section a document can be uploaded into. Section e is generated, so it isn't one. */
@@ -170,6 +171,16 @@ export function sectionInfo(section: Section): SectionInfo {
 
 export function isUploadSection(value: string): value is UploadSection {
   return UPLOAD_SECTIONS.some((info) => info.section === value);
+}
+
+/** The base governing documents (a–c), the only ones that take amendments (D-087). */
+export function takesAmendments(section: Section): boolean {
+  return section === "articles" || section === "bylaws" || section === "declaration";
+}
+
+/** Only an insurance policy records an expiry date, and each one must (D-094). */
+export function hasExpiry(section: Section): boolean {
+  return section === "insurance";
 }
 
 /**

@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { listAssociationDocuments } from "@/server/association-documents/queries";
 import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
-import { ownerAssociationDocuments } from "@/server/owner-area/association-documents";
+import { ownerAssociationDocuments, type OwnerDocument } from "@/server/owner-area/association-documents";
 import { getBidComparison, getBidRequest, getCandidateBids, listBidRequests } from "@/server/bid-requests/queries";
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
@@ -376,46 +376,93 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
 
     const owner = await ownerAssociationDocuments(database, associationId, R);
+    type Shown = [string, string, string] | [string, string, string, Shown[]];
+    const show = (d: OwnerDocument): Shown => {
+      const row: [string, string, string] = [d.title, d.documentDate, `${d.updated ? "Updated" : "Posted"} ${d.postedOn}`];
+      return d.amendments.length > 0 ? [...row, d.amendments.map(show)] : row;
+    };
     const shown = Object.fromEntries(
       owner.map((section) => [
         section.info.section,
-        section.noneAsOf ? `None as of ${section.noneAsOf}` : section.documents.map((d) => [d.title, d.documentDate, d.postedOn]),
+        section.noneAsOf ? `None as of ${section.noneAsOf}` : section.documents.map(show),
       ]),
     );
+    const launched = "Posted 2026-08-18"; // R−90
     expect(shown).toEqual({
+      // The a–c amendments are recorded as amendments, under their base document (D-087).
       articles: [
-        ["Articles of Incorporation", "2004-03-15", "2026-08-18"],
-        ["Amendment to the Articles of Incorporation", "2011-06-09", "2026-08-18"],
+        ["Articles of Incorporation", "2004-03-15", launched, [["Amendment to the Articles of Incorporation", "2011-06-09", launched]]],
       ],
-      bylaws: [["Bylaws", "2004-03-15", "2026-08-18"]],
-      declaration: [["Declaration of Covenants, Conditions and Restrictions", "2004-04-02", "2026-08-18"]],
-      rules: [["Rules and Regulations", "2024-11-16", "2026-08-18"]], // R−730
+      bylaws: [
+        [
+          "Bylaws",
+          "2004-03-15",
+          launched,
+          [
+            ["First Amendment to the Bylaws", "2015-02-19", launched],
+            ["Second Amendment to the Bylaws", "2022-03-10", launched],
+          ],
+        ],
+      ],
+      declaration: [
+        [
+          "Declaration of Covenants, Conditions and Restrictions",
+          "2004-04-02",
+          launched,
+          [
+            ["First Amendment to the Declaration of Covenants", "2009-11-05", launched],
+            ["Second Amendment to the Declaration of Covenants", "2019-05-16", launched],
+          ],
+        ],
+      ],
+      // The revised rules adopted at R−200 replaced those posted at launch, at R−42.
+      rules: [["Rules and Regulations", "2026-04-30", "Updated 2026-10-05"]],
       contracts_and_bids: [],
       budgets: [],
       financial_reports: [],
       insurance: [
-        ["Commercial general liability policy", "2025-12-06", "2026-08-18"], // R−345
-        ["Property policy", "2025-12-06", "2026-08-18"],
-        ["Directors and officers liability policy", "2026-06-04", "2026-08-18"], // R−165
+        ["Commercial general liability policy", "2025-12-06", launched], // R−345
+        ["Fidelity and crime policy", "2026-04-15", launched], // R−215
+        ["Directors and officers liability policy", "2026-06-04", launched], // R−165
       ],
       director_certifications: [],
       director_officer_contracts: "None as of 2026-08-08", // R−100
       conflict_documents: "None as of 2026-08-08",
       retention_rules: [],
       other_documents: [
-        ["Clubhouse rental form", "2026-07-19", "2026-10-05"], // R−120, posted R−42
-        ["Approved minutes of the Board Meeting", "2026-09-14", "2026-10-13"], // R−63, posted R−34
+        ["Clubhouse rental form", "2026-07-19", "Posted 2026-10-05"], // R−120, posted R−42
+        ["Approved minutes of the Board Meeting", "2026-09-14", "Posted 2026-10-13"], // R−63, posted R−34
       ],
     });
 
     // Every posted copy passes the accessibility check, and each Publish was confirmed and authorised.
-    const { sections } = await listAssociationDocuments(database, associationId);
+    const { sections, checklist } = await listAssociationDocuments(database, associationId, R);
     const documents = sections.flatMap((section) => section.documents);
-    expect(documents).toHaveLength(10);
+    expect(documents).toHaveLength(14);
     for (const document of documents) {
       expect(document.accessibilityWarning).toBeNull();
       expect(document.publication).toMatchObject({ publisherName: DANA_WHITFIELD.name, authorisingDirector: MARJORIE_KEANE });
     }
+    const rules = documents.find((document) => document.section === "rules")!;
+    expect(rules.versions.map((version) => [version.version, version.documentDate])).toEqual([
+      [2, "2026-04-30"],
+      [1, "2024-11-16"], // R−730, posted at launch and kept
+    ]);
+
+    // General liability expires at R+20 (S5): posted at R, Out of date from R+21.
+    const policies = documents.filter((document) => document.section === "insurance");
+    expect(policies.map((policy) => [policy.title, policy.expiresOn])).toEqual([
+      ["Commercial general liability policy", "2026-12-06"], // R+20
+      ["Fidelity and crime policy", "2027-04-15"], // R+150
+      ["Directors and officers liability policy", "2027-06-04"], // R+200
+    ]);
+    const insurance = (items: typeof checklist) => items.find((item) => item.section === "insurance")!.status;
+    expect(insurance(checklist)).toEqual({ kind: "posted" });
+    const afterExpiry = new Date(R.getTime() + 21 * 24 * 60 * 60 * 1000);
+    expect(insurance((await listAssociationDocuments(database, associationId, afterExpiry)).checklist)).toEqual({
+      kind: "out_of_date",
+      reason: "Commercial general liability policy expired December 6, 2026",
+    });
   });
 
   it("makes Dana Whitfield the Manager actor, who can't sign in", async () => {

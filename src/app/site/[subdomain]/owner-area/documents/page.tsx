@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { formatCalendarDate, formatFileSize } from "@/lib/format";
-import { ownerAssociationDocuments, type OwnerDocumentSection } from "@/server/owner-area/association-documents";
+import { ownerAssociationDocuments, type OwnerDocument, type OwnerDocumentSection } from "@/server/owner-area/association-documents";
 import { ownerAreaServices } from "@/server/people/runtime";
 import { publicSite } from "../../load";
 import { NoAccess, OwnerAreaFrame } from "../../owner-area-frame";
@@ -15,7 +15,9 @@ type Props = { params: Promise<{ subdomain: string }> };
 /**
  * The Association documents (D-085, D-095, D-100; § 720.303(4)(b)1 a–k, (4)(c)):
  * every section heading, always, in statutory order, then Other documents. Each
- * posted document shows its title, its own date, "Posted <date>" and a download.
+ * posted document shows its title, its own date, "Posted <date>" or "Updated
+ * <date>" and a download, with its amendments under it in date order. An expired
+ * insurance policy is marked "Expired <date>".
  * An empty section says "None as of <date>" or "Not yet posted". Never who
  * published or authorised a document.
  */
@@ -62,13 +64,24 @@ function DocumentSection({ section: { info, documents, noneAsOf, bidListCount } 
         <ul className="mt-3 space-y-4">
           {documents.map((document) => (
             <li key={document.documentVersionId}>
-              <a href={`/owner-area/documents/${document.documentVersionId}`} className="font-semibold">
-                {document.title}
-              </a>{" "}
-              (PDF, {formatFileSize(document.sizeBytes)})
-              <p className="text-muted-foreground">
-                Dated {formatCalendarDate(document.documentDate)}. Posted {formatCalendarDate(document.postedOn)}.
-              </p>
+              <PostedDocument document={document} />
+              {document.amendments.length > 0 && (
+                <>
+                  <p className="mt-3 font-semibold" id={`amendments-${document.documentVersionId}`}>
+                    Amendments
+                  </p>
+                  <ul
+                    aria-labelledby={`amendments-${document.documentVersionId}`}
+                    className="mt-2 space-y-3 border-l-4 border-border pl-4"
+                  >
+                    {document.amendments.map((amendment) => (
+                      <li key={amendment.documentVersionId}>
+                        <PostedDocument document={amendment} />
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -76,5 +89,23 @@ function DocumentSection({ section: { info, documents, noneAsOf, bidListCount } 
         <p className="mt-3">{noneAsOf ? `None as of ${formatCalendarDate(noneAsOf)}.` : "Not yet posted."}</p>
       )}
     </section>
+  );
+}
+
+function PostedDocument({ document }: { document: OwnerDocument }) {
+  return (
+    <>
+      <a href={`/owner-area/documents/${document.documentVersionId}`} className="font-semibold">
+        {document.title}
+      </a>{" "}
+      (PDF, {formatFileSize(document.sizeBytes)})
+      {document.expiredOn && (
+        <p className="font-semibold text-problem">Expired {formatCalendarDate(document.expiredOn)}.</p>
+      )}
+      <p className="text-muted-foreground">
+        Dated {formatCalendarDate(document.documentDate)}. {document.updated ? "Updated" : "Posted"}{" "}
+        {formatCalendarDate(document.postedOn)}.
+      </p>
+    </>
   );
 }

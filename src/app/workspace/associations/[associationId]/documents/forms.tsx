@@ -2,56 +2,68 @@
 
 import { useActionState } from "react";
 
-import { Field, FormProblem, SavedStatus, SelectField, SubmitButton } from "@/components/form";
+import { Field, FormProblem, SavedStatus, SelectField, SubmitButton, TextAreaField } from "@/components/form";
 import { REDACTION_CHECKLIST, UPLOAD_SECTIONS, type UploadSection } from "@/lib/association-documents";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import type { FormState } from "../act";
 import { EMPTY, typed, useRoundedAction } from "../rounded-action";
 import { withUploadedFile } from "../upload-file";
-import { addDocumentAction, beginDocumentUploadAction, confirmNoneAction, publishDocumentAction } from "./actions";
+import {
+  addAmendmentAction,
+  addDocumentAction,
+  beginDocumentUploadAction,
+  confirmNoneAction,
+  publishDocumentAction,
+  removeDocumentAction,
+  replaceDocumentAction,
+} from "./actions";
 
 /**
  * Uploading an Association document, Publishing it after the (5)(g)
- * confirmation, and confirming "None as of" for an empty section (D-085, D-088,
- * D-094, D-100).
+ * confirmation, keeping it current with Replace, Add amendment and Remove from
+ * Owner Area, and confirming "None as of" for an empty section (D-085, D-087,
+ * D-088, D-094, D-100).
  */
 
 const MEGABYTES = MAX_FILE_BYTES / (1024 * 1024);
 
-export function UploadDocumentForm({ associationId, section }: { associationId: string; section?: UploadSection }) {
-  const [state, action] = useRoundedAction((previous: FormState, form: FormData) => {
-    const begin = () => beginDocumentUploadAction(associationId);
-    return withUploadedFile(form, { fileField: "postedFile", uploadField: "postedUploadId", what: "The posted copy", begin }, (posted) =>
-      withUploadedFile(posted, { fileField: "originalFile", uploadField: "originalUploadId", what: "The original", begin }, (both) =>
-        addDocumentAction(associationId, previous, both),
-      ),
-    );
-  });
+/** Sends the posted copy and the original, if chosen, to quarantine, then runs the action with their upload ids. */
+function withDocumentFiles(
+  associationId: string,
+  form: FormData,
+  action: (form: FormData) => Promise<FormState>,
+): Promise<FormState> {
+  const begin = () => beginDocumentUploadAction(associationId);
+  return withUploadedFile(form, { fileField: "postedFile", uploadField: "postedUploadId", what: "The posted copy", begin }, (posted) =>
+    withUploadedFile(posted, { fileField: "originalFile", uploadField: "originalUploadId", what: "The original", begin }, action),
+  );
+}
+
+/**
+ * What every version of a document carries: its title, its own date, an
+ * insurance policy's expiry, the posted copy and the optional original.
+ */
+function VersionFields({
+  state,
+  title,
+  titleHint,
+  expiry,
+}: {
+  state: FormState;
+  title?: string;
+  titleHint: string;
+  /** "always": the upload form, where the section is chosen; "policy": an insurance policy; "never". */
+  expiry: "always" | "policy" | "never";
+}) {
   return (
-    <form action={action} aria-labelledby="upload-heading" noValidate>
-      <FormProblem message={state.problem} />
-      <div key={state.round}>
-      <SelectField
-        label="Section"
-        hint="Each document belongs to exactly one section."
-        name="section"
-        defaultValue={typed(state, "section", section ?? "")}
-        options={[
-          { value: "", label: "Choose a section" },
-          ...UPLOAD_SECTIONS.map((info) => ({
-            value: info.section,
-            label: info.citation ? `${info.heading} (${info.citation})` : info.heading,
-          })),
-        ]}
-        required
-      />
+    <>
       <Field
         label="Title"
-        hint="As owners will see it, such as “Amendment to the Declaration of Covenants”."
+        hint={titleHint}
         name="title"
         autoComplete="off"
         className="[&_input]:max-w-xl"
-        defaultValue={typed(state, "title", null)}
+        defaultValue={typed(state, "title", title)}
         required
       />
       <Field
@@ -63,6 +75,21 @@ export function UploadDocumentForm({ associationId, section }: { associationId: 
         defaultValue={typed(state, "documentDate", null)}
         required
       />
+      {expiry !== "never" && (
+        <Field
+          label={expiry === "always" ? "Expiry date (insurance policies only)" : "Expiry date"}
+          hint={
+            expiry === "always"
+              ? "For an insurance policy, the last day it covers. The section checklist shows it as out of date after that day. Leave it empty for any other document."
+              : "The last day the policy covers. The section checklist shows it as out of date after that day."
+          }
+          name="expiresOn"
+          type="date"
+          className="max-w-xs [&_input]:w-56"
+          defaultValue={typed(state, "expiresOn", null)}
+          required={expiry === "policy"}
+        />
+      )}
       <Field
         label="Posted copy"
         hint={`A PDF of at most ${MEGABYTES} MB: what owners will download. If the document holds anything on the (5)(g) list, redact it in this copy first; the app never redacts.`}
@@ -77,9 +104,118 @@ export function UploadDocumentForm({ associationId, section }: { associationId: 
         name="originalFile"
         type="file"
       />
+    </>
+  );
+}
+
+export function UploadDocumentForm({ associationId, section }: { associationId: string; section?: UploadSection }) {
+  const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
+    withDocumentFiles(associationId, form, (both) => addDocumentAction(associationId, previous, both)),
+  );
+  return (
+    <form action={action} aria-labelledby="upload-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <SelectField
+          label="Section"
+          hint="Each document belongs to exactly one section. To add an amendment to the articles, bylaws or declaration, open the base document and use Add amendment."
+          name="section"
+          defaultValue={typed(state, "section", section ?? "")}
+          options={[
+            { value: "", label: "Choose a section" },
+            ...UPLOAD_SECTIONS.map((info) => ({
+              value: info.section,
+              label: info.citation ? `${info.heading} (${info.citation})` : info.heading,
+            })),
+          ]}
+          required
+        />
+        <VersionFields
+          state={state}
+          titleHint="As owners will see it, such as “Declaration of Covenants, Conditions and Restrictions”."
+          expiry="always"
+        />
       </div>
       <p className="mb-6 max-w-prose">Uploading doesn&apos;t publish. You&apos;ll publish it on the next screen.</p>
       <SubmitButton>Upload document</SubmitButton>
+    </form>
+  );
+}
+
+/** Replace (D-087): a new version, for a wrong file, a restated document, new rules or a renewed policy. */
+export function ReplaceDocumentForm({
+  associationId,
+  documentId,
+  title,
+  policy,
+}: {
+  associationId: string;
+  documentId: string;
+  title: string;
+  policy: boolean;
+}) {
+  const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
+    withDocumentFiles(associationId, form, (both) => replaceDocumentAction(associationId, documentId, previous, both)),
+  );
+  return (
+    <form action={action} aria-labelledby="replace-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <VersionFields
+          state={state}
+          title={title}
+          titleHint="As owners will see it. Change it if the new version is titled differently, such as a restated document."
+          expiry={policy ? "policy" : "never"}
+        />
+      </div>
+      <p className="mb-6 max-w-prose">
+        Replacing doesn&apos;t publish. Owners keep seeing the current version until you publish the new one; after
+        that they see only the new one, marked &ldquo;Updated&rdquo;.
+      </p>
+      <SubmitButton>Upload new version</SubmitButton>
+    </form>
+  );
+}
+
+/** Add amendment (D-087): an amendment of its own, filed under this base document. */
+export function AddAmendmentForm({ associationId, baseDocumentId }: { associationId: string; baseDocumentId: string }) {
+  const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
+    withDocumentFiles(associationId, form, (both) => addAmendmentAction(associationId, baseDocumentId, previous, both)),
+  );
+  return (
+    <form action={action} aria-labelledby="amendment-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <VersionFields
+          state={state}
+          titleHint="As owners will see it, such as “Second Amendment to the Bylaws”."
+          expiry="never"
+        />
+      </div>
+      <p className="mb-6 max-w-prose">Uploading doesn&apos;t publish. You&apos;ll publish the amendment on the next screen.</p>
+      <SubmitButton>Add amendment</SubmitButton>
+    </form>
+  );
+}
+
+/** Remove from Owner Area (D-087): with a reason, recorded; the document and its versions stay here. */
+export function RemoveFromOwnerAreaForm({ associationId, documentId }: { associationId: string; documentId: string }) {
+  const [state, action] = useRoundedAction(removeDocumentAction.bind(null, associationId, documentId));
+  return (
+    <form action={action} aria-labelledby="remove-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <TextAreaField
+          label="Reason"
+          hint="Why it is coming out of the Owner Area. It is recorded here and never shown to owners."
+          name="reason"
+          defaultValue={typed(state, "reason", null)}
+          rows={3}
+          required
+        />
+      </div>
+      <SubmitButton>Remove from the Owner Area</SubmitButton>
+      <SavedStatus message={state.saved} />
     </form>
   );
 }
