@@ -3,7 +3,9 @@ import { writeFile } from "node:fs/promises";
 import { test, type Page } from "@playwright/test";
 import { sql } from "kysely";
 
+import { formatCalendarDate } from "@/lib/format";
 import { createAssociation, editAssociationRecord, launchSite } from "@/server/associations/commands";
+import { addDays, localDate } from "@/server/clock/calendar";
 import { systemClock } from "@/server/clock/clock";
 import { createCommandRunner, type Actor } from "@/server/commands/command";
 import { createDatabase } from "@/server/db/database";
@@ -31,6 +33,12 @@ import { acceptAndEnrol, expect, expectAxeClean } from "./workspace";
  * The owner sees the amendment under its base, then only the current version,
  * marked "Updated", then no amendment. axe runs on the document screen with its
  * Replace, Add amendment, Remove and version history.
+ *
+ * Ticket 19: the Manager uploads this fiscal year's budget and ticks its
+ * copy-or-notice duty, uploads next year's proposed budget (no duty), and adds
+ * a director whose entry shows the 90-day date, then her education
+ * certificate. The owner sees "Fiscal year" and "Proposed" budgets and the
+ * certificate with its completion date. axe runs on the duty, director and documents screens.
  */
 
 test.describe.configure({ timeout: 300_000 });
@@ -41,6 +49,7 @@ test.afterAll(() => database.close());
 const mailer = new MemoryTransport();
 const run = createCommandRunner({ database, clock: systemClock, mailer });
 const PARCEL = "99-47-24-01-00300.0010";
+const EASTERN = "America/New_York";
 const SCANNED_MINUTES = fictionalPdf({
   title: "Approved minutes of the annual meeting",
   paragraphs: ["Called to order at 7 pm."],
@@ -228,6 +237,109 @@ test("a Manager keeps a document current: adds an amendment, replaces the docume
   await expect(owner.locator("body")).not.toContainText(/First Amendment|Folded into/);
   await expectAxeClean(owner);
 });
+
+test("a Manager posts this year's budget and next year's proposed one, ticks the copy-or-notice duty, and adds a director's certificate", async ({
+  page,
+  browser,
+}, testInfo) => {
+  const { associationId, subdomain, manager, adaId } = await launchedAssociation(page);
+  const year = Number(day(0).slice(0, 4)); // a calendar fiscal year, the default
+  const budgetPath = testInfo.outputPath("budget.pdf");
+  const proposedPath = testInfo.outputPath("proposed.pdf");
+  const certificatePath = testInfo.outputPath("certificate.pdf");
+  await writeFile(budgetPath, fictionalPdf({ title: `${year} Budget`, paragraphs: ["Grounds: $40,000."] }));
+  await writeFile(proposedPath, fictionalPdf({ title: `Proposed ${year + 1} Budget`, paragraphs: ["Grounds: $42,000."] }));
+  await writeFile(certificatePath, fictionalPdf({ title: "Certificate", paragraphs: ["Director education, 4 hours."] }));
+
+  const publishHere = async () => {
+    const publish = page.getByRole("form", { name: "Publish to the Owner Area" });
+    for (const box of await publish.getByRole("checkbox").all()) await box.check();
+    await publish.getByLabel("Authorising director").fill("Ruth Alvarez");
+    await publish.getByRole("button", { name: "Publish to the Owner Area" }).click();
+    await expect(publish).toHaveCount(0);
+  };
+  const uploadBudget = async (fiscalYear: number, title: string, path: string, proposed: boolean) => {
+    await page.goto(address("app", `/associations/${associationId}/documents`));
+    const upload = page.getByRole("form", { name: "Upload a document" });
+    await upload.getByLabel("Section").selectOption({ label: "Budgets (§ 720.303(4)(b)1.f)" });
+    await upload.getByLabel("Fiscal year").selectOption(String(fiscalYear));
+    if (proposed) await upload.getByLabel("Proposed budget, not yet adopted").check();
+    await upload.getByLabel("Title").fill(title);
+    await upload.getByLabel("Document date").fill(day(-3));
+    await upload.getByLabel("Posted copy").setInputFiles(path);
+    await upload.getByRole("button", { name: "Upload document" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+  };
+
+  // ---- This year's budget: its copy-or-notice duty is ticked from the document ----
+  await uploadBudget(year, `${year} Budget`, budgetPath, false);
+  await publishHere();
+  const duty = page.getByRole("region", { name: "Copies or notice to members" });
+  await expect(duty).toContainText("Posting it in the Owner Area doesn't count");
+  await expectAxeClean(page);
+  const tick = page.getByRole("form", { name: `Tick done: ${year} Budget` });
+  await tick.getByLabel("Done on").fill(day(1));
+  await tick.getByRole("button", { name: "Tick done" }).click();
+  await expect(tick.getByRole("alert")).toContainText(/today/);
+  await tick.getByLabel("Done on").fill(day(0));
+  await tick.getByRole("button", { name: "Tick done" }).click();
+  await expect(page.getByText(/^Done on .+, ticked by Sam Egret/)).toBeVisible();
+
+  // ---- Next year's proposed budget: no duty until it is adopted ----
+  await uploadBudget(year + 1, `Proposed ${year + 1} Budget`, proposedPath, true);
+  await publishHere();
+  await expect(page.getByRole("region", { name: "Copies or notice to members" })).toHaveCount(0);
+
+  // ---- A director, appointed 10 days ago: pending, with the 90-day date ----
+  await page.goto(address("app", `/associations/${associationId}/documents`));
+  await expect(
+    page.getByRole("table", { name: /Copies or notice to members/ }).getByRole("row", { name: new RegExp(`${year} Budget`) }),
+  ).toContainText("Done on");
+  const addDirector = page.getByRole("form", { name: "Add a director" });
+  await addDirector.getByLabel("Director's name").fill("Tasha Brooks");
+  await addDirector.getByRole("radio", { name: "Appointed" }).check();
+  await addDirector.getByLabel("Date elected or appointed").fill(day(-10));
+  await addDirector.getByRole("button", { name: "Add director" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Tasha Brooks" })).toBeVisible();
+  await expect(page.getByText(`Pending: certificate due ${formatCalendarDate(day(80))}`)).toBeVisible();
+  await expectAxeClean(page);
+
+  // ---- Her education certificate, published ----
+  const certificate = page.getByRole("form", { name: "Add certificate" });
+  await expect(certificate.getByLabel("Title")).toHaveValue("Tasha Brooks: director education certificate");
+  await certificate.getByLabel("Completion date").fill(day(-2));
+  await certificate.getByLabel("Posted copy").setInputFiles(certificatePath);
+  await certificate.getByRole("button", { name: "Add certificate" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Tasha Brooks: director education certificate" })).toBeVisible();
+  await publishHere();
+  await page.goto(address("app", `/associations/${associationId}/documents`));
+  await expect(page.getByRole("table", { name: "Each director's entry and certification" })).toContainText(
+    /Certified .+\. Renewal due/,
+  );
+  await expectAxeClean(page);
+
+  // ---- Ada sees the year's budget, the proposed one and the certificate ----
+  const owner = await signedInOwner(await (await browser.newContext()).newPage(), { associationId, subdomain, manager, adaId });
+  await owner.goto(address(subdomain, "/owner-area/documents"));
+  const budgets = owner.getByRole("region", { name: /^Budgets/ });
+  await expect(budgets).toContainText(`Proposed ${year + 1}`);
+  await expect(budgets).toContainText(`Fiscal year ${year}`);
+  await expect(budgets.getByRole("link", { name: `${year} Budget`, exact: true })).toBeVisible();
+  await expect(budgets.getByRole("link", { name: `Proposed ${year + 1} Budget` })).toBeVisible();
+  // With nothing posted, a section says so like every other; years appear once one is posted.
+  await expect(owner.getByRole("region", { name: /^Financial reports/ })).toContainText("Not yet posted.");
+  const certifications = owner.getByRole("region", { name: /^Director certifications/ });
+  await expect(certifications).toContainText("Tasha Brooks");
+  await expect(certifications.getByRole("link", { name: "Tasha Brooks: director education certificate" })).toBeVisible();
+  await expect(certifications).toContainText(`Completed ${formatCalendarDate(day(-2))}`);
+  await expect(owner.locator("body")).not.toContainText(/Copies or notice|Ruth Alvarez|Sam Egret/);
+  await expectAxeClean(owner);
+});
+
+/** A date this many days from today, in the Association's calendar (YYYY-MM-DD). */
+function day(days: number): string {
+  return localDate(addDays(new Date(), days, EASTERN), EASTERN);
+}
 
 /** A launched Association with Ada on its Roster; its Manager, Sam Egret, is signed in on `page`. */
 async function launchedAssociation(page: Page) {

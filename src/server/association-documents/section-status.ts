@@ -1,5 +1,12 @@
 import { SECTIONS, type UploadSection } from "@/lib/association-documents";
+import { addCalendarDays, addCalendarYears } from "@/lib/calendar-date";
 import { formatCalendarDate } from "@/lib/format";
+import {
+  financialReportDueOn,
+  fiscalYearOfDate,
+  fiscalYearStartsOn,
+  type MonthDay,
+} from "@/server/associations/fiscal-year";
 
 /**
  * The section status module (pure, no I/O): where each statutory section of
@@ -8,14 +15,22 @@ import { formatCalendarDate } from "@/lib/format";
  *
  * - Posted: at least one document counting for the section is in the Owner
  *   Area. For the articles, bylaws and declaration (a–c) that is a base
- *   document: amendments alone don't count.
+ *   document: amendments alone don't count. For budgets it is an adopted
+ *   budget: a proposed one doesn't count.
  * - None as of <date>: nothing is posted, and the Manager confirmed there is
  *   nothing to post (rules, j and k only) since anything was last posted there.
  * - Missing: nothing is posted and nothing is confirmed.
  * - Out of date: a date-driven rule says what is posted no longer covers the
- *   section. An insurance policy in the Owner Area is past its expiry date.
- *   Later tickets add the fiscal year's budget and financial report, director
- *   certificates, and the 12-month re-confirmation of j and k.
+ *   section, naming why:
+ *   - Insurance: a posted policy is past its expiry date.
+ *   - Budgets: from the first day of a fiscal year until that year's adopted
+ *     budget is posted.
+ *   - Financial reports: from the day after a fiscal year's report is due (90
+ *     days after the year ends, or the bylaws' date) until it is posted.
+ *   - Director certifications: a serving director with no posted education
+ *     certificate is past the 90-day date, or a director's latest posted
+ *     certificate is more than 4 years old (§ 720.3033(1)(a)).
+ *   A later ticket adds the 12-month re-confirmation of j and k.
  *
  * Contracts and bids (e) is generated, so it is never missing; Other documents
  * are voluntary. Neither is on the checklist.
@@ -41,10 +56,28 @@ export interface PostedPolicy {
   expiresOn: string;
 }
 
+/** The Association's fiscal calendar, from its record (D-069). */
+export interface FiscalCalendar {
+  /** 1–12. */
+  fiscalYearStartMonth: number;
+  /** The bylaws' own financial-report date, if they set one. */
+  financialReportBylawsDate: MonthDay | null;
+}
+
+/** A serving director, for the certificate rules. Directors no longer serving are left out. */
+export interface ServingDirector {
+  name: string;
+  /** YYYY-MM-DD: the day they were elected or appointed. */
+  tookOfficeOn: string;
+  /** YYYY-MM-DD: the completion date of their latest education certificate in the Owner Area, or null. */
+  certifiedOn: string | null;
+}
+
 export interface SectionFacts {
   /**
    * How many of the section's documents counting for it are in the Owner Area
-   * now: base documents only for a–c, every document elsewhere.
+   * now: base documents only for a–c, adopted budgets only for f, every
+   * document elsewhere.
    */
   postedCount: number;
   /**
@@ -54,6 +87,10 @@ export interface SectionFacts {
   noneAsOf: string | null;
   /** Insurance only: each policy in the Owner Area, with its expiry date. */
   policies?: readonly PostedPolicy[];
+  /** Budgets and financial reports only: the fiscal years of those in the Owner Area, and the calendar. */
+  fiscalYears?: { posted: readonly number[]; calendar: FiscalCalendar };
+  /** Director certifications only: each serving director. */
+  directors?: readonly ServingDirector[];
 }
 
 /**
@@ -64,22 +101,76 @@ export function isExpired(expiresOn: string, today: string): boolean {
   return expiresOn < today;
 }
 
+/** The fiscal year whose adopted budget should be posted today: the one today falls in. */
+export function budgetRequiredYear(today: string, calendar: FiscalCalendar): number {
+  return fiscalYearOfDate(today, calendar.fiscalYearStartMonth);
+}
+
+/** The latest fiscal year whose financial report is past its due date today. */
+export function financialReportRequiredYear(today: string, calendar: FiscalCalendar): number {
+  let year = fiscalYearOfDate(today, calendar.fiscalYearStartMonth) - 1;
+  while (financialReportDueOn(year, calendar.fiscalYearStartMonth, calendar.financialReportBylawsDate) >= today) year -= 1;
+  return year;
+}
+
+/** A director's education certificate is due 90 days after they were elected or appointed (§ 720.3033(1)(a)). */
+export function certificateDueOn(tookOfficeOn: string): string {
+  return addCalendarDays(tookOfficeOn, 90);
+}
+
+/** A certificate is valid for up to 4 years: renewal is due 4 years after it was completed (§ 720.3033(1)(a)). */
+export function renewalDueOn(certifiedOn: string): string {
+  return addCalendarYears(certifiedOn, 4);
+}
+
 /** Where a section stands today (YYYY-MM-DD, on the Association's calendar). */
 export function sectionStatus(section: ChecklistSection, facts: SectionFacts, today: string): SectionStatus {
   if (facts.postedCount > 0) {
-    const expired = (facts.policies ?? []).filter((policy) => isExpired(policy.expiresOn, today));
-    if (expired.length > 0) {
-      return {
-        kind: "out_of_date",
-        reason: expired
-          .toSorted((a, b) => a.expiresOn.localeCompare(b.expiresOn) || a.title.localeCompare(b.title))
-          .map((policy) => `${policy.title} expired ${formatCalendarDate(policy.expiresOn)}`)
-          .join("; "),
-      };
-    }
-    return { kind: "posted" };
+    const reasons = outOfDateReasons(section, facts, today);
+    return reasons.length > 0 ? { kind: "out_of_date", reason: reasons.join("; ") } : { kind: "posted" };
   }
   const noneAllowed = SECTIONS.find((info) => info.section === section)?.noneAllowed ?? false;
   if (noneAllowed && facts.noneAsOf !== null) return { kind: "none_as_of", date: facts.noneAsOf };
   return { kind: "missing" };
+}
+
+/** Why what is posted no longer covers the section, earliest first; empty when it does. */
+function outOfDateReasons(section: ChecklistSection, facts: SectionFacts, today: string): string[] {
+  const dated: { on: string; text: string }[] = [];
+  const reason = (on: string, text: string) => dated.push({ on, text });
+
+  for (const policy of facts.policies ?? []) {
+    if (isExpired(policy.expiresOn, today)) reason(policy.expiresOn, `${policy.title} expired ${formatCalendarDate(policy.expiresOn)}`);
+  }
+
+  if (facts.fiscalYears) {
+    const { posted, calendar } = facts.fiscalYears;
+    const latest = Math.max(...posted);
+    if (section === "budgets") {
+      const year = budgetRequiredYear(today, calendar);
+      if (latest < year) {
+        const began = fiscalYearStartsOn(year, calendar.fiscalYearStartMonth);
+        reason(began, `No budget posted for fiscal year ${year}, which began ${formatCalendarDate(began)}`);
+      }
+    }
+    if (section === "financial_reports") {
+      const year = financialReportRequiredYear(today, calendar);
+      if (latest < year) {
+        const due = financialReportDueOn(year, calendar.fiscalYearStartMonth, calendar.financialReportBylawsDate);
+        reason(due, `No financial report posted for fiscal year ${year}, due ${formatCalendarDate(due)}`);
+      }
+    }
+  }
+
+  for (const director of facts.directors ?? []) {
+    if (director.certifiedOn === null) {
+      const due = certificateDueOn(director.tookOfficeOn);
+      if (due < today) reason(due, `${director.name}'s certificate was due ${formatCalendarDate(due)}`);
+    } else {
+      const renewal = renewalDueOn(director.certifiedOn);
+      if (renewal < today) reason(renewal, `${director.name}'s certificate renewal was due ${formatCalendarDate(renewal)}`);
+    }
+  }
+
+  return dated.toSorted((a, b) => a.on.localeCompare(b.on) || a.text.localeCompare(b.text)).map(({ text }) => text);
 }

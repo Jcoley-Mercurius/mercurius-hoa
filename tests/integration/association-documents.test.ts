@@ -262,6 +262,9 @@ describe("the owner page", () => {
         expiredOn: null,
         sizeBytes: ARTICLES.length,
         amendments: [],
+        fiscalYear: null,
+        proposed: false,
+        certificateKind: null,
       },
       {
         documentVersionId: amendment.documentVersionId,
@@ -272,6 +275,9 @@ describe("the owner page", () => {
         expiredOn: null,
         sizeBytes: ARTICLES.length,
         amendments: [],
+        fiscalYear: null,
+        proposed: false,
+        certificateKind: null,
       },
     ]);
     expect(bylaws).toMatchObject({ documents: [], noneAsOf: null });
@@ -411,6 +417,9 @@ describe("keeping documents current (D-087)", () => {
         expiredOn: null,
         sizeBytes: RULES_2026.length,
         amendments: [],
+        fiscalYear: null,
+        proposed: false,
+        certificateKind: null,
       },
     ]);
     // Only the current version downloads; the earlier one is gone from the Owner Area.

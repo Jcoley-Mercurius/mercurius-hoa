@@ -1,8 +1,26 @@
-import { hasExpiry, SECTIONS, takesAmendments, type SectionInfo, type UploadSection } from "@/lib/association-documents";
+import {
+  hasExpiry,
+  hasFiscalYear,
+  isDirectorCertifications,
+  SECTIONS,
+  takesAmendments,
+  type CertificateKind,
+  type SectionInfo,
+  type UploadSection,
+} from "@/lib/association-documents";
 import { localDate } from "@/server/clock/calendar";
 import type { Database, Tx } from "@/server/db/database";
 import { accessibilityWarning } from "@/server/files/pdf-accessibility";
-import { CHECKLIST_SECTIONS, sectionStatus, type ChecklistSection, type SectionStatus } from "./section-status";
+import { copyOrNoticeDuty, type CopyOrNoticeKind } from "./copy-or-notice";
+import {
+  certificateDueOn,
+  CHECKLIST_SECTIONS,
+  renewalDueOn,
+  sectionStatus,
+  type ChecklistSection,
+  type FiscalCalendar,
+  type SectionStatus,
+} from "./section-status";
 
 /**
  * Association documents as the Workspace sees them: every section with its
@@ -13,8 +31,14 @@ import { CHECKLIST_SECTIONS, sectionStatus, type ChecklistSection, type SectionS
  * publication or removal records, and only the version owners see.
  *
  * What owners see of a document (D-087): its latest Published version, unless
- * that version was removed from the Owner Area. A version Published after an
- * earlier one is shown as "Updated".
+ * that version was removed from the Owner Area, or it is the certificate of a
+ * director no longer serving (D-093). A version Published after an earlier one
+ * is shown as "Updated".
+ *
+ * Budgets and financial reports carry their fiscal year, and a budget may be
+ * proposed (D-098). Director certificates are filed under a director's entry
+ * (D-093). Amendments, adopted budgets and financial reports each carry a
+ * copy-or-notice duty (D-097).
  */
 
 export interface WorkspaceDocumentFile {
@@ -59,7 +83,22 @@ export type OwnerAreaState =
   | { kind: "not_published" }
   /** Owners see this version; "Updated" when an earlier version was Published before it. */
   | { kind: "shown"; version: number; publishedAt: Date; updated: boolean }
-  | ({ kind: "removed"; version: number } & WorkspaceRemoval);
+  | ({ kind: "removed"; version: number } & WorkspaceRemoval)
+  /** A certificate that left the Owner Area when its director stopped serving (D-093). */
+  | { kind: "director_left"; version: number; leftOn: string };
+
+/** A copy-or-notice duty (D-097), on the checklist until ticked done. */
+export interface WorkspaceDuty {
+  documentId: string;
+  title: string;
+  section: UploadSection;
+  kind: CopyOrNoticeKind;
+  description: string;
+  citation: string;
+  /** YYYY-MM-DD. */
+  dueOn: string;
+  done: { doneOn: string; recordedAt: Date; recordedByName: string } | null;
+}
 
 /** A document, with its latest version's fields at the top and every version below. */
 export interface WorkspaceDocument extends Omit<WorkspaceDocumentVersion, "id"> {
@@ -67,6 +106,15 @@ export interface WorkspaceDocument extends Omit<WorkspaceDocumentVersion, "id"> 
   section: UploadSection;
   /** For an amendment, its base document (D-087). */
   amendsDocumentId: string | null;
+  /** For a budget or financial report, its fiscal year (D-098). */
+  fiscalYear: number | null;
+  /** A proposed budget, shown to owners as "Proposed <year>" until the adopted one is posted. */
+  proposed: boolean;
+  /** For a director certificate, its director's entry and kind (D-093). */
+  directorEntryId: string | null;
+  certificateKind: CertificateKind | null;
+  /** The day the document was first added, on the Association's calendar. */
+  addedOn: string;
   /** The latest version. */
   versionId: string;
   ownerArea: OwnerAreaState;
@@ -82,9 +130,33 @@ export interface WorkspaceSection {
   status: SectionStatus | null;
 }
 
+/** Where a director's certification stands, from the certificates added to the entry (D-093). */
+export type DirectorStanding =
+  | { kind: "pending"; dueOn: string }
+  | { kind: "certified"; certifiedOn: string; renewalDueOn: string }
+  | { kind: "no_longer_serving"; leftOn: string };
+
+/** One director's entry in section i (D-093), with every certificate added to it. */
+export interface WorkspaceDirector {
+  id: string;
+  directorName: string;
+  tookOfficeOn: string;
+  tookOfficeBy: "elected" | "appointed";
+  createdAt: Date;
+  createdByName: string;
+  departure: { leftOn: string; recordedAt: Date; recordedByName: string } | null;
+  standing: DirectorStanding;
+  /** Education certificates first, then continuing education, each newest first. */
+  certificates: WorkspaceDocument[];
+}
+
 export interface WorkspaceDocuments {
   sections: WorkspaceSection[];
   checklist: { section: ChecklistSection; heading: string; status: SectionStatus }[];
+  /** Section i's entries: serving directors first, by name, then those no longer serving. */
+  directors: WorkspaceDirector[];
+  /** Copy-or-notice duties (D-097): open ones first by due date, then those done. */
+  duties: WorkspaceDuty[];
 }
 
 /** A document as owners see it now: the version on show and when it was Published. */
@@ -92,6 +164,10 @@ export interface PostedDocument {
   documentId: string;
   section: UploadSection;
   amendsDocumentId: string | null;
+  fiscalYear: number | null;
+  proposed: boolean;
+  directorEntryId: string | null;
+  certificateKind: CertificateKind | null;
   versionId: string;
   version: number;
   title: string;
@@ -104,7 +180,10 @@ export interface PostedDocument {
   updated: boolean;
 }
 
-/** Every document in the Owner Area now, with the version owners see (D-087). */
+/**
+ * Every document in the Owner Area now, with the version owners see (D-087).
+ * A certificate of a director no longer serving isn't among them (D-093).
+ */
 export async function postedDocuments(tx: Tx): Promise<PostedDocument[]> {
   const rows = await tx
     .selectFrom("associationDocumentPublication as publication")
@@ -112,10 +191,16 @@ export async function postedDocuments(tx: Tx): Promise<PostedDocument[]> {
     .innerJoin("associationDocument as document", "document.id", "publication.documentId")
     .innerJoin("storedFile as posted", "posted.id", "version.postedFileId")
     .leftJoin("associationDocumentRemoval as removal", "removal.documentVersionId", "publication.documentVersionId")
+    .leftJoin("directorDeparture as departure", "departure.directorEntryId", "document.directorEntryId")
+    .where("departure.directorEntryId", "is", null)
     .select([
       "document.id as documentId",
       "document.section",
       "document.amendsDocumentId",
+      "document.fiscalYear",
+      "document.proposed",
+      "document.directorEntryId",
+      "document.certificateKind",
       "version.id as versionId",
       "version.version",
       "version.title",
@@ -139,6 +224,10 @@ export async function postedDocuments(tx: Tx): Promise<PostedDocument[]> {
             documentId: latest.documentId,
             section: latest.section,
             amendsDocumentId: latest.amendsDocumentId,
+            fiscalYear: latest.fiscalYear,
+            proposed: latest.proposed,
+            directorEntryId: latest.directorEntryId,
+            certificateKind: latest.certificateKind,
             versionId: latest.versionId,
             version: latest.version,
             title: latest.title,
@@ -151,6 +240,28 @@ export async function postedDocuments(tx: Tx): Promise<PostedDocument[]> {
           },
         ],
   );
+}
+
+/** The Association's time zone, today on its calendar, and its fiscal calendar (D-069). */
+export async function associationCalendar(
+  tx: Tx,
+  associationId: string,
+  now: Date,
+): Promise<{ timeZone: string; today: string; calendar: FiscalCalendar }> {
+  const record = await tx
+    .selectFrom("association")
+    .select(["timeZone", "fiscalYearStartMonth", "financialReportBylawsMonth", "financialReportBylawsDay"])
+    .where("id", "=", associationId)
+    .executeTakeFirstOrThrow();
+  const { financialReportBylawsMonth: month, financialReportBylawsDay: day } = record;
+  return {
+    timeZone: record.timeZone,
+    today: localDate(now, record.timeZone),
+    calendar: {
+      fiscalYearStartMonth: record.fiscalYearStartMonth,
+      financialReportBylawsDate: month !== null && day !== null ? { month, day } : null,
+    },
+  };
 }
 
 /** How many documents each section has in the Owner Area now. */
@@ -190,33 +301,48 @@ export async function standingNoneConfirmations(tx: Tx): Promise<Map<UploadSecti
   return standing;
 }
 
+
 export async function listAssociationDocuments(
   database: Database,
   associationId: string,
   now: Date,
 ): Promise<WorkspaceDocuments> {
   return database.inAssociation(associationId, async (tx) => {
-    const { timeZone } = await tx
-      .selectFrom("association")
-      .select("timeZone")
-      .where("id", "=", associationId)
-      .executeTakeFirstOrThrow();
-    const today = localDate(now, timeZone);
-    const documents = await workspaceDocuments(tx);
+    const { timeZone, today, calendar } = await associationCalendar(tx, associationId, now);
+    const documents = await workspaceDocuments(tx, timeZone);
     const posted = await postedDocuments(tx);
     const none = await standingNoneConfirmations(tx);
+    const directors = await directorEntries(tx, documents);
+    const servingDirectors = directors.filter((director) => director.departure === null);
 
     const statusOf = (section: ChecklistSection) => {
       const inSection = posted.filter((document) => document.section === section);
+      // A base governing document is what counts for a–c, and an adopted budget for f (D-094).
+      const counting = inSection.filter(
+        (document) =>
+          (!takesAmendments(section) || document.amendsDocumentId === null) && !document.proposed,
+      );
       return sectionStatus(
         section,
         {
-          // A base governing document is what counts for a–c; amendments alone don't (D-094).
-          postedCount: inSection.filter((document) => !takesAmendments(section) || document.amendsDocumentId === null)
-            .length,
+          postedCount: counting.length,
           noneAsOf: none.get(section) ?? null,
           policies: hasExpiry(section)
             ? inSection.map((document) => ({ title: document.title, expiresOn: document.expiresOn! }))
+            : undefined,
+          fiscalYears: hasFiscalYear(section)
+            ? { posted: counting.map((document) => document.fiscalYear!), calendar }
+            : undefined,
+          directors: isDirectorCertifications(section)
+            ? servingDirectors.map((director) => ({
+                name: director.directorName,
+                tookOfficeOn: director.tookOfficeOn,
+                certifiedOn: latestDate(
+                  inSection.filter(
+                    (document) => document.directorEntryId === director.id && document.certificateKind === "education",
+                  ),
+                ),
+              }))
             : undefined,
         },
         today,
@@ -234,7 +360,10 @@ export async function listAssociationDocuments(
       heading: SECTIONS.find((info) => info.section === section)!.heading,
       status: statusOf(section),
     }));
-    return { sections, checklist };
+    const duties = (await copyOrNoticeDuties(tx, documents, calendar)).toSorted(
+      (a, b) => Number(a.done !== null) - Number(b.done !== null) || a.dueOn.localeCompare(b.dueOn) || a.title.localeCompare(b.title),
+    );
+    return { sections, checklist, directors, duties };
   });
 }
 
@@ -244,6 +373,10 @@ export interface WorkspaceDocumentDetail {
   base: WorkspaceDocument | null;
   /** For a base document, its amendments in date order. */
   amendments: WorkspaceDocument[];
+  /** For a director certificate, its director's entry. */
+  director: WorkspaceDirector | null;
+  /** For an amendment, an adopted budget or a financial report, its copy-or-notice duty (D-097). */
+  duty: WorkspaceDuty | null;
 }
 
 export async function getAssociationDocument(
@@ -254,21 +387,150 @@ export async function getAssociationDocument(
   return (await getAssociationDocumentDetail(database, associationId, documentId))?.document ?? null;
 }
 
-/** A document with its base document or its amendments, for its Workspace page. */
+/** A document with its base document or its amendments, its director and its duty, for its Workspace page. */
 export async function getAssociationDocumentDetail(
   database: Database,
   associationId: string,
   documentId: string,
 ): Promise<WorkspaceDocumentDetail | null> {
-  if (!/^[0-9a-f-]{36}$/.test(documentId)) return null;
+  if (!isId(documentId)) return null;
   return database.inAssociation(associationId, async (tx) => {
-    const documents = await workspaceDocuments(tx);
+    const { timeZone, calendar } = await associationCalendar(tx, associationId, new Date());
+    const documents = await workspaceDocuments(tx, timeZone);
     const document = documents.find((candidate) => candidate.id === documentId);
     if (!document) return null;
+    const directors = document.directorEntryId ? await directorEntries(tx, documents) : [];
+    const [duty = null] = await copyOrNoticeDuties(tx, [document], calendar);
     return {
       document,
       base: documents.find((candidate) => candidate.id === document.amendsDocumentId) ?? null,
       amendments: documents.filter((candidate) => candidate.amendsDocumentId === document.id),
+      director: directors.find((director) => director.id === document.directorEntryId) ?? null,
+      duty,
+    };
+  });
+}
+
+/** One director's entry, with its certificates, for its Workspace page. */
+export async function getDirectorEntry(
+  database: Database,
+  associationId: string,
+  directorEntryId: string,
+): Promise<WorkspaceDirector | null> {
+  if (!isId(directorEntryId)) return null;
+  return database.inAssociation(associationId, async (tx) => {
+    const { timeZone } = await associationCalendar(tx, associationId, new Date());
+    const directors = await directorEntries(tx, await workspaceDocuments(tx, timeZone));
+    return directors.find((director) => director.id === directorEntryId) ?? null;
+  });
+}
+
+function isId(value: string): boolean {
+  return /^[0-9a-f-]{36}$/.test(value);
+}
+
+/** The latest document date among some documents, or null. */
+function latestDate(documents: readonly { documentDate: string }[]): string | null {
+  return documents.reduce<string | null>((latest, { documentDate }) => (latest && latest > documentDate ? latest : documentDate), null);
+}
+
+/** Every director's entry, with the certificates added to it (D-093). */
+async function directorEntries(tx: Tx, documents: readonly WorkspaceDocument[]): Promise<WorkspaceDirector[]> {
+  const rows = await tx
+    .selectFrom("directorEntry as entry")
+    .leftJoin("directorDeparture as departure", "departure.directorEntryId", "entry.id")
+    .select([
+      "entry.id",
+      "entry.directorName",
+      "entry.tookOfficeOn",
+      "entry.tookOfficeBy",
+      "entry.createdAt",
+      "entry.createdByName",
+      "departure.leftOn",
+      "departure.recordedAt",
+      "departure.recordedByName",
+    ])
+    .execute();
+  const kindOrder = (document: WorkspaceDocument) => (document.certificateKind === "education" ? 0 : 1);
+  return rows
+    .map((row): WorkspaceDirector => {
+      const certificates = documents
+        .filter((document) => document.directorEntryId === row.id)
+        .toSorted((a, b) => kindOrder(a) - kindOrder(b) || b.documentDate.localeCompare(a.documentDate));
+      const certifiedOn = latestDate(certificates.filter((document) => document.certificateKind === "education"));
+      const departure =
+        row.leftOn === null ? null : { leftOn: row.leftOn, recordedAt: row.recordedAt!, recordedByName: row.recordedByName! };
+      return {
+        id: row.id,
+        directorName: row.directorName,
+        tookOfficeOn: row.tookOfficeOn,
+        tookOfficeBy: row.tookOfficeBy === "appointed" ? "appointed" : "elected",
+        createdAt: row.createdAt,
+        createdByName: row.createdByName,
+        departure,
+        standing: departure
+          ? { kind: "no_longer_serving", leftOn: departure.leftOn }
+          : certifiedOn
+            ? { kind: "certified", certifiedOn, renewalDueOn: renewalDueOn(certifiedOn) }
+            : { kind: "pending", dueOn: certificateDueOn(row.tookOfficeOn) },
+        certificates,
+      };
+    })
+    .toSorted(
+      (a, b) =>
+        Number(a.departure !== null) - Number(b.departure !== null) ||
+        a.directorName.localeCompare(b.directorName) ||
+        a.tookOfficeOn.localeCompare(b.tookOfficeOn),
+    );
+}
+
+/** Which copy-or-notice duty a document carries, if any (D-097). */
+function dutyKind(document: Pick<WorkspaceDocument, "amendsDocumentId" | "section" | "proposed">): CopyOrNoticeKind | null {
+  if (document.amendsDocumentId !== null) return "amendment";
+  if (document.section === "budgets" && !document.proposed) return "budget";
+  if (document.section === "financial_reports") return "financial_report";
+  return null;
+}
+
+/** The copy-or-notice duties of some documents, each with whether it was ticked done. */
+async function copyOrNoticeDuties(
+  tx: Tx,
+  documents: readonly WorkspaceDocument[],
+  calendar: FiscalCalendar,
+): Promise<WorkspaceDuty[]> {
+  const withDuty = documents.flatMap((document) => {
+    const kind = dutyKind(document);
+    return kind ? [{ document, kind }] : [];
+  });
+  if (withDuty.length === 0) return [];
+  const done = new Map(
+    (
+      await tx
+        .selectFrom("copyOrNoticeDone")
+        .select(["documentId", "doneOn", "recordedAt", "recordedByName"])
+        .where(
+          "documentId",
+          "in",
+          withDuty.map(({ document }) => document.id),
+        )
+        .execute()
+    ).map((row) => [row.documentId, { doneOn: row.doneOn, recordedAt: row.recordedAt, recordedByName: row.recordedByName }]),
+  );
+  return withDuty.map(({ document, kind }) => {
+    const duty = copyOrNoticeDuty({
+      kind,
+      documentDate: document.documentDate,
+      fiscalYear: document.fiscalYear,
+      addedOn: document.addedOn,
+      fiscalYearStartMonth: calendar.fiscalYearStartMonth,
+    });
+    return {
+      documentId: document.id,
+      title: document.title,
+      section: document.section,
+      kind,
+      ...duty,
+      done: done.get(document.id) ?? null,
     };
   });
 }
@@ -281,8 +543,11 @@ function withAmendmentsUnderBase(documents: WorkspaceDocument[]): WorkspaceDocum
     .flatMap((base) => [base, ...documents.filter((document) => document.amendsDocumentId === base.id)]);
 }
 
-/** Every document, each with all its versions, by the latest version's own date. */
-async function workspaceDocuments(tx: Tx): Promise<WorkspaceDocument[]> {
+/**
+ * Every document, each with all its versions: by the latest version's own date,
+ * except budgets and financial reports, which go by fiscal year, newest first.
+ */
+async function workspaceDocuments(tx: Tx, timeZone: string): Promise<WorkspaceDocument[]> {
   const rows = await tx
     .selectFrom("associationDocumentVersion as version")
     .innerJoin("associationDocument as document", "document.id", "version.documentId")
@@ -290,10 +555,17 @@ async function workspaceDocuments(tx: Tx): Promise<WorkspaceDocument[]> {
     .leftJoin("storedFile as original", "original.id", "version.originalFileId")
     .leftJoin("associationDocumentPublication as publication", "publication.documentVersionId", "version.id")
     .leftJoin("associationDocumentRemoval as removal", "removal.documentVersionId", "version.id")
+    .leftJoin("directorDeparture as departure", "departure.directorEntryId", "document.directorEntryId")
     .select([
       "document.id",
       "document.section",
       "document.amendsDocumentId",
+      "document.fiscalYear",
+      "document.proposed",
+      "document.directorEntryId",
+      "document.certificateKind",
+      "document.createdAt",
+      "departure.leftOn as directorLeftOn",
       "version.id as versionId",
       "version.version",
       "version.title",
@@ -371,18 +643,33 @@ async function workspaceDocuments(tx: Tx): Promise<WorkspaceDocument[]> {
         id: first!.id,
         section: first!.section,
         amendsDocumentId: first!.amendsDocumentId,
+        fiscalYear: first!.fiscalYear,
+        proposed: first!.proposed,
+        directorEntryId: first!.directorEntryId,
+        certificateKind: first!.certificateKind,
+        addedOn: localDate(first!.createdAt, timeZone),
         versionId,
-        ownerArea: ownerAreaState(versions),
+        ownerArea: ownerAreaState(versions, first!.directorLeftOn),
         versions,
       };
     })
-    .sort((a, b) => a.documentDate.localeCompare(b.documentDate) || a.title.localeCompare(b.title));
+    .sort(
+      (a, b) =>
+        (b.fiscalYear ?? 0) - (a.fiscalYear ?? 0) ||
+        Number(a.proposed) - Number(b.proposed) ||
+        a.documentDate.localeCompare(b.documentDate) ||
+        a.title.localeCompare(b.title),
+    );
 }
 
-/** Owners see the latest Published version, unless it was removed (D-087). Versions come newest first. */
-function ownerAreaState(versions: WorkspaceDocumentVersion[]): OwnerAreaState {
+/**
+ * Owners see the latest Published version, unless it was removed, or its
+ * director no longer serves (D-087, D-093). Versions come newest first.
+ */
+function ownerAreaState(versions: WorkspaceDocumentVersion[], directorLeftOn: string | null): OwnerAreaState {
   const [shown, ...earlier] = versions.filter((version) => version.publication !== null);
   if (!shown) return { kind: "not_published" };
   if (shown.removal) return { kind: "removed", version: shown.version, ...shown.removal };
+  if (directorLeftOn !== null) return { kind: "director_left", version: shown.version, leftOn: directorLeftOn };
   return { kind: "shown", version: shown.version, publishedAt: shown.publication!.publishedAt, updated: earlier.length > 0 };
 }

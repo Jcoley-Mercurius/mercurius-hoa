@@ -9,9 +9,17 @@
  * - A Published Bid List is shown for 12 months after the close of bidding whose
  *   Bids it lists (D-046; § 720.303(4)(b)1.e, "bids received … within the past
  *   year"). It is shown from its Publish; this rule only says when it leaves.
+ * - A budget or financial report is shown while its fiscal year is no more than
+ *   7 years before the current one (D-098): through the last day of the seventh
+ *   fiscal year after its own. A product choice, matching the 7 years the
+ *   official records are kept (§ 720.303(4)).
  *
- * Later tickets add Contracts, replaced documents, fiscal years and certificates.
+ * Replaced documents show only their current version, and a director's
+ * certificates leave when the director stops serving (D-087, D-093); the
+ * document queries apply those. A later ticket adds Contracts.
  */
+
+import { fiscalYearEndsOn } from "@/server/associations/fiscal-year";
 
 export type PostedItem =
   | {
@@ -24,7 +32,17 @@ export type PostedItem =
       kind: "bid_list";
       /** The close date of the Published version shown, YYYY-MM-DD. */
       closedOn: string;
+    }
+  | {
+      kind: "fiscal_year_document";
+      /** The budget's or financial report's fiscal year. */
+      fiscalYear: number;
+      /** The Association's fiscal-year start month, 1–12 (D-069). */
+      fiscalYearStartMonth: number;
     };
+
+/** How many fiscal years before the current one a budget or financial report is still shown (D-098). */
+export const EARLIER_FISCAL_YEARS_SHOWN = 7;
 
 /** How long a Notice stays after its meeting (D-081). */
 const NOTICE_MONTHS_AFTER_MEETING = 12;
@@ -39,6 +57,8 @@ export function lastDayShown(item: PostedItem): string {
       return item.withdrawn ? item.meetingDate : addCalendarMonths(item.meetingDate, NOTICE_MONTHS_AFTER_MEETING);
     case "bid_list":
       return addCalendarMonths(item.closedOn, BID_LIST_MONTHS_AFTER_CLOSE);
+    case "fiscal_year_document":
+      return fiscalYearEndsOn(item.fiscalYear + EARLIER_FISCAL_YEARS_SHOWN, item.fiscalYearStartMonth);
   }
 }
 

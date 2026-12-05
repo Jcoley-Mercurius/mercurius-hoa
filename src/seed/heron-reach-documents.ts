@@ -1,4 +1,7 @@
-import type { UploadSection } from "@/lib/association-documents";
+import type { CertificateKind, UploadSection } from "@/lib/association-documents";
+import { formatCalendarDate } from "@/lib/format";
+import { formatDollars } from "@/lib/money";
+import { fiscalYearMonths } from "@/server/associations/fiscal-year";
 import { fictionalPdf } from "./pdf";
 
 /**
@@ -7,9 +10,11 @@ import { fictionalPdf } from "./pdf";
  * documents. The articles, bylaws and declaration each carry their amendments,
  * recorded as amendments (D-087). The rules posted at launch are replaced after
  * it with the revised rules the Board adopted at R−200, so owners see them
- * "Updated". The general liability policy expires at R+20 (S5). Budgets,
- * financial reports, director certifications, Contracts and the retention rules
- * come with their own tickets; j and k are confirmed "None as of R−100".
+ * "Updated". The general liability policy expires at R+20 (S5). j and k are
+ * confirmed "None as of R−100". Budgets for Y−2 to Y and the financial reports
+ * already due come from heronReachFiscalDocuments, and the directors' entries
+ * from HERON_REACH_SEED_DIRECTORS (D-154). Contracts and the retention rules
+ * come with their own tickets.
  *
  * A date is either fixed (the founding documents and their amendments) or in
  * days from R.
@@ -29,6 +34,8 @@ export interface SeedDocument {
   expires?: number;
   /** A later version Dana uploads with Replace and publishes the same day (D-087). */
   replacement?: { date: number; replaced: number; paragraphs: string[] };
+  /** A budget or financial report: its fiscal year (D-098). */
+  fiscalYear?: number;
 }
 
 /** The day Dana replaces the rules posted at launch with the revised rules, after the owner logins. */
@@ -219,6 +226,108 @@ export const HERON_REACH_NONE_SECTIONS: readonly UploadSection[] = ["director_of
 
 /** When Dana uploads the founding documents and confirms j and k, before launch. */
 export const HERON_REACH_DOCUMENTS_UPLOADED = -100;
+
+/** How many days after a budget is adopted, or a report completed, Dana posts it. */
+export const FISCAL_DOCUMENT_POSTED_AFTER = 7;
+
+/** How many days after its own date the copies or notice of a seeded document went to members (D-097). */
+export function copiesSentAfter(document: Pick<SeedDocument, "amends">): number {
+  return document.amends === undefined ? 5 : 14;
+}
+
+/**
+ * Heron Reach's budgets for fiscal years Y−2, Y−1 and Y, and its financial
+ * reports for Y−2 and Y−1, where Y is R's year and the fiscal year is the
+ * calendar year (D-154). Each budget is adopted on 9 December before its year
+ * and each report completed on 12 March after it, before its 90-day date. Which
+ * of them exist by R, and when Dana posts them, the seed works out from R.
+ */
+export function heronReachFiscalDocuments(
+  year: number,
+  budgets: readonly { fiscalYear: number; amountCents: number }[],
+): Omit<SeedDocument, "posted">[] {
+  const amount = (fiscalYear: number) => budgets.find((budget) => budget.fiscalYear === fiscalYear)!.amountCents;
+  const budget = (fiscalYear: number): Omit<SeedDocument, "posted"> => {
+    const adopted = `${fiscalYear - 1}-12-09`;
+    return {
+      section: "budgets",
+      fiscalYear,
+      title: `Annual budget, fiscal year ${fiscalYear}`,
+      date: adopted,
+      paragraphs: [
+        `Adopted by the Board on ${formatCalendarDate(adopted)}, for the fiscal year ${fiscalYearMonths(fiscalYear, 1)}.`,
+        `Total annual budget, including reserves: ${formatDollars(amount(fiscalYear))}.`,
+        "Operating: landscape maintenance, lake maintenance, pool service, gate monitoring, insurance, management and utilities.",
+        "Reserves: contributions for the clubhouse roof, pool resurfacing and the private roads.",
+      ],
+    };
+  };
+  const report = (fiscalYear: number): Omit<SeedDocument, "posted"> => {
+    const completed = `${fiscalYear + 1}-03-12`;
+    return {
+      section: "financial_reports",
+      fiscalYear,
+      title: `Annual financial report, fiscal year ${fiscalYear}`,
+      date: completed,
+      paragraphs: [
+        `For the fiscal year ${fiscalYearMonths(fiscalYear, 1)}, completed ${formatCalendarDate(completed)}.`,
+        `Assessments received: ${formatDollars(amount(fiscalYear))}. Expenses were within the adopted budget.`,
+        "Prepared by a fictional accounting firm for this demonstration.",
+      ],
+    };
+  };
+  return [budget(year - 2), budget(year - 1), budget(year), report(year - 2), report(year - 1)];
+}
+
+/** A director's entry in section i (D-093), with the certificates added to it. Days are from R. */
+export interface SeedDirector {
+  name: string;
+  tookOffice: number;
+  tookOfficeBy: "elected" | "appointed";
+  certificates: readonly { kind: CertificateKind; completed: number }[];
+}
+
+/**
+ * Heron Reach's director certifications (D-154): four directors with education
+ * certificates, Marjorie Keane also with a continuing-education certificate,
+ * and Tasha Brooks, appointed at R−40, pending with her 90-day date at R+50
+ * (S6). Every certificate is less than a year old or followed by a later one,
+ * so no renewal or continuing-education date falls before R+30.
+ */
+export const HERON_REACH_SEED_DIRECTORS: readonly SeedDirector[] = [
+  {
+    name: "Marjorie Keane",
+    tookOffice: -1030,
+    tookOfficeBy: "elected",
+    certificates: [
+      { kind: "education", completed: -990 },
+      { kind: "continuing_education", completed: -200 },
+    ],
+  },
+  { name: "Luis Ortega", tookOffice: -300, tookOfficeBy: "elected", certificates: [{ kind: "education", completed: -262 }] },
+  { name: "Priya Natarajan", tookOffice: -300, tookOfficeBy: "elected", certificates: [{ kind: "education", completed: -241 }] },
+  { name: "Gene Holloway", tookOffice: -300, tookOfficeBy: "elected", certificates: [{ kind: "education", completed: -276 }] },
+  { name: "Tasha Brooks", tookOffice: -40, tookOfficeBy: "appointed", certificates: [] },
+];
+
+/** A seeded certificate's title, as the Workspace form suggests it. */
+export function seedCertificateTitle(name: string, kind: CertificateKind): string {
+  return kind === "education" ? `${name}: director education certificate` : `${name}: continuing-education certificate`;
+}
+
+/** A seeded certificate's PDF: fictional, from a fictional provider. */
+export function seedCertificatePdf(name: string, kind: CertificateKind, completedOn: string): Uint8Array {
+  return fictionalPdf({
+    title: `Heron Reach Homeowners' Association, Inc.: ${seedCertificateTitle(name, kind)}`,
+    paragraphs: [
+      kind === "education"
+        ? `This certifies that ${name} completed the director education curriculum for homeowners' association directors.`
+        : `This certifies that ${name} completed continuing education for homeowners' association directors.`,
+      `Completed ${formatCalendarDate(completedOn)}.`,
+      "Provider: a fictional education provider, for this demonstration.",
+    ],
+  });
+}
 
 /** A seed document's PDF, or its replacement's. */
 export function seedDocumentPdf(document: Pick<SeedDocument, "title" | "paragraphs">): Uint8Array {

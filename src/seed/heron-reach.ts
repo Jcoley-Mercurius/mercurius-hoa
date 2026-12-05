@@ -21,10 +21,15 @@ import { REDACTION_CHECKLIST } from "@/lib/association-documents";
 import {
   addAmendment,
   addAssociationDocument,
+  addDirectorCertificate,
+  addDirectorEntry,
   confirmNoneAsOf,
   publishToOwnerArea,
   replaceAssociationDocument,
+  tickCopyOrNotice,
 } from "@/server/association-documents/commands";
+import { addCalendarDays } from "@/lib/calendar-date";
+import { financialReportDueOn } from "@/server/associations/fiscal-year";
 import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/server/bid-requests/bids";
 import { addCandidate, openBidRequest } from "@/server/bid-requests/commands";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
@@ -46,11 +51,18 @@ import {
   TWO_PARCEL_OWNERS,
 } from "./heron-reach-roster";
 import {
+  copiesSentAfter,
+  FISCAL_DOCUMENT_POSTED_AFTER,
   HERON_REACH_DOCUMENTS,
   HERON_REACH_DOCUMENTS_UPLOADED,
   HERON_REACH_NONE_SECTIONS,
   HERON_REACH_RULES_REPLACED,
+  HERON_REACH_SEED_DIRECTORS,
+  heronReachFiscalDocuments,
+  seedCertificatePdf,
+  seedCertificateTitle,
   seedDocumentPdf,
+  type SeedDirector,
   type SeedDocument,
 } from "./heron-reach-documents";
 
@@ -103,6 +115,8 @@ export const HERON_REACH = {
   declaredParcelCount: 120,
   budgetCents: 412_000_00,
   previousYearBudgetCents: 398_500_00,
+  /** Y−2's budget: only in its posted document, not on the Association record. */
+  twoYearsAgoBudgetCents: 385_000_00,
   firm: {
     firmName: "Bayline Community Management",
     firmAddress: "4100 Bayline Commons Drive, Suite 210\nFort Myers, FL 33912",
@@ -124,7 +138,11 @@ export const HERON_REACH = {
 export const HERON_REACH_TIMELINE = {
   created: -120,
   recordKept: -119,
-  /** Dana uploads the founding documents, rules and insurance policies, and confirms j and k as none (D-154). */
+  /**
+   * Dana uploads the founding documents, rules, insurance policies, budgets,
+   * financial reports and four directors' certificates, and confirms j and k as
+   * none (D-154).
+   */
   documentsUploaded: HERON_REACH_DOCUMENTS_UPLOADED,
   /** The site launches, and Dana publishes what she uploaded. */
   launched: -90,
@@ -134,6 +152,8 @@ export const HERON_REACH_TIMELINE = {
   clubhouseFormPosted: -42,
   /** The same day, Dana replaces the rules posted at launch with the revised rules adopted at R−200 (D-087). */
   rulesReplaced: HERON_REACH_RULES_REPLACED,
+  /** The Board appoints Tasha Brooks, and Dana adds her entry, pending (D-154, S6). */
+  tashaBrooksAppointed: -40,
   pastBoardMeetingPublished: -40,
   pastBoardMeetingCorrected: -38,
   pastBoardMeeting: -35,
@@ -372,21 +392,58 @@ export async function seedHeronReach({
   // The Roster, uploaded as a CSV: 120 Parcels, matching the declared count (D-070).
   await run(applyRosterUpload, DANA_WHITFIELD, { associationId, csv: heronReachRosterCsv() });
 
-  // Association documents (D-154): the founding documents, rules and insurance
-  // policies uploaded before launch, with j and k confirmed as none.
+  // Association documents (D-154): the founding documents, rules, insurance
+  // policies, budgets, financial reports and director certificates uploaded
+  // before launch, with j and k confirmed as none.
   const calendarDay = (days: number) => localDate(relativeToR(resetMoment, days), HERON_REACH_TIME_ZONE);
+  const today = calendarDay(0);
+  const daysFromR = (date: string) => Math.round((Date.parse(date) - Date.parse(today)) / 86_400_000);
+  // Budgets for Y−2 to Y, and each financial report whose 90-day date has passed
+  // by R. Nothing is posted early: one Dana couldn't have had by R−100 goes up
+  // on its own day after launch, and one that doesn't exist by R isn't seeded.
+  const fiscalDocuments = heronReachFiscalDocuments(year, [
+    { fiscalYear: year - 2, amountCents: HERON_REACH.twoYearsAgoBudgetCents },
+    { fiscalYear: year - 1, amountCents: HERON_REACH.previousYearBudgetCents },
+    { fiscalYear: year, amountCents: HERON_REACH.budgetCents },
+  ])
+    .filter((document) => document.section !== "financial_reports" || financialReportDueOn(document.fiscalYear!, 1, null) < today)
+    .map((document): SeedDocument => {
+      const arrives = daysFromR(document.date as string) + FISCAL_DOCUMENT_POSTED_AFTER;
+      const posted =
+        arrives <= HERON_REACH_TIMELINE.documentsUploaded
+          ? HERON_REACH_TIMELINE.launched
+          : Math.max(arrives, HERON_REACH_TIMELINE.launched + 1);
+      return { ...document, posted };
+    })
+    .filter((document) => document.posted <= 0);
+  const seedDocuments = [...HERON_REACH_DOCUMENTS, ...fiscalDocuments];
+
   // Each document's id by its title, so an amendment can be filed under its base.
+  // An amendment, budget or report also has its copies or notice ticked done (D-097).
   const documentIds = new Map<string, string>();
   const uploadDocument = async (document: SeedDocument) => {
     const baseDocumentId = document.amends === undefined ? undefined : documentIds.get(document.amends);
     const documentId = await addSeedDocument(run, files, associationId, document, calendarDay, baseDocumentId);
     documentIds.set(document.title, documentId);
+    if (document.amends !== undefined || document.fiscalYear !== undefined) {
+      const date = typeof document.date === "number" ? calendarDay(document.date) : document.date;
+      await run(tickCopyOrNotice, DANA_WHITFIELD, {
+        associationId,
+        documentId,
+        doneOn: addCalendarDays(date, copiesSentAfter(document)),
+      });
+    }
     return documentId;
   };
+  const addDirector = (director: SeedDirector) => addSeedDirector(run, files, associationId, director, calendarDay);
+
   at(HERON_REACH_TIMELINE.documentsUploaded);
-  const foundingDocuments = HERON_REACH_DOCUMENTS.filter((document) => document.posted === HERON_REACH_TIMELINE.launched);
+  const foundingDocuments = seedDocuments.filter((document) => document.posted === HERON_REACH_TIMELINE.launched);
   const foundingIds: string[] = [];
   for (const document of foundingDocuments) foundingIds.push(await uploadDocument(document));
+  for (const director of HERON_REACH_SEED_DIRECTORS.filter((d) => d.tookOffice <= HERON_REACH_TIMELINE.documentsUploaded)) {
+    foundingIds.push(...(await addDirector(director)));
+  }
   for (const section of HERON_REACH_NONE_SECTIONS) await run(confirmNoneAsOf, DANA_WHITFIELD, { associationId, section });
 
   at(HERON_REACH_TIMELINE.launched);
@@ -397,12 +454,29 @@ export async function seedHeronReach({
   });
   for (const documentId of foundingIds) await publishSeedDocument(run, associationId, documentId);
 
+  // From here the story moves forward day by day. Each step first posts any
+  // seed document due by then, on its own day, so time never runs backwards.
+  const due = seedDocuments
+    .filter((document) => document.posted > HERON_REACH_TIMELINE.launched)
+    .toSorted((a, b) => a.posted - b.posted);
+  const postDue = async (through: number) => {
+    while (due.length > 0 && due[0]!.posted <= through) {
+      const document = due.shift()!;
+      at(document.posted);
+      await publishSeedDocument(run, associationId, await uploadDocument(document));
+    }
+  };
+  const advance = async (days: number) => {
+    await postDue(days);
+    at(days);
+  };
+
   // Owner Area logins (D-150, D-153): Pat Alvarez, who can sign in, and fictional
   // owners who can't, each invited by Dana and accepted, one a day.
   const owners = await heronReachOwnerLogins(database, associationId);
   const ownerLogins: string[] = [];
   for (const [index, owner] of owners.entries()) {
-    at(HERON_REACH_TIMELINE.firstOwnerLogin + index);
+    await advance(HERON_REACH_TIMELINE.firstOwnerLogin + index);
     const { token } = await run(inviteOwner, DANA_WHITFIELD, {
       associationId,
       person: owner.person,
@@ -426,17 +500,11 @@ export async function seedHeronReach({
   }
 
   // The clubhouse rental form, posted under Other documents.
-  const postedLater = async (days: number) => {
-    at(days);
-    for (const document of HERON_REACH_DOCUMENTS.filter((candidate) => candidate.posted === days)) {
-      await publishSeedDocument(run, associationId, await uploadDocument(document));
-    }
-  };
-  await postedLater(HERON_REACH_TIMELINE.clubhouseFormPosted);
+  await advance(HERON_REACH_TIMELINE.clubhouseFormPosted);
 
   // The rules posted at launch were the old ones: Dana replaces them with the
   // revised rules the Board adopted at R−200, and owners see them "Updated".
-  at(HERON_REACH_TIMELINE.rulesReplaced);
+  await advance(HERON_REACH_TIMELINE.rulesReplaced);
   for (const document of HERON_REACH_DOCUMENTS) {
     if (document.replacement?.replaced !== HERON_REACH_TIMELINE.rulesReplaced) continue;
     const documentId = documentIds.get(document.title)!;
@@ -447,10 +515,18 @@ export async function seedHeronReach({
   // The past Board Meeting, published on time, then corrected for a room change,
   // still on time (D-155): "Corrected" and the earlier version show.
   const pastMeetingDate = calendarDay(HERON_REACH_TIMELINE.pastBoardMeeting);
-  at(HERON_REACH_TIMELINE.pastBoardMeetingPublished);
+
+  // Tasha Brooks is appointed to the Board: Dana adds her entry, pending (S6).
+  await advance(HERON_REACH_TIMELINE.tashaBrooksAppointed);
+  for (const director of HERON_REACH_SEED_DIRECTORS.filter((d) => d.tookOffice > HERON_REACH_TIMELINE.documentsUploaded)) {
+    if (director.tookOffice !== HERON_REACH_TIMELINE.tashaBrooksAppointed) throw new Error(`${director.name} has no day in the story.`);
+    await addDirector(director);
+  }
+
+  await advance(HERON_REACH_TIMELINE.pastBoardMeetingPublished);
   const past = await draftBoardMeeting(run, associationId, pastMeetingDate, PAST_BOARD_MEETING_AGENDA);
   await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: past });
-  at(HERON_REACH_TIMELINE.pastBoardMeetingCorrected);
+  await advance(HERON_REACH_TIMELINE.pastBoardMeetingCorrected);
   await run(editNotice, DANA_WHITFIELD, {
     associationId,
     noticeId: past,
@@ -459,11 +535,11 @@ export async function seedHeronReach({
   await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: past });
 
   // The earlier meeting's minutes, approved at the past Board Meeting, posted the day after.
-  await postedLater(HERON_REACH_TIMELINE.minutesPosted);
+  await advance(HERON_REACH_TIMELINE.minutesPosted);
 
   // The landscape re-bid, opened a month before R with bids due the day before it
   // (D-155). Re-bidding from Gulfline's Contract comes with Contracts (ticket 22).
-  at(HERON_REACH_TIMELINE.landscapeOpened);
+  await advance(HERON_REACH_TIMELINE.landscapeOpened);
   const desiredStart = calendarDay(HERON_REACH_TIMELINE.landscapeDesiredStart);
   const { bidRequestId, scopeLineIds } = await run(openBidRequest, DANA_WHITFIELD, {
     associationId,
@@ -490,7 +566,7 @@ export async function seedHeronReach({
   }
 
   // Gulfline's Bid, e-mailed and recorded the same day, with its original PDF.
-  at(HERON_REACH_TIMELINE.gulflineBidRecorded);
+  await advance(HERON_REACH_TIMELINE.gulflineBidRecorded);
   const gulflineBid = await files.beginUpload(associationId);
   await putUpload(gulflineBid.url, await readFile(GULFLINE_BID_FILE), "application/pdf");
   await run(recordBid, DANA_WHITFIELD, {
@@ -518,7 +594,7 @@ export async function seedHeronReach({
   });
 
   // One login suspended (D-153): the last owner to accept, a fictional one.
-  at(HERON_REACH_TIMELINE.ownerLoginSuspended);
+  await advance(HERON_REACH_TIMELINE.ownerLoginSuspended);
   await run(suspendOwnerLogin, DANA_WHITFIELD, {
     associationId,
     personId: ownerLogins.at(-1)!,
@@ -528,11 +604,11 @@ export async function seedHeronReach({
   // Two waiting Access Requests from the website's form (D-153): a tenant, then
   // an owner who matches the Roster cleanly. Their receipts are kept unsent (D-151).
   const requests = heronReachAccessRequests();
-  at(HERON_REACH_TIMELINE.tenantAccessRequest);
+  await advance(HERON_REACH_TIMELINE.tenantAccessRequest);
   await askOnTheForm(run, associationId, requests.tenant);
 
   // The next Board Meeting, a draft waiting to be published (N1).
-  at(HERON_REACH_TIMELINE.nextBoardMeetingDrafted);
+  await advance(HERON_REACH_TIMELINE.nextBoardMeetingDrafted);
   await draftBoardMeeting(
     run,
     associationId,
@@ -540,8 +616,9 @@ export async function seedHeronReach({
     nextBoardMeetingAgenda(pastMeetingDate),
   );
 
-  at(HERON_REACH_TIMELINE.ownerAccessRequest);
+  await advance(HERON_REACH_TIMELINE.ownerAccessRequest);
   await askOnTheForm(run, associationId, requests.owner);
+  await postDue(0);
 
   let presenterId: string | null = null;
   if (presenter) {
@@ -628,6 +705,39 @@ async function heronReachOwnerLogins(database: Database, associationId: string) 
  * no separate original: an amendment under its base document, any other
  * document into its section, a policy with its expiry date.
  */
+/** Dana adds a director's entry and uploads their certificates (D-093). Returns the certificates' ids, to publish. */
+async function addSeedDirector(
+  run: ReturnType<typeof createCommandRunner>,
+  files: FileStore,
+  associationId: string,
+  director: SeedDirector,
+  calendarDay: (days: number) => string,
+): Promise<string[]> {
+  const { directorEntryId } = await run(addDirectorEntry, DANA_WHITFIELD, {
+    associationId,
+    directorName: director.name,
+    tookOfficeOn: calendarDay(director.tookOffice),
+    tookOfficeBy: director.tookOfficeBy,
+  });
+  const ids: string[] = [];
+  for (const certificate of director.certificates) {
+    const completedOn = calendarDay(certificate.completed);
+    const title = seedCertificateTitle(director.name, certificate.kind);
+    const upload = await files.beginUpload(associationId);
+    await putUpload(upload.url, seedCertificatePdf(director.name, certificate.kind, completedOn), "application/pdf");
+    const { documentId } = await run(addDirectorCertificate, DANA_WHITFIELD, {
+      associationId,
+      directorEntryId,
+      certificateKind: certificate.kind,
+      title,
+      documentDate: completedOn,
+      postedCopy: { uploadId: upload.uploadId, fileName: `${title}.pdf` },
+    });
+    ids.push(documentId);
+  }
+  return ids;
+}
+
 async function addSeedDocument(
   run: ReturnType<typeof createCommandRunner>,
   files: FileStore,
@@ -652,6 +762,7 @@ async function addSeedDocument(
     ...version,
     section: document.section,
     expiresOn: document.expires === undefined ? null : calendarDay(document.expires),
+    fiscalYear: document.fiscalYear ?? null,
   });
   return documentId;
 }
