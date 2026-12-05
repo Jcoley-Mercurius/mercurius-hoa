@@ -30,7 +30,7 @@ export const metadata: Metadata = { title: "Association documents" };
  * stands in the Owner Area (published, updated, removed, or a newer version
  * waiting), an insurance policy's expiry, and a flag when its posted copy failed
  * the accessibility check (D-159). Director certifications list one entry per
- * director (D-093).
+ * director (D-093). The retention rules section leads to the app's draft (D-090).
  */
 export default async function AssociationDocumentsPage({ params }: Props) {
   const { associationId } = await params;
@@ -178,6 +178,15 @@ export default async function AssociationDocumentsPage({ params }: Props) {
                     ))}
                   </tbody>
                 </table>
+              )}
+              {info.section === "retention_rules" && (
+                <p className="mt-3 max-w-prose">
+                  <Link href={`/associations/${associationId}/documents/retention-rules`} prefetch={false}>
+                    {documents.length === 0 ? "Start from the app's draft" : "Edit the draft"}
+                  </Link>{" "}
+                  and record the Board&apos;s adoption of it, or upload the rules the Board adopted. Either way, the rules
+                  record the day the Board adopted them and the director confirming it before they can be published.
+                </p>
               )}
               {info.noneAllowed && status?.kind !== "posted" && (
                 <ConfirmNoneForm associationId={associationId} section={info.section} heading={info.heading} />

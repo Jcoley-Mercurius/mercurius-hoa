@@ -84,7 +84,7 @@ function DocumentSection({
                 {director.certificates.map((certificate) => (
                   <li key={certificate.documentVersionId}>
                     <p className="text-muted-foreground">{certificateKindLabel(certificate.certificateKind!)}</p>
-                    <PostedDocument document={certificate} completed />
+                    <PostedDocument document={certificate} dated="Completed" />
                   </li>
                 ))}
               </ul>
@@ -95,7 +95,7 @@ function DocumentSection({
         <ul className="mt-3 space-y-4">
           {documents.map((document) => (
             <li key={document.documentVersionId}>
-              <PostedDocument document={document} />
+              <PostedDocument document={document} dated={info.section === "retention_rules" ? "Adopted by the Board" : "Dated"} />
               {document.amendments.length > 0 && (
                 <>
                   <p className="mt-3 font-semibold" id={`amendments-${document.documentVersionId}`}>
@@ -170,7 +170,14 @@ function FiscalYear({ year, what }: { year: OwnerFiscalYear; what: string }) {
   );
 }
 
-function PostedDocument({ document, completed = false }: { document: OwnerDocument; completed?: boolean }) {
+/** A posted document: its download, its own date (a certificate's completion, the rules' adoption) and when it was posted. */
+function PostedDocument({
+  document,
+  dated = "Dated",
+}: {
+  document: OwnerDocument;
+  dated?: "Dated" | "Completed" | "Adopted by the Board";
+}) {
   return (
     <>
       <a href={`/owner-area/documents/${document.documentVersionId}`} className="font-semibold">
@@ -181,7 +188,7 @@ function PostedDocument({ document, completed = false }: { document: OwnerDocume
         <p className="font-semibold text-problem">Expired {formatCalendarDate(document.expiredOn)}.</p>
       )}
       <p className="text-muted-foreground">
-        {completed ? "Completed" : "Dated"} {formatCalendarDate(document.documentDate)}. {document.updated ? "Updated" : "Posted"}{" "}
+        {dated} {formatCalendarDate(document.documentDate)}. {document.updated ? "Updated" : "Posted"}{" "}
         {formatCalendarDate(document.postedOn)}.
       </p>
     </>

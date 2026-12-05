@@ -13,6 +13,10 @@ import { supabaseObjectStorage, type ObjectStorage } from "./object-storage";
  *      records under a new key, and records it in the same transaction as the
  *      change that uses it.
  *
+ * A file the app makes itself, such as retention rules made from the app's
+ * draft (D-090), never passes through quarantine: the command that makes it
+ * writes it straight into records and records it the same way.
+ *
  * Nothing here deletes a kept file, and a kept file is never overwritten; the
  * records bucket itself refuses a delete (the records_keep_every_file trigger).
  *
@@ -76,11 +80,23 @@ export interface KeepRequest {
   inspect?: (bytes: Uint8Array) => void;
 }
 
+/** A file the app made itself, to keep in records. */
+export interface MadeFile {
+  associationId: string;
+  bytes: Uint8Array;
+  type: FileType;
+  now: Date;
+  /** The name it downloads under. */
+  fileName: string;
+}
+
 export interface FileStore {
   /** A one-time address in quarantine for the browser to upload one file to. */
   beginUpload(associationId: string): Promise<Upload>;
   /** Checks a quarantined upload, moves it into records under a new key and records it. */
   keep(tx: Tx, request: KeepRequest): Promise<StoredFile>;
+  /** Writes a file the app made into records under a new key and records it. */
+  keepMade(tx: Tx, file: MadeFile): Promise<StoredFile>;
   /** A kept file of the transaction's Association, with its bytes, or null. */
   read(tx: Tx, fileId: string): Promise<{ file: StoredFile; bytes: Uint8Array } | null>;
 }
@@ -132,6 +148,24 @@ export function createFileStore(
       inspect?.(bytes);
       const storageKey = `${associationId}/${file.id}`;
       await storage.move({ bucket: "quarantine", key: uploadId }, { bucket: "records", key: storageKey });
+      await tx.insertInto("storedFile").values({ ...file, storageKey }).execute();
+      return file;
+    },
+
+    async keepMade(tx, { associationId, bytes, type, now, fileName }) {
+      if (bytes.length === 0 || bytes.length > MAX_FILE_BYTES) throw new Error(`A made file must hold 1 byte to ${MAX_FILE_BYTES}.`);
+      if (detectFileType(bytes) !== type) throw new Error(`A made file isn't the ${type} it claims to be.`);
+      const file: StoredFile = {
+        id: randomUUID(),
+        associationId,
+        contentType: CONTENT_TYPES[type],
+        sizeBytes: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        storedAt: now,
+        fileName: keptName(fileName),
+      };
+      const storageKey = `${associationId}/${file.id}`;
+      await storage.write("records", storageKey, bytes, file.contentType);
       await tx.insertInto("storedFile").values({ ...file, storageKey }).execute();
       return file;
     },

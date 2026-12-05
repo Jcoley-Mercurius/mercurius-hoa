@@ -15,6 +15,7 @@ import { fiscalYearMonths } from "@/server/associations/fiscal-year";
 import { getAssociationRecord } from "@/server/associations/queries";
 import { localDate } from "@/server/clock/calendar";
 import { peopleServices } from "@/server/people/runtime";
+import { describeDisposal } from "@/server/retention/disposal-dates";
 import { requireManagerOf } from "../../../../session";
 import { AddAmendmentForm, PublishDocumentForm, RemoveFromOwnerAreaForm, ReplaceDocumentForm, TickDutyForm } from "../forms";
 
@@ -33,7 +34,9 @@ export const metadata: Metadata = { title: "Association document" };
  * copy-or-notice duty, if it has one (D-097), Replace, Add amendment for a base
  * document in a–c, and every earlier version with its publication and removal
  * records (D-010, D-087). A budget or financial report shows its fiscal year
- * (D-098); a director certificate, its director (D-093).
+ * (D-098); a director certificate, its director (D-093); the retention rules,
+ * the Board's adoption (D-090). Each version shows its earliest lawful disposal
+ * date, for information only (D-089).
  */
 export default async function AssociationDocumentPage({ params, searchParams }: Props) {
   const { associationId, documentId } = await params;
@@ -111,8 +114,19 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
             </dd>
           </>
         )}
-        <dt className="font-semibold">{director ? "Completion date" : "Document date"}</dt>
+        <dt className="font-semibold">
+          {director ? "Completion date" : document.adoptionDirector ? "Adopted by the Board" : "Document date"}
+        </dt>
         <dd>{formatCalendarDate(document.documentDate)}</dd>
+        {document.adoptionDirector && (
+          <>
+            <dt className="font-semibold">Adoption confirmed by</dt>
+            <dd>
+              {document.adoptionDirector}
+              {document.madeFromDraft && ". The app made the posted copy from the saved draft."}
+            </dd>
+          </>
+        )}
         {document.expiresOn && (
           <>
             <dt className="font-semibold">Expires</dt>
@@ -124,9 +138,13 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
         )}
         <dt className="font-semibold">Version</dt>
         <dd>{document.version}</dd>
-        <dt className="font-semibold">Uploaded</dt>
+        <dt className="font-semibold">{document.madeFromDraft ? "Made" : "Uploaded"}</dt>
         <dd>
           {formatInstant(document.addedAt, timeZone)} by {document.addedByName}
+        </dd>
+        <dt className="font-semibold">Earliest disposal</dt>
+        <dd>
+          {describeDisposal(document.disposal, today)}. For information only: nothing is deleted.
         </dd>
       </dl>
 
@@ -237,11 +255,22 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
           Upload a new version: for a wrong file, a restated document, new rules or a renewed policy. Owners see only the
           current version; every earlier one stays here.
         </p>
+        {document.section === "retention_rules" && (
+          <p className="mb-6 max-w-prose">
+            New rules the Board adopts are a new version, recorded with the day it adopted them. Upload the adopted
+            rules here, or{" "}
+            <Link href={`/associations/${associationId}/documents/retention-rules`} prefetch={false}>
+              edit the draft and record its adoption
+            </Link>
+            .
+          </p>
+        )}
         <ReplaceDocumentForm
           associationId={associationId}
           documentId={document.id}
           title={document.title}
           policy={hasExpiry(document.section)}
+          adoption={document.section === "retention_rules"}
         />
       </section>
 
@@ -286,7 +315,8 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
             Every version
           </h2>
           <p className="mb-4 max-w-prose text-muted-foreground">
-            Each is kept as an Official Record. Owners see only the current one.
+            Each is kept as an Official Record. Owners see only the current one. Disposal dates are for information
+            only: nothing is deleted.
           </p>
           <table className="w-full border-collapse text-left">
             <caption className="sr-only">Every version of {document.title}, newest first</caption>
@@ -298,8 +328,11 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
                 <th scope="col" className="py-2 pr-4">
                   Uploaded
                 </th>
-                <th scope="col" className="py-2">
+                <th scope="col" className="py-2 pr-4">
                   Owner Area
+                </th>
+                <th scope="col" className="py-2">
+                  Earliest disposal
                 </th>
               </tr>
             </thead>
@@ -307,8 +340,9 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
               {document.versions.map((version) => (
                 <tr key={version.id} className="border-b border-border align-top">
                   <th scope="row" className="py-2 pr-4 font-normal">
-                    <span className="font-semibold">Version {version.version}</span>: {version.title}, dated{" "}
-                    {formatCalendarDate(version.documentDate)}
+                    <span className="font-semibold">Version {version.version}</span>: {version.title},{" "}
+                    {version.adoptionDirector ? "adopted by the Board" : "dated"} {formatCalendarDate(version.documentDate)}
+                    {version.adoptionDirector && `, confirmed by ${version.adoptionDirector}`}
                     {version.expiresOn && `, expires ${formatCalendarDate(version.expiresOn)}`}.{" "}
                     <a href={fileLink(version.postedCopy)}>Posted copy</a>
                     {version.original && (
@@ -322,9 +356,10 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
                   <td className="py-2 pr-4">
                     {formatInstant(version.addedAt, timeZone)} by {version.addedByName}
                   </td>
-                  <td className="py-2">
+                  <td className="py-2 pr-4">
                     <VersionHistory version={version} timeZone={timeZone} />
                   </td>
+                  <td className="py-2">{describeDisposal(version.disposal, today)}</td>
                 </tr>
               ))}
             </tbody>

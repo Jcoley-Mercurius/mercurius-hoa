@@ -11,6 +11,8 @@ import {
 import { localDate } from "@/server/clock/calendar";
 import type { Database, Tx } from "@/server/db/database";
 import { accessibilityWarning } from "@/server/files/pdf-accessibility";
+import { documentStopsBeingCurrentOn, recordDisposal, type DisposalDate } from "@/server/retention/disposal-dates";
+import { retentionRulesDraft } from "@/server/retention/draft";
 import { copyOrNoticeDuty, type CopyOrNoticeKind } from "./copy-or-notice";
 import {
   certificateDueOn,
@@ -38,7 +40,9 @@ import {
  * Budgets and financial reports carry their fiscal year, and a budget may be
  * proposed (D-098). Director certificates are filed under a director's entry
  * (D-093). Amendments, adopted budgets and financial reports each carry a
- * copy-or-notice duty (D-097).
+ * copy-or-notice duty (D-097). Each version of the retention rules records the
+ * Board's adoption (D-090), and every version carries its earliest lawful
+ * disposal date, for information only (D-089).
  */
 
 export interface WorkspaceDocumentFile {
@@ -74,8 +78,14 @@ export interface WorkspaceDocumentVersion {
   original: WorkspaceDocumentFile | null;
   /** The D-159 warning about the posted copy; null when it has text and tags. Never shown to owners. */
   accessibilityWarning: string | null;
+  /** Retention rules only: the typed director confirming the Board adopted it, on its document date (D-090). */
+  adoptionDirector: string | null;
+  /** Retention rules only: the app made its posted copy from the saved draft. */
+  madeFromDraft: boolean;
   publication: WorkspacePublication | null;
   removal: WorkspaceRemoval | null;
+  /** Its earliest lawful disposal date (D-089; L-25). Information only: nothing is deleted. */
+  disposal: DisposalDate;
 }
 
 /** Where the document stands in the Owner Area now. */
@@ -242,15 +252,18 @@ export async function postedDocuments(tx: Tx): Promise<PostedDocument[]> {
   );
 }
 
-/** The Association's time zone, today on its calendar, and its fiscal calendar (D-069). */
+/**
+ * The Association's time zone, today on its calendar, its fiscal calendar
+ * (D-069) and the longer retention its governing documents require (D-089).
+ */
 export async function associationCalendar(
   tx: Tx,
   associationId: string,
   now: Date,
-): Promise<{ timeZone: string; today: string; calendar: FiscalCalendar }> {
+): Promise<{ timeZone: string; today: string; calendar: FiscalCalendar; longerRetentionYears: number | null }> {
   const record = await tx
     .selectFrom("association")
-    .select(["timeZone", "fiscalYearStartMonth", "financialReportBylawsMonth", "financialReportBylawsDay"])
+    .select(["timeZone", "fiscalYearStartMonth", "financialReportBylawsMonth", "financialReportBylawsDay", "longerRetentionYears"])
     .where("id", "=", associationId)
     .executeTakeFirstOrThrow();
   const { financialReportBylawsMonth: month, financialReportBylawsDay: day } = record;
@@ -261,6 +274,7 @@ export async function associationCalendar(
       fiscalYearStartMonth: record.fiscalYearStartMonth,
       financialReportBylawsDate: month !== null && day !== null ? { month, day } : null,
     },
+    longerRetentionYears: record.longerRetentionYears,
   };
 }
 
@@ -308,8 +322,9 @@ export async function listAssociationDocuments(
   now: Date,
 ): Promise<WorkspaceDocuments> {
   return database.inAssociation(associationId, async (tx) => {
-    const { timeZone, today, calendar } = await associationCalendar(tx, associationId, now);
-    const documents = await workspaceDocuments(tx, timeZone);
+    const association = await associationCalendar(tx, associationId, now);
+    const { today, calendar } = association;
+    const documents = await workspaceDocuments(tx, association);
     const posted = await postedDocuments(tx);
     const none = await standingNoneConfirmations(tx);
     const directors = await directorEntries(tx, documents);
@@ -395,8 +410,9 @@ export async function getAssociationDocumentDetail(
 ): Promise<WorkspaceDocumentDetail | null> {
   if (!isId(documentId)) return null;
   return database.inAssociation(associationId, async (tx) => {
-    const { timeZone, calendar } = await associationCalendar(tx, associationId, new Date());
-    const documents = await workspaceDocuments(tx, timeZone);
+    const association = await associationCalendar(tx, associationId, new Date());
+    const { calendar } = association;
+    const documents = await workspaceDocuments(tx, association);
     const document = documents.find((candidate) => candidate.id === documentId);
     if (!document) return null;
     const directors = document.directorEntryId ? await directorEntries(tx, documents) : [];
@@ -419,9 +435,45 @@ export async function getDirectorEntry(
 ): Promise<WorkspaceDirector | null> {
   if (!isId(directorEntryId)) return null;
   return database.inAssociation(associationId, async (tx) => {
-    const { timeZone } = await associationCalendar(tx, associationId, new Date());
-    const directors = await directorEntries(tx, await workspaceDocuments(tx, timeZone));
+    const directors = await directorEntries(tx, await workspaceDocuments(tx, await associationCalendar(tx, associationId, new Date())));
     return directors.find((director) => director.id === directorEntryId) ?? null;
+  });
+}
+
+/** The retention rules' draft page (D-090): the draft to edit, and the rules document if there is one. */
+export interface RetentionRulesWorkspace {
+  /** The latest saved draft, or null while the app's own draft hasn't been saved. */
+  savedDraft: { id: string; body: string; savedAt: Date; savedByName: string } | null;
+  /** The app's starting draft, built from § 720.303(4)(a) and the Association record. */
+  appDraft: string;
+  /** The section's one document, once there is one. */
+  rules: WorkspaceDocument | null;
+}
+
+export async function getRetentionRulesWorkspace(
+  database: Database,
+  associationId: string,
+): Promise<RetentionRulesWorkspace> {
+  return database.inAssociation(associationId, async (tx) => {
+    const association = await associationCalendar(tx, associationId, new Date());
+    const { legalName } = await tx
+      .selectFrom("association")
+      .select("legalName")
+      .where("id", "=", associationId)
+      .executeTakeFirstOrThrow();
+    const savedDraft =
+      (await tx
+        .selectFrom("retentionRulesDraft")
+        .select(["id", "body", "savedAt", "savedByName"])
+        .orderBy("sequence", "desc")
+        .limit(1)
+        .executeTakeFirst()) ?? null;
+    const documents = await workspaceDocuments(tx, association);
+    return {
+      savedDraft,
+      appDraft: retentionRulesDraft({ associationName: legalName, longerRetentionYears: association.longerRetentionYears }),
+      rules: documents.find((document) => document.section === "retention_rules") ?? null,
+    };
   });
 }
 
@@ -547,7 +599,14 @@ function withAmendmentsUnderBase(documents: WorkspaceDocument[]): WorkspaceDocum
  * Every document, each with all its versions: by the latest version's own date,
  * except budgets and financial reports, which go by fiscal year, newest first.
  */
-async function workspaceDocuments(tx: Tx, timeZone: string): Promise<WorkspaceDocument[]> {
+async function workspaceDocuments(
+  tx: Tx,
+  {
+    timeZone,
+    calendar,
+    longerRetentionYears,
+  }: { timeZone: string; calendar: FiscalCalendar; longerRetentionYears: number | null },
+): Promise<WorkspaceDocument[]> {
   const rows = await tx
     .selectFrom("associationDocumentVersion as version")
     .innerJoin("associationDocument as document", "document.id", "version.documentId")
@@ -571,6 +630,8 @@ async function workspaceDocuments(tx: Tx, timeZone: string): Promise<WorkspaceDo
       "version.title",
       "version.documentDate",
       "version.expiresOn",
+      "version.adoptionDirector",
+      "version.retentionRulesDraftId",
       "version.addedAt",
       "version.addedByName",
       "version.postedHasTextLayer",
@@ -595,7 +656,20 @@ async function workspaceDocuments(tx: Tx, timeZone: string): Promise<WorkspaceDo
     .orderBy("version.version", "desc")
     .execute();
 
-  const toVersion = (row: (typeof rows)[number]): WorkspaceDocumentVersion => ({
+  // A version stops being current when the next one is added, or with its own end (L-25).
+  const disposal = (row: (typeof rows)[number], next: (typeof rows)[number] | undefined): DisposalDate =>
+    recordDisposal(
+      documentStopsBeingCurrentOn({
+        addedOn: localDate(row.addedAt, timeZone),
+        replacedOn: next ? localDate(next.addedAt, timeZone) : null,
+        expiresOn: row.expiresOn,
+        fiscalYear: row.fiscalYear === null ? null : { year: row.fiscalYear, startMonth: calendar.fiscalYearStartMonth },
+        directorLeftOn: row.directorLeftOn,
+      }),
+      longerRetentionYears,
+    );
+  // Rows come newest first, so a version's successor is the row before it.
+  const toVersion = (row: (typeof rows)[number], index: number, documentRows: (typeof rows)[number][]): WorkspaceDocumentVersion => ({
     id: row.versionId,
     version: row.version,
     title: row.title,
@@ -619,6 +693,8 @@ async function workspaceDocuments(tx: Tx, timeZone: string): Promise<WorkspaceDo
             sizeBytes: Number(row.originalSizeBytes),
           },
     accessibilityWarning: accessibilityWarning({ hasTextLayer: row.postedHasTextLayer, tagged: row.postedIsTagged }),
+    adoptionDirector: row.adoptionDirector,
+    madeFromDraft: row.retentionRulesDraftId !== null,
     publication:
       row.publishedAt === null
         ? null
@@ -630,6 +706,7 @@ async function workspaceDocuments(tx: Tx, timeZone: string): Promise<WorkspaceDo
           },
     removal:
       row.removedAt === null ? null : { removedAt: row.removedAt, removedByName: row.removedByName!, reason: row.removalReason! },
+    disposal: disposal(row, documentRows[index - 1]),
   });
 
   return [...Map.groupBy(rows, (row) => row.id).values()]

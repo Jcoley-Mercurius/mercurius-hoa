@@ -8,6 +8,7 @@ import { formatCalendarDate } from "@/lib/format";
 import {
   addAmendment,
   addAssociationDocument,
+  adoptRetentionRulesDraft,
   addDirectorCertificate,
   addDirectorEntry,
   confirmNoneAsOf,
@@ -15,6 +16,7 @@ import {
   recordDirectorLeft,
   removeFromOwnerArea,
   replaceAssociationDocument,
+  saveRetentionRulesDraft,
   tickCopyOrNotice,
 } from "@/server/association-documents/commands";
 import { getFileStore } from "@/server/files/runtime";
@@ -30,12 +32,13 @@ export async function beginDocumentUploadAction(associationId: string): Promise<
   return getFileStore().beginUpload(associationId);
 }
 
-/** A version's title, date, expiry and files, as the upload, Replace and Add amendment forms send them. */
+/** A version's title, date, expiry, adoption and files, as the upload, Replace and Add amendment forms send them. */
 function versionInput(form: FormData) {
   return {
     title: text(form, "title"),
     documentDate: text(form, "documentDate"),
     expiresOn: text(form, "expiresOn") || null,
+    adoptionDirector: text(form, "adoptionDirector") || null,
     postedCopy: { uploadId: text(form, "postedUploadId"), fileName: text(form, "postedUploadIdName") },
     original: text(form, "originalUploadId")
       ? { uploadId: text(form, "originalUploadId"), fileName: text(form, "originalUploadIdName") }
@@ -239,4 +242,38 @@ export async function tickDutyAction(
   if (refused) return refused;
   refresh();
   return { problem: null, saved: `Ticked: done on ${formatCalendarDate(doneOn)}.` };
+}
+
+/** Saves the Manager's edit of the retention rules draft (D-090). */
+export async function saveRetentionDraftAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () => peopleServices().run(saveRetentionRulesDraft, actor, { associationId, body: text(form, "body") }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Draft saved." };
+}
+
+/** Records the Board's adoption of the saved draft; the app makes the rules from it, then opens them, ready to Publish. */
+export async function adoptRetentionDraftAction(
+  associationId: string,
+  draftId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let documentId = "";
+  let version = 0;
+  const refused = await attempt(async () => {
+    ({ documentId, version } = await peopleServices().run(adoptRetentionRulesDraft, actor, {
+      associationId,
+      draftId,
+      adoptedOn: text(form, "adoptedOn"),
+      adoptionDirector: text(form, "adoptionDirector"),
+    }));
+  }, typedValues(form));
+  if (refused) return refused;
+  redirect(`/associations/${associationId}/documents/${documentId}?${version === 1 ? "added=1" : `replaced=${version}`}`);
 }

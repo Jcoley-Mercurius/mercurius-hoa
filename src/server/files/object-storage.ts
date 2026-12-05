@@ -12,6 +12,8 @@ export interface ObjectStorage {
   read(bucket: Bucket, key: string): Promise<Uint8Array | null>;
   /** Moves an object to another bucket and key. */
   move(from: { bucket: Bucket; key: string }, to: { bucket: Bucket; key: string }): Promise<void>;
+  /** Writes a new object. It refuses one that already exists. */
+  write(bucket: Bucket, key: string, bytes: Uint8Array, contentType: string): Promise<void>;
 }
 
 export type Bucket = "quarantine" | "records";
@@ -58,6 +60,15 @@ export function supabaseObjectStorage({
         }),
       });
       if (!response.ok) await failed(response, "move an object");
+    },
+
+    async write(bucket, key, bytes, contentType) {
+      const response = await fetch(`${api}/object/${path(bucket, key)}`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": contentType, "x-upsert": "false" },
+        body: new Uint8Array(bytes),
+      });
+      if (!response.ok) await failed(response, "write an object");
     },
   };
 }
