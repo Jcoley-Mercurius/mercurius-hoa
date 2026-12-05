@@ -58,6 +58,14 @@ export default async function BidRequestPage({ params }: Props) {
         <strong>{BID_REQUEST_STATE_NAMES[request.state]}</strong>, opened{" "}
         {formatInstant(request.createdAt, request.timeZone)}
       </p>
+      {request.rebidOf && (
+        <p className="mt-2">
+          Re-bid of{" "}
+          <Link href={`/associations/${associationId}/contracts/${request.rebidOf.contractId}`} prefetch={false}>
+            {request.rebidOf.party}&apos;s contract ({request.rebidOf.subject})
+          </Link>
+        </p>
+      )}
       <p className="mt-4">
         <Link href={`/associations/${associationId}/bid-requests/${request.id}/comparison`} prefetch={false}>
           Bid Comparison

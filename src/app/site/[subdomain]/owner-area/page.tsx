@@ -11,7 +11,7 @@ type Props = { params: Promise<{ subdomain: string }> };
 
 /**
  * The Owner Area's home: links to the Association's documents, meeting notices,
- * Bid Lists and the owner's own details. Open only to Parcel Owners the Roster gives access (D-018).
+ * current contracts, Bid Lists and the owner's own details. Open only to Parcel Owners the Roster gives access (D-018).
  */
 export default async function OwnerArea({ params }: Props) {
   const { subdomain } = await params;
@@ -46,6 +46,15 @@ export default async function OwnerArea({ params }: Props) {
             Meeting notices
           </Link>
           <p className="max-w-prose">Notices of Board and members&apos; meetings, with their agendas.</p>
+        </li>
+        <li>
+          <Link href="/owner-area/contracts" className="text-lg font-semibold">
+            Current contracts
+          </Link>
+          <p className="max-w-prose">
+            The Association&apos;s current contracts, such as its management agreement and service contracts, with their
+            dates.
+          </p>
         </li>
         <li>
           <Link href="/owner-area/bid-lists" className="text-lg font-semibold">

@@ -31,10 +31,11 @@ import {
   tickCopyOrNotice,
   uploadUnsorted,
 } from "@/server/association-documents/commands";
-import { addCalendarDays } from "@/lib/calendar-date";
+import { addCalendarDays, addCalendarYears } from "@/lib/calendar-date";
 import { financialReportDueOn } from "@/server/associations/fiscal-year";
 import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/server/bid-requests/bids";
-import { addCandidate, openBidRequest } from "@/server/bid-requests/commands";
+import { addCandidate, rebidContract } from "@/server/bid-requests/commands";
+import { enterContract, publishContractDocument } from "@/server/contracts/commands";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
 import { addAgendaItem, createNotice, editNotice, publishNotice } from "@/server/notices/commands";
 import { accessRequestStatement, submitAccessRequest } from "@/server/owner-area/access-requests";
@@ -71,6 +72,13 @@ import {
   type SeedDocument,
 } from "./heron-reach-documents";
 import { fictionalPdf } from "./pdf";
+import {
+  GULFLINE_CONTRACT_PARTY,
+  HERON_REACH_CONTRACTS,
+  seedContractFileName,
+  seedContractPdf,
+  type SeedContract,
+} from "./heron-reach-contracts";
 
 /**
  * The Heron Reach demo seed (D-148, D-153). It runs the app's own commands as
@@ -78,8 +86,8 @@ import { fictionalPdf } from "./pdf";
  * record and audit entry is real. Every date is relative to the reset moment R
  * in US Eastern time; the fiscal year is the calendar year.
  *
- * Later tickets extend it with more documents, Contracts, the landscape Bid Request's Referrals and other Bids, and
- * the past Members' Meeting (D-153 to D-155).
+ * Later tickets extend it with the landscape Bid Request's Referrals and other Bids, and the past Members' Meeting
+ * (D-153 to D-155).
  */
 
 export const HERON_REACH_TIME_ZONE = "America/New_York";
@@ -146,8 +154,8 @@ export const HERON_REACH_TIMELINE = {
   recordKept: -119,
   /**
    * Dana uploads the founding documents, rules, insurance policies, budgets,
-   * financial reports and four directors' certificates, and confirms j and k as
-   * none (D-154).
+   * financial reports and four directors' certificates, confirms j and k as
+   * none, and enters the five current Contracts (D-154).
    */
   documentsUploaded: HERON_REACH_DOCUMENTS_UPLOADED,
   /** The site launches, and Dana publishes what she uploaded. */
@@ -286,7 +294,10 @@ export const DANA_GULFLINE_NOTE =
   "Incumbent since 2023, with few owner complaints this year. Irrigation repairs are billed on top at $65/hr, " +
   "as they are now.";
 
-/** The Candidates Dana adds when she opens it (D-155). Referred ones come with the Referral side. */
+/**
+ * The Candidates Dana adds once it is open (D-155). Gulfline, the Incumbent,
+ * comes with the re-bid of its Contract; referred ones come with the Referral side.
+ */
 export const LANDSCAPE_CANDIDATES = [
   {
     source: "manager",
@@ -302,14 +313,14 @@ export const LANDSCAPE_CANDIDATES = [
     email: "office@bigcypressgrounds.example.com",
     phone: "(239) 555-0137",
   },
-  {
-    source: "incumbent",
-    businessName: "Gulfline Grounds LLC",
-    contactName: "Terry Okafor",
-    email: "accounts@gulflinegrounds.example.com",
-    phone: "(239) 555-0164",
-  },
 ] as const;
+
+/** Gulfline's contact, which Dana gives when she re-bids its Contract and it becomes the Incumbent. */
+export const GULFLINE_CONTACT = {
+  contactName: "Terry Okafor",
+  email: "accounts@gulflinegrounds.example.com",
+  phone: "(239) 555-0164",
+} as const;
 
 /** R shifted by whole days in US Eastern time, keeping its wall-clock time. */
 export function relativeToR(resetMoment: Date, days: number): Date {
@@ -453,6 +464,11 @@ export async function seedHeronReach({
     foundingIds.push(...(await addDirector(director)));
   }
   for (const section of HERON_REACH_NONE_SECTIONS) await run(confirmNoneAsOf, DANA_WHITFIELD, { associationId, section });
+  // The current Contracts, entered one at a time (D-099, D-154).
+  const contractIds = new Map<string, string>();
+  for (const contract of HERON_REACH_CONTRACTS) {
+    contractIds.set(contract.party, await enterSeedContract(run, files, associationId, contract, calendarDay));
+  }
   // One file brought across is left unsorted (D-141, D-154: S11).
   const scan = await files.beginUpload(associationId);
   await putUpload(scan.url, fictionalPdf({
@@ -473,6 +489,14 @@ export async function seedHeronReach({
     previousWebsite: { kind: "none" },
   });
   for (const documentId of foundingIds) await publishSeedDocument(run, associationId, documentId);
+  for (const contract of HERON_REACH_CONTRACTS.filter((c) => c.published)) {
+    await run(publishContractDocument, DANA_WHITFIELD, {
+      associationId,
+      contractId: contractIds.get(contract.party)!,
+      authorisingDirector: MARJORIE_KEANE,
+      redactionConfirmed: REDACTION_CHECKLIST,
+    });
+  }
 
   // The Board adopts the retention rules from the app's draft, unedited. Dana
   // saves the draft, records the adoption and publishes the rules (D-090).
@@ -580,12 +604,14 @@ export async function seedHeronReach({
   // The earlier meeting's minutes, approved at the past Board Meeting, posted the day after.
   await advance(HERON_REACH_TIMELINE.minutesPosted);
 
-  // The landscape re-bid, opened a month before R with bids due the day before it
-  // (D-155). Re-bidding from Gulfline's Contract comes with Contracts (ticket 22).
+  // The landscape re-bid of Gulfline's Contract, opened a month before R with
+  // bids due the day before it (D-049, D-155). Gulfline becomes the Incumbent.
   await advance(HERON_REACH_TIMELINE.landscapeOpened);
   const desiredStart = calendarDay(HERON_REACH_TIMELINE.landscapeDesiredStart);
-  const { bidRequestId, scopeLineIds } = await run(openBidRequest, DANA_WHITFIELD, {
+  const { bidRequestId, scopeLineIds, incumbentCandidateId } = await run(rebidContract, DANA_WHITFIELD, {
     associationId,
+    contractId: contractIds.get(GULFLINE_CONTRACT_PARTY)!,
+    incumbent: GULFLINE_CONTACT,
     title: LANDSCAPE_BID_REQUEST.title(Number(desiredStart.slice(0, 4))),
     scope: LANDSCAPE_BID_REQUEST.scope,
     scopeLines: [...LANDSCAPE_BID_REQUEST.scopeLines],
@@ -602,7 +628,7 @@ export async function seedHeronReach({
     uploadId: scopeDocument.uploadId,
     title: LANDSCAPE_SCOPE_DOCUMENT.title,
   });
-  const candidateIds = new Map<string, string>();
+  const candidateIds = new Map<string, string>([[GULFLINE_CONTRACT_PARTY, incumbentCandidateId]]);
   for (const candidate of LANDSCAPE_CANDIDATES) {
     const { candidateId } = await run(addCandidate, DANA_WHITFIELD, { associationId, bidRequestId, ...candidate });
     candidateIds.set(candidate.businessName, candidateId);
@@ -829,6 +855,32 @@ async function replaceSeedDocument(
     documentDate: calendarDay(replacement.date),
     postedCopy: { uploadId: upload.uploadId, fileName: `${document.title}.pdf` },
   });
+}
+
+/** Dana enters one of the current Contracts with its signed PDF (D-099). */
+async function enterSeedContract(
+  run: ReturnType<typeof createCommandRunner>,
+  files: FileStore,
+  associationId: string,
+  contract: SeedContract,
+  calendarDay: (days: number) => string,
+): Promise<string> {
+  const startsOn =
+    "days" in contract.starts ? calendarDay(contract.starts.days) : addCalendarYears(calendarDay(0), -contract.starts.yearsBefore);
+  const upload = await files.beginUpload(associationId);
+  await putUpload(upload.url, seedContractPdf(contract), "application/pdf");
+  const { contractId } = await run(enterContract, DANA_WHITFIELD, {
+    associationId,
+    party: contract.party,
+    subject: contract.subject,
+    signedOn: addCalendarDays(startsOn, -contract.signedBefore),
+    startsOn,
+    endsOn: contract.ends === undefined ? null : calendarDay(contract.ends),
+    firstYearValueCents: contract.firstYearValueCents ?? null,
+    thirtyDayCancellation: contract.thirtyDayCancellation,
+    signedFile: { uploadId: upload.uploadId, fileName: seedContractFileName(contract) },
+  });
+  return contractId;
 }
 
 /** Dana publishes a seed document after the (5)(g) confirmation, authorised by Marjorie Keane. */

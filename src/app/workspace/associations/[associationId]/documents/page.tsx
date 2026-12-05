@@ -168,10 +168,13 @@ export default async function AssociationDocumentsPage({ params }: Props) {
           Documents by section
         </h2>
         <p className="mb-6 max-w-prose text-muted-foreground">
-          Contracts and bids (§ 720.303(4)(b)1.e) is made by the app from published Bid Lists, so nothing is uploaded
-          there.
+          Contracts and bids (§ 720.303(4)(b)1.e) is made by the app from{" "}
+          <Link href={`/associations/${associationId}/contracts`} prefetch={false}>
+            Contracts
+          </Link>{" "}
+          and published Bid Lists, so nothing is uploaded there.
         </p>
-        {sections.map(({ info, documents, status }) => {
+        {sections.map(({ info, documents, status, flaggedContracts }) => {
           const headingId = `section-${info.section}`;
           return (
             <section key={info.section} aria-labelledby={headingId} className="mb-10">
@@ -228,6 +231,23 @@ export default async function AssociationDocumentsPage({ params }: Props) {
                   </tbody>
                 </table>
               )}
+              {flaggedContracts.length > 0 && (
+                <ul className="mt-3 space-y-1" aria-label={`Contracts flagged for ${info.heading}`}>
+                  {flaggedContracts.map((contract) => (
+                    <li key={contract.contractId}>
+                      Flagged Contract:{" "}
+                      <Link href={`/associations/${associationId}/contracts/${contract.contractId}`} prefetch={false}>
+                        {contract.party}: {contract.subject}
+                      </Link>{" "}
+                      {contract.publication ? (
+                        "(document published)"
+                      ) : (
+                        <span className="font-semibold text-problem">(document not published)</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
               {info.section === "retention_rules" && (
                 <p className="mt-3 max-w-prose">
                   <Link href={`/associations/${associationId}/documents/retention-rules`} prefetch={false}>
@@ -237,7 +257,7 @@ export default async function AssociationDocumentsPage({ params }: Props) {
                   record the day the Board adopted them and the director confirming it before they can be published.
                 </p>
               )}
-              {info.noneAllowed && status?.kind !== "posted" && (
+              {info.noneAllowed && status?.kind !== "posted" && flaggedContracts.length === 0 && (
                 <ConfirmNoneForm associationId={associationId} section={info.section} heading={info.heading} />
               )}
             </section>
@@ -435,7 +455,7 @@ function describeStatus(status: SectionStatus): string {
     case "none_as_of":
       return `None as of ${formatCalendarDate(status.date)}`;
     case "missing":
-      return "Missing";
+      return status.reason ? `Missing: ${status.reason}` : "Missing";
     case "out_of_date":
       return `Out of date: ${status.reason}`;
   }

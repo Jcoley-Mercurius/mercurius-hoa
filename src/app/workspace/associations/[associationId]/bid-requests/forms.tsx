@@ -35,7 +35,7 @@ import {
 
 const SECONDARY = "rounded-md border-2 border-foreground/60 bg-white px-3 py-1 font-semibold";
 
-interface SavedDetails {
+export interface SavedDetails {
   title: string;
   scope: string;
   bidDueOn: string;
@@ -48,7 +48,7 @@ interface SavedDetails {
  * A Bid Request's details and the Manager's answer to "competitive Bids
  * required?", with the 10% figure beside it (D-042). Keyed on the action's round.
  */
-function DetailsFields({ state, saved, figure }: { state: FormState; saved?: SavedDetails; figure: string }) {
+export function DetailsFields({ state, saved, figure }: { state: FormState; saved?: SavedDetails; figure: string }) {
   return (
     <>
       <Field

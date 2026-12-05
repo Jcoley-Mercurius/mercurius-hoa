@@ -9,6 +9,7 @@ import {
   type UploadSection,
 } from "@/lib/association-documents";
 import { localDate } from "@/server/clock/calendar";
+import { flaggedContractsShown, lastFlaggedPublishes, type ContractAsItStands } from "@/server/contracts/queries";
 import type { Database, Tx } from "@/server/db/database";
 import { accessibilityWarning } from "@/server/files/pdf-accessibility";
 import { documentStopsBeingCurrentOn, recordDisposal, type DisposalDate } from "@/server/retention/disposal-dates";
@@ -138,6 +139,8 @@ export interface WorkspaceSection {
   documents: WorkspaceDocument[];
   /** On the checklist: every statutory section. Null for Other documents. */
   status: SectionStatus | null;
+  /** j and k only: the Contracts flagged for the section on the executory-contracts list today (D-096). */
+  flaggedContracts: ContractAsItStands[];
 }
 
 /** Where a director's certification stands, from the certificates added to the entry (D-093). */
@@ -305,7 +308,8 @@ export async function postedDocumentCounts(tx: Tx): Promise<Map<UploadSection, n
 
 /**
  * Each section's standing "None as of" date: its latest confirmation, if made
- * after anything was last Published there. A later Publish ends it.
+ * after anything was last Published there. A later Publish ends it, and so does
+ * a later Publish of a Contract's document flagged for j or k (D-096).
  */
 export async function standingNoneConfirmations(tx: Tx): Promise<Map<UploadSection, string>> {
   const confirmations = await tx
@@ -320,6 +324,10 @@ export async function standingNoneConfirmations(tx: Tx): Promise<Map<UploadSecti
     .groupBy("associationDocument.section")
     .execute();
   const published = new Map(lastPublished.map((row) => [row.section, new Date(row.at)]));
+  for (const [section, at] of await lastFlaggedPublishes(tx)) {
+    const known = published.get(section);
+    if (!known || at > known) published.set(section, at);
+  }
 
   // Newest first, so the first confirmation seen for a section is its latest.
   const seen = new Set<UploadSection>();
@@ -347,6 +355,10 @@ export async function listAssociationDocuments(
     const none = await standingNoneConfirmations(tx);
     const directors = await directorEntries(tx, documents);
     const servingDirectors = directors.filter((director) => director.departure === null);
+    const flagged = new Map<UploadSection, ContractAsItStands[]>();
+    for (const section of ["director_officer_contracts", "conflict_documents"] as const) {
+      flagged.set(section, await flaggedContractsShown(tx, section, today));
+    }
 
     const statusOf = (section: ChecklistSection) => {
       const inSection = posted.filter((document) => document.section === section);
@@ -377,6 +389,12 @@ export async function listAssociationDocuments(
                 ),
               }))
             : undefined,
+          flaggedContracts: flagged.get(section)?.map((contract) => ({
+            party: contract.party,
+            subject: contract.subject,
+            startsOn: contract.startsOn,
+            published: contract.publication !== null,
+          })),
         },
         today,
       );
@@ -386,6 +404,7 @@ export async function listAssociationDocuments(
         info,
         documents: withAmendmentsUnderBase(documents.filter((document) => document.section === info.section)),
         status: info.required ? statusOf(info.section as ChecklistSection) : null,
+        flaggedContracts: flagged.get(info.section) ?? [],
       }),
     );
     const checklist = CHECKLIST_SECTIONS.map((section) => ({

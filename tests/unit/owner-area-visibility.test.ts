@@ -60,3 +60,26 @@ describe("a Bid List", () => {
     expect(isShown(bidList("2026-11-17"), today)).toBe(shown);
   });
 });
+
+/**
+ * Ticket 22: a Contract is on the executory-contracts list from its start date
+ * through its end date, or for as long as it has no fixed end date (D-047, D-086).
+ */
+describe("a Contract on the executory-contracts list", () => {
+  const contract = (startsOn: string, endsOn: string | null): PostedItem => ({ kind: "contract", startsOn, endsOn });
+
+  it.each([
+    ["2026-01-15", false, "the day before it starts"],
+    ["2026-01-16", true, "the day it starts"],
+    ["2027-01-15", true, "its end date"],
+    ["2027-01-16", false, "the day after it ends"],
+  ])("on %s is shown: %s (%s)", (today, shown) => {
+    expect(isShown(contract("2026-01-16", "2027-01-15"), today)).toBe(shown);
+  });
+
+  it("with no fixed end date stays from its start, and has no last day", () => {
+    expect(lastDayShown(contract("2023-11-16", null))).toBeNull();
+    expect(isShown(contract("2023-11-16", null), "2023-11-15")).toBe(false);
+    expect(isShown(contract("2023-11-16", null), "2040-01-01")).toBe(true);
+  });
+});

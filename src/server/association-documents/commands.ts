@@ -25,6 +25,7 @@ import { checkPdfAccessibility, type PdfAccessibility } from "@/server/files/pdf
 import { writePdf } from "@/server/files/pdf-writer";
 import { isNeverPublished, neverPublishedRefusal, type NeverPublishedRecord } from "@/server/owner-area/never-published";
 import { adoptionLine, RETENTION_RULES_TITLE, rulesParagraphs } from "@/server/retention/draft";
+import { flaggedContractsShown } from "@/server/contracts/queries";
 import { associationCalendar, postedDocumentCounts, postedDocuments } from "./queries";
 import { certificateDueOn } from "./section-status";
 
@@ -382,8 +383,12 @@ function unsortedRefusal(fileName: string | null): string {
   return `${fileName ? `“${fileName}”` : "An unsorted file"} can never be published while it is unsorted. Sort it into a section first, then publish the document.`;
 }
 
-/** What a Publish needs whatever it covers: a live site, every (5)(g) item confirmed and the authorising director. */
-async function publishConditions(
+/**
+ * What a Publish needs whatever it covers, an Association document or a
+ * Contract's document: a live site, every (5)(g) item confirmed and the
+ * authorising director.
+ */
+export async function publishConditions(
   command: string,
   tx: Tx,
   associationId: string,
@@ -774,6 +779,13 @@ export const confirmNoneAsOf = defineCommand<
       .where("id", "=", associationId)
       .executeTakeFirstOrThrow();
     const noneAsOf = localDate(now, timeZone);
+    const [flagged] = await flaggedContractsShown(tx, input.section, noneAsOf);
+    if (flagged) {
+      throw new CommandRefused(
+        this.name,
+        `${flagged.party}'s contract is flagged for ${heading} and on the executory-contracts list, so it isn't empty.`,
+      );
+    }
     const latest = await tx
       .selectFrom("associationDocumentNone")
       .select("noneAsOf")
