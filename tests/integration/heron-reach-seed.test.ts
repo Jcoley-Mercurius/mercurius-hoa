@@ -454,9 +454,25 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     });
 
     // Every posted copy passes the accessibility check, and each Publish was confirmed and authorised.
-    const { sections, checklist, directors, duties } = await listAssociationDocuments(database, associationId, R);
+    const { sections, checklist, directors, duties, unsorted, waitingToPublish } = await listAssociationDocuments(
+      database,
+      associationId,
+      R,
+    );
     const documents = sections.flatMap((section) => section.documents);
     expect(documents).toHaveLength(25);
+    expect(waitingToPublish).toEqual([]);
+
+    // One file brought across is left in the Unsorted tray (D-141, D-154: S11): a
+    // scan that will carry the accessibility warning once sorted.
+    expect(unsorted).toEqual([
+      expect.objectContaining({
+        file: expect.objectContaining({ fileName: "scan_0042.pdf", contentType: "application/pdf" }),
+        isPdf: true,
+        accessibilityWarning: expect.any(String),
+        uploadedByName: DANA_WHITFIELD.name,
+      }),
+    ]);
     for (const document of documents) {
       expect(document.accessibilityWarning).toBeNull();
       expect(document.publication).toMatchObject({ publisherName: DANA_WHITFIELD.name, authorisingDirector: MARJORIE_KEANE });

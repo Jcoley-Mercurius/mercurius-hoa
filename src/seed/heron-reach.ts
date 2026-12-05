@@ -29,6 +29,7 @@ import {
   replaceAssociationDocument,
   saveRetentionRulesDraft,
   tickCopyOrNotice,
+  uploadUnsorted,
 } from "@/server/association-documents/commands";
 import { addCalendarDays } from "@/lib/calendar-date";
 import { financialReportDueOn } from "@/server/associations/fiscal-year";
@@ -61,6 +62,7 @@ import {
   HERON_REACH_NONE_SECTIONS,
   HERON_REACH_RULES_REPLACED,
   HERON_REACH_SEED_DIRECTORS,
+  HERON_REACH_UNSORTED_FILE,
   heronReachFiscalDocuments,
   seedCertificatePdf,
   seedCertificateTitle,
@@ -68,6 +70,7 @@ import {
   type SeedDirector,
   type SeedDocument,
 } from "./heron-reach-documents";
+import { fictionalPdf } from "./pdf";
 
 /**
  * The Heron Reach demo seed (D-148, D-153). It runs the app's own commands as
@@ -450,6 +453,18 @@ export async function seedHeronReach({
     foundingIds.push(...(await addDirector(director)));
   }
   for (const section of HERON_REACH_NONE_SECTIONS) await run(confirmNoneAsOf, DANA_WHITFIELD, { associationId, section });
+  // One file brought across is left unsorted (D-141, D-154: S11).
+  const scan = await files.beginUpload(associationId);
+  await putUpload(scan.url, fictionalPdf({
+      title: HERON_REACH_UNSORTED_FILE.title,
+      paragraphs: [...HERON_REACH_UNSORTED_FILE.paragraphs],
+      text: false,
+      tagged: false,
+    }), "application/pdf");
+  await run(uploadUnsorted, DANA_WHITFIELD, {
+    associationId,
+    files: [{ uploadId: scan.uploadId, fileName: HERON_REACH_UNSORTED_FILE.fileName }],
+  });
 
   at(HERON_REACH_TIMELINE.launched);
   await run(launchSite, DANA_WHITFIELD, {

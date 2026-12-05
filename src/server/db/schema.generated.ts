@@ -194,6 +194,7 @@ export interface AssociationDocumentNone {
 export interface AssociationDocumentPublication {
   associationId: string;
   authorisingDirector: string;
+  batchId: string | null;
   documentId: string;
   documentVersionId: string;
   publishedAt: Timestamp;
@@ -228,6 +229,7 @@ export interface AssociationDocumentVersion {
   postedIsTagged: boolean;
   retentionRulesDraftId: string | null;
   title: string;
+  unsortedFileId: string | null;
   version: number;
 }
 
@@ -703,6 +705,17 @@ export interface StoredFile {
   storedAt: Timestamp;
 }
 
+export interface UnsortedFile {
+  associationId: string;
+  id: string;
+  pdfHasTextLayer: boolean | null;
+  pdfIsTagged: boolean | null;
+  storedFileId: string;
+  uploadedAt: Timestamp;
+  uploadedById: string;
+  uploadedByName: string;
+}
+
 export interface DB {
   accessRequest: AccessRequest;
   accessRequestDecision: AccessRequestDecision;
@@ -755,4 +768,5 @@ export interface DB {
   scopeLine: ScopeLine;
   siteStatusEvent: SiteStatusEvent;
   storedFile: StoredFile;
+  unsortedFile: UnsortedFile;
 }

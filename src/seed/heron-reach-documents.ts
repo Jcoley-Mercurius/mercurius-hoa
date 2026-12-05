@@ -224,6 +224,17 @@ export const HERON_REACH_DOCUMENTS: readonly SeedDocument[] = [
 /** The sections Dana confirms "None as of R−100" (D-094). */
 export const HERON_REACH_NONE_SECTIONS: readonly UploadSection[] = ["director_officer_contracts", "conflict_documents"];
 
+/**
+ * The one file Dana brought across with Upload several and left in the Unsorted
+ * tray (D-141, D-154: S11): a scan with no text layer and no tags, so it shows
+ * the accessibility warning once it is sorted (D-159).
+ */
+export const HERON_REACH_UNSORTED_FILE = {
+  fileName: "scan_0042.pdf",
+  title: "Scanned page",
+  paragraphs: ["Pool and spa rules, posted at the pool gate. Scanned from the management firm's paper files."],
+} as const;
+
 /** When Dana uploads the founding documents and confirms j and k, before launch. */
 export const HERON_REACH_DOCUMENTS_UPLOADED = -100;
 

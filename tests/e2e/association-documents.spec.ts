@@ -45,6 +45,13 @@ import { acceptAndEnrol, expect, expectAxeClean } from "./workspace";
  * a director; the app makes the rules, which show their earliest disposal date
  * and are published. The owner sees them with the day the Board adopted them.
  * axe runs on the draft screen and the rules' document screen.
+ *
+ * Ticket 21: the Manager uploads three files at once into Unsorted, sorts one
+ * as the declaration, one as an amendment under it and one as Other documents,
+ * then publishes the declaration and its amendment together with one (5)(g)
+ * confirmation, leaving the third unticked. The owner sees the two published
+ * documents and not the third. axe runs on the tray, the sort screen and the
+ * batch Publish screen.
  */
 
 test.describe.configure({ timeout: 300_000 });
@@ -409,6 +416,102 @@ function day(days: number): string {
 }
 
 /** A launched Association with Ada on its Roster; its Manager, Sam Egret, is signed in on `page`. */
+test("a Manager uploads several files to Unsorted, sorts each into its section, and publishes the ticked ones together", async ({
+  page,
+  browser,
+}, testInfo) => {
+  const { associationId, subdomain, manager, adaId } = await launchedAssociation(page);
+  const paths = {
+    declaration: testInfo.outputPath("scan_0001.pdf"),
+    amendment: testInfo.outputPath("scan_0002.pdf"),
+    newsletter: testInfo.outputPath("scan_0003.pdf"),
+  };
+  await writeFile(paths.declaration, fictionalPdf({ title: "Declaration", paragraphs: ["Article 1. Common areas."] }));
+  await writeFile(paths.amendment, fictionalPdf({ title: "First Amendment", paragraphs: ["Article 2 is amended."] }));
+  await writeFile(paths.newsletter, fictionalPdf({ title: "Newsletter", paragraphs: ["Pool hours change in May."] }));
+
+  // ---- Upload several: every file goes into Unsorted ----
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Association documents" }).click();
+  const several = page.getByRole("form", { name: "Upload several" });
+  await several.getByLabel("Files").setInputFiles([paths.declaration, paths.amendment, paths.newsletter]);
+  await several.getByRole("button", { name: "Upload to Unsorted" }).click();
+  await expect(several.getByRole("status")).toContainText("3 files added to Unsorted.");
+  const tray = page.getByRole("table", { name: "Unsorted files, oldest first" });
+  await expect(tray.getByRole("row")).toHaveCount(4);
+  await expectAxeClean(page);
+
+  // ---- Sort each: the declaration, its amendment, and the newsletter ----
+  const sortFile = async (fileName: string, choose: (form: ReturnType<Page["getByRole"]>) => Promise<void>, title: string, date: string) => {
+    await page.goto(address("app", `/associations/${associationId}/documents`));
+    await page.getByRole("link", { name: `Sort ${fileName}` }).click();
+    await expect(page.getByRole("heading", { level: 1, name: `Sort ${fileName}` })).toBeVisible();
+    const form = page.getByRole("form", { name: "Sort into a section" });
+    await choose(form);
+    await form.getByLabel("Title").fill(title);
+    await form.getByLabel("Document date").fill(date);
+    await form.getByRole("button", { name: "Sort into this section" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+    await expect(page.getByRole("status").first()).toContainText("Sorted from Unsorted.");
+  };
+  await sortFile(
+    "scan_0001.pdf",
+    async (form) => {
+      await expectAxeClean(page);
+      await form.getByLabel("Section").selectOption({ label: "Declaration of covenants (§ 720.303(4)(b)1.c)" });
+      await form.getByRole("radio", { name: "The declaration of covenants itself" }).check();
+    },
+    "Declaration of Covenants",
+    "2004-04-02",
+  );
+  await sortFile(
+    "scan_0002.pdf",
+    async (form) => {
+      await form.getByLabel("Section").selectOption({ label: "Declaration of covenants (§ 720.303(4)(b)1.c)" });
+      await form.getByRole("radio", { name: "An amendment to it" }).check();
+      await expect(form.getByLabel("Amends")).toHaveValue(/.+/);
+    },
+    "First Amendment to the Declaration",
+    "2009-11-05",
+  );
+  await sortFile(
+    "scan_0003.pdf",
+    async (form) => {
+      await form.getByLabel("Section").selectOption({ label: "Other documents" });
+    },
+    "Spring newsletter",
+    "2026-04-01",
+  );
+  await page.goto(address("app", `/associations/${associationId}/documents`));
+  await expect(page.getByText("Nothing unsorted.")).toBeVisible();
+
+  // ---- Publish several: one confirmation, the newsletter left unticked ----
+  await page.getByRole("link", { name: "publish several at once" }).click();
+  const batch = page.getByRole("form", { name: "Publish several documents" });
+  await expect(batch.getByRole("checkbox", { name: /^Declaration of Covenants/ })).toBeChecked();
+  await expect(batch.getByText("Declaration of covenants (§ 720.303(4)(b)1.c): amendment to Declaration of Covenants")).toBeVisible();
+  await batch.getByRole("checkbox", { name: /Spring newsletter/ }).uncheck();
+  await batch.getByLabel("Authorising director").fill("Ruth Alvarez");
+  await batch.getByRole("button", { name: "Publish the ticked documents" }).click();
+  await expect(batch.getByRole("alert")).toContainText("Confirm every item on the (5)(g) checklist");
+  await expect(batch.getByRole("checkbox", { name: /Spring newsletter/ })).not.toBeChecked();
+  await expectAxeClean(page);
+  for (const item of await batch.getByRole("group", { name: "The (5)(g) checklist" }).getByRole("checkbox").all()) await item.check();
+  await batch.getByRole("button", { name: "Publish the ticked documents" }).click();
+  await expect(page.getByText("Published 2 documents to the Owner Area.")).toBeVisible();
+  await expect(batch.getByRole("checkbox", { name: /Spring newsletter/ })).toBeVisible();
+  await expect(batch.getByRole("checkbox", { name: /^Declaration of Covenants/ })).toHaveCount(0);
+
+  // ---- Ada sees the declaration and its amendment, and not the newsletter ----
+  const owner = await signedInOwner(await (await browser.newContext()).newPage(), { associationId, subdomain, manager, adaId });
+  await owner.goto(address(subdomain, "/owner-area/documents"));
+  const declaration = owner.getByRole("region", { name: /^Declaration of covenants/ });
+  await expect(declaration.getByRole("link", { name: "Declaration of Covenants", exact: true })).toBeVisible();
+  await expect(declaration.getByRole("list", { name: "Amendments" }).getByRole("link")).toHaveText([
+    "First Amendment to the Declaration",
+  ]);
+  await expect(owner.locator("body")).not.toContainText(/Spring newsletter|scan_000/);
+});
+
 async function launchedAssociation(page: Page) {
   const subdomain = uniqueSubdomain("e2e");
   const { associationId } = await run(createAssociation, STAFF, {
