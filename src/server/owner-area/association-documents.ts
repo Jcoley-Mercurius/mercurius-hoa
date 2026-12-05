@@ -1,10 +1,17 @@
-import { SECTIONS, type Section, type SectionInfo } from "@/lib/association-documents";
-import { postedDocuments, standingNoneConfirmations, type PostedDocument } from "@/server/association-documents/queries";
+import { hasFiscalYear, SECTIONS, type CertificateKind, type Section, type SectionInfo } from "@/lib/association-documents";
+import {
+  associationCalendar,
+  postedDocuments,
+  standingNoneConfirmations,
+  type PostedDocument,
+} from "@/server/association-documents/queries";
 import { isExpired } from "@/server/association-documents/section-status";
+import { fiscalYearMonths } from "@/server/associations/fiscal-year";
 import { localDate } from "@/server/clock/calendar";
 import type { Database } from "@/server/db/database";
 import type { FileStore, StoredFile } from "@/server/files/file-store";
 import { ownerBidLists } from "./bid-lists";
+import { arrangeFiscalYears, type FiscalYearEntry } from "./fiscal-years";
 
 /**
  * The Association documents page of the Owner Area (D-085, D-087, D-095, D-100):
@@ -16,6 +23,11 @@ import { ownerBidLists } from "./bid-lists";
  * An insurance policy past its expiry stays, marked "Expired <date>", until a
  * renewal replaces it. Contracts and bids (e) is generated: here it points to
  * the Bid Lists.
+ *
+ * Budgets and financial reports go by fiscal year (D-098): the leading year
+ * first, then "Earlier years" back to 7 years, with a proposed budget as
+ * "Proposed <year>" until the adopted one is posted. Director certifications go
+ * by director, for directors still serving (D-093).
  *
  * Never shown: who published, authorised or removed a document (D-010), the
  * accessibility warning (D-159), originals (D-088), earlier versions, removed
@@ -37,11 +49,25 @@ export interface OwnerDocument {
   sizeBytes: number;
   /** A base document's amendments in the Owner Area, in date order. */
   amendments: OwnerDocument[];
+  /** A budget's or financial report's fiscal year. */
+  fiscalYear: number | null;
+  /** A proposed budget: "Proposed <year>". */
+  proposed: boolean;
+  /** A director certificate's kind. */
+  certificateKind: CertificateKind | null;
 }
+
+/** One fiscal year of budgets or financial reports, with its months ("January to December 2026"). */
+export type OwnerFiscalYear = FiscalYearEntry<OwnerDocument> & { months: string };
 
 export interface OwnerDocumentSection {
   info: SectionInfo;
+  /** Every document shown in the section, in the order shown. */
   documents: OwnerDocument[];
+  /** Budgets and financial reports: the leading year, then earlier years (D-098). */
+  fiscalYears?: { current: OwnerFiscalYear[]; earlier: OwnerFiscalYear[] };
+  /** Director certifications: each serving director with a certificate posted, by name (D-093). */
+  directors?: { name: string; certificates: OwnerDocument[] }[];
   /** YYYY-MM-DD when nothing is posted and the Manager confirmed none; otherwise null. */
   noneAsOf: string | null;
   /** Contracts and bids only: how many Bid Lists the Owner Area shows today. */
@@ -55,14 +81,12 @@ export async function ownerAssociationDocuments(
 ): Promise<OwnerDocumentSection[]> {
   const bidListCount = (await ownerBidLists(database, associationId, now)).length;
   return database.inAssociation(associationId, async (tx) => {
-    const { timeZone } = await tx
-      .selectFrom("association")
-      .select("timeZone")
-      .where("id", "=", associationId)
-      .executeTakeFirstOrThrow();
-    const today = localDate(now, timeZone);
+    const { timeZone, today, calendar } = await associationCalendar(tx, associationId, now);
     const posted = await postedDocuments(tx);
     const none = await standingNoneConfirmations(tx);
+    const directorNames = new Map(
+      (await tx.selectFrom("directorEntry").select(["id", "directorName"]).execute()).map((row) => [row.id, row.directorName]),
+    );
 
     const byDate = (a: PostedDocument, b: PostedDocument) =>
       a.documentDate.localeCompare(b.documentDate) || a.title.localeCompare(b.title);
@@ -74,6 +98,9 @@ export async function ownerAssociationDocuments(
       updated: document.updated,
       expiredOn: document.expiresOn !== null && isExpired(document.expiresOn, today) ? document.expiresOn : null,
       sizeBytes: document.sizeBytes,
+      fiscalYear: document.fiscalYear,
+      proposed: document.proposed,
+      certificateKind: document.certificateKind,
       amendments: posted
         .filter((amendment) => amendment.amendsDocumentId === document.documentId)
         .sort(byDate)
@@ -89,11 +116,44 @@ export async function ownerAssociationDocuments(
         .map(toOwner);
     };
 
+    const byFiscalYear = (section: "budgets" | "financial_reports") => {
+      const inYears = documentsIn(section).map((document) => ({ ...document, fiscalYear: document.fiscalYear! }));
+      const arranged = arrangeFiscalYears(section, inYears, today, calendar.fiscalYearStartMonth);
+      const withMonths = (entry: FiscalYearEntry<OwnerDocument>): OwnerFiscalYear => ({
+        ...entry,
+        months: fiscalYearMonths(entry.fiscalYear, calendar.fiscalYearStartMonth),
+      });
+      const current = arranged.current.map(withMonths);
+      const earlier = arranged.earlier.map(withMonths);
+      const documents = [...current, ...earlier].flatMap((entry) => {
+        const shown = entry.adopted ?? entry.proposed;
+        return shown ? [shown] : [];
+      });
+      return { documents, fiscalYears: { current, earlier } };
+    };
+    const kindOrder = (document: OwnerDocument) => (document.certificateKind === "education" ? 0 : 1);
+    const byDirector = () => {
+      const inSection = posted.filter((document) => document.section === "director_certifications");
+      const directors = [...Map.groupBy(inSection, (document) => document.directorEntryId!).entries()]
+        .map(([entryId, certificates]) => ({
+          name: directorNames.get(entryId) ?? "",
+          certificates: certificates
+            .map(toOwner)
+            .toSorted((a, b) => kindOrder(a) - kindOrder(b) || b.documentDate.localeCompare(a.documentDate)),
+        }))
+        .toSorted((a, b) => a.name.localeCompare(b.name));
+      return { documents: directors.flatMap((director) => director.certificates), directors };
+    };
+
     return SECTIONS.map((info): OwnerDocumentSection => {
       if (info.section === "contracts_and_bids") return { info, documents: [], noneAsOf: null, bidListCount };
-      const documents = documentsIn(info.section);
-      const empty = documents.length === 0;
-      return { info, documents, noneAsOf: empty && info.noneAllowed ? (none.get(info.section) ?? null) : null };
+      const shown = hasFiscalYear(info.section)
+        ? byFiscalYear(info.section)
+        : info.section === "director_certifications"
+          ? byDirector()
+          : { documents: documentsIn(info.section) };
+      const empty = shown.documents.length === 0;
+      return { info, ...shown, noneAsOf: empty && info.noneAllowed ? (none.get(info.section) ?? null) : null };
     });
   });
 }

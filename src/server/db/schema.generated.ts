@@ -35,6 +35,8 @@ export type ClosedSessionSubject = "attorney_litigation" | "personnel";
 
 export type CompetitiveBidsAnswer = "no" | "unsure" | "yes";
 
+export type DirectorCertificateKind = "continuing_education" | "education";
+
 export type GeneralLiabilityCover = "not_provided" | "on_file";
 
 export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
@@ -170,8 +172,12 @@ export interface AssociationBudget {
 export interface AssociationDocument {
   amendsDocumentId: string | null;
   associationId: string;
+  certificateKind: DirectorCertificateKind | null;
   createdAt: Timestamp;
+  directorEntryId: string | null;
+  fiscalYear: number | null;
   id: string;
+  proposed: Generated<boolean>;
   section: AssociationDocumentSection;
 }
 
@@ -364,6 +370,35 @@ export interface Candidate {
   phone: string | null;
   sequence: Generated<Int8>;
   source: CandidateSource;
+}
+
+export interface CopyOrNoticeDone {
+  associationId: string;
+  documentId: string;
+  doneOn: string;
+  recordedAt: Timestamp;
+  recordedById: string;
+  recordedByName: string;
+}
+
+export interface DirectorDeparture {
+  associationId: string;
+  directorEntryId: string;
+  leftOn: string;
+  recordedAt: Timestamp;
+  recordedById: string;
+  recordedByName: string;
+}
+
+export interface DirectorEntry {
+  associationId: string;
+  createdAt: Timestamp;
+  createdById: string;
+  createdByName: string;
+  directorName: string;
+  id: string;
+  tookOfficeBy: string;
+  tookOfficeOn: string;
 }
 
 export interface EmailDelivery {
@@ -679,6 +714,9 @@ export interface DB {
   bidScopeLineMark: BidScopeLineMark;
   bidVersion: BidVersion;
   candidate: Candidate;
+  copyOrNoticeDone: CopyOrNoticeDone;
+  directorDeparture: DirectorDeparture;
+  directorEntry: DirectorEntry;
   emailDelivery: EmailDelivery;
   emailMessage: EmailMessage;
   loginEmailChange: LoginEmailChange;

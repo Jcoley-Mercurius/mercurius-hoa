@@ -1,28 +1,51 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 
-import { Field, FormProblem, SavedStatus, SelectField, SubmitButton, TextAreaField } from "@/components/form";
-import { REDACTION_CHECKLIST, UPLOAD_SECTIONS, type UploadSection } from "@/lib/association-documents";
+import {
+  CheckboxField,
+  Field,
+  FormProblem,
+  RadioGroupField,
+  SavedStatus,
+  SelectField,
+  SubmitButton,
+  TextAreaField,
+} from "@/components/form";
+import {
+  CERTIFICATE_KINDS,
+  hasFiscalYear,
+  isDirectorCertifications,
+  REDACTION_CHECKLIST,
+  UPLOAD_SECTIONS,
+  type CertificateKind,
+  type UploadSection,
+} from "@/lib/association-documents";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import type { FormState } from "../act";
 import { EMPTY, typed, useRoundedAction } from "../rounded-action";
 import { withUploadedFile } from "../upload-file";
 import {
   addAmendmentAction,
+  addCertificateAction,
+  addDirectorAction,
   addDocumentAction,
   beginDocumentUploadAction,
   confirmNoneAction,
+  directorLeftAction,
   publishDocumentAction,
   removeDocumentAction,
   replaceDocumentAction,
+  tickDutyAction,
 } from "./actions";
 
 /**
  * Uploading an Association document, Publishing it after the (5)(g)
  * confirmation, keeping it current with Replace, Add amendment and Remove from
  * Owner Area, and confirming "None as of" for an empty section (D-085, D-087,
- * D-088, D-094, D-100).
+ * D-088, D-094, D-100). Budgets and financial reports are uploaded for a fiscal
+ * year (D-098); director certificates are added from a director's entry
+ * (D-093); copy-or-notice duties are ticked done (D-097).
  */
 
 const MEGABYTES = MAX_FILE_BYTES / (1024 * 1024);
@@ -48,12 +71,19 @@ function VersionFields({
   title,
   titleHint,
   expiry,
+  dateLabel = "Document date",
+  dateHint = "When the document took effect, was adopted or was recorded. Owners see it.",
+  controlledTitle,
 }: {
   state: FormState;
   title?: string;
   titleHint: string;
   /** "always": the upload form, where the section is chosen; "policy": an insurance policy; "never". */
   expiry: "always" | "policy" | "never";
+  dateLabel?: string;
+  dateHint?: string;
+  /** A title that follows another choice until it is typed in: controlled by the form. */
+  controlledTitle?: { value: string; onChange: (value: string) => void };
 }) {
   return (
     <>
@@ -63,12 +93,14 @@ function VersionFields({
         name="title"
         autoComplete="off"
         className="[&_input]:max-w-xl"
-        defaultValue={typed(state, "title", title)}
+        {...(controlledTitle
+          ? { value: controlledTitle.value, onChange: (event) => controlledTitle.onChange(event.target.value) }
+          : { defaultValue: typed(state, "title", title) })}
         required
       />
       <Field
-        label="Document date"
-        hint="When the document took effect, was adopted or was recorded. Owners see it."
+        label={dateLabel}
+        hint={dateHint}
         name="documentDate"
         type="date"
         className="max-w-xs [&_input]:w-56"
@@ -108,28 +140,71 @@ function VersionFields({
   );
 }
 
-export function UploadDocumentForm({ associationId, section }: { associationId: string; section?: UploadSection }) {
+export function UploadDocumentForm({
+  associationId,
+  section,
+  fiscalYears,
+  currentFiscalYear,
+}: {
+  associationId: string;
+  section?: UploadSection;
+  /** The fiscal years a budget or financial report can be for, newest first, labelled with their months. */
+  fiscalYears: readonly { value: string; label: string }[];
+  currentFiscalYear: number;
+}) {
   const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
     withDocumentFiles(associationId, form, (both) => addDocumentAction(associationId, previous, both)),
   );
+  const [chosen, setChosen] = useState(typed(state, "section", section ?? ""));
+  const fiscal = hasFiscalYear(chosen as UploadSection) ? (chosen as "budgets" | "financial_reports") : null;
   return (
     <form action={action} aria-labelledby="upload-heading" noValidate>
       <FormProblem message={state.problem} />
       <div key={state.round}>
         <SelectField
           label="Section"
-          hint="Each document belongs to exactly one section. To add an amendment to the articles, bylaws or declaration, open the base document and use Add amendment."
+          hint="Each document belongs to exactly one section. To add an amendment to the articles, bylaws or declaration, open the base document and use Add amendment. Director certificates are added from each director's entry."
           name="section"
           defaultValue={typed(state, "section", section ?? "")}
+          onChange={(event) => setChosen(event.target.value)}
           options={[
             { value: "", label: "Choose a section" },
-            ...UPLOAD_SECTIONS.map((info) => ({
+            ...UPLOAD_SECTIONS.filter((info) => !isDirectorCertifications(info.section)).map((info) => ({
               value: info.section,
               label: info.citation ? `${info.heading} (${info.citation})` : info.heading,
             })),
           ]}
           required
         />
+        {fiscal && (
+          <>
+            <SelectField
+              label="Fiscal year"
+              hint={
+                fiscal === "budgets"
+                  ? "The fiscal year the budget is for. Each year's budget is a document of its own."
+                  : "The fiscal year the report covers. Each year's report is a document of its own."
+              }
+              name="fiscalYear"
+              defaultValue={typed(
+                state,
+                "fiscalYear",
+                String(fiscal === "budgets" ? currentFiscalYear : currentFiscalYear - 1),
+              )}
+              options={fiscalYears}
+              required
+            />
+            {fiscal === "budgets" && (
+              <CheckboxField
+                label="Proposed budget, not yet adopted"
+                hint="Owners see it as “Proposed” with its year until you upload and publish the adopted budget for that year."
+                name="proposed"
+                value="yes"
+                defaultChecked={typed(state, "proposed", null) === "yes"}
+              />
+            )}
+          </>
+        )}
         <VersionFields
           state={state}
           titleHint="As owners will see it, such as “Declaration of Covenants, Conditions and Restrictions”."
@@ -284,6 +359,163 @@ export function ConfirmNoneForm({
         “Not yet posted”.
       </p>
       <SubmitButton className="px-4 py-2 text-base">Confirm none as of today</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** A director's entry for Director certifications (D-093). */
+export function AddDirectorForm({ associationId }: { associationId: string }) {
+  const [state, action] = useRoundedAction(addDirectorAction.bind(null, associationId));
+  return (
+    <form action={action} aria-labelledby="add-director-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field
+          label="Director's name"
+          name="directorName"
+          autoComplete="off"
+          className="[&_input]:max-w-md"
+          defaultValue={typed(state, "directorName", null)}
+          required
+        />
+        <RadioGroupField
+          legend="How did they join the Board?"
+          name="tookOfficeBy"
+          defaultValue={typed(state, "tookOfficeBy", "elected")}
+          options={[
+            { value: "elected", label: "Elected" },
+            { value: "appointed", label: "Appointed" },
+          ]}
+          required
+        />
+        <Field
+          label="Date elected or appointed"
+          hint="Their education certificate is due 90 days after it (§ 720.3033(1)(a))."
+          name="tookOfficeOn"
+          type="date"
+          className="max-w-xs [&_input]:w-56"
+          defaultValue={typed(state, "tookOfficeOn", null)}
+          required
+        />
+      </div>
+      <SubmitButton>Add director</SubmitButton>
+    </form>
+  );
+}
+
+/** A certificate added to a director's entry: the education certificate or a continuing-education one (D-093; L-27). */
+export function AddCertificateForm({
+  associationId,
+  directorEntryId,
+  directorName,
+}: {
+  associationId: string;
+  directorEntryId: string;
+  directorName: string;
+}) {
+  const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
+    withDocumentFiles(associationId, form, (both) => addCertificateAction(associationId, directorEntryId, previous, both)),
+  );
+  const titleFor = (chosen: CertificateKind) =>
+    chosen === "education"
+      ? `${directorName}: director education certificate`
+      : `${directorName}: continuing-education certificate`;
+  const [kind, setKind] = useState<CertificateKind>(
+    typed(state, "certificateKind", null) === "continuing_education" ? "continuing_education" : "education",
+  );
+  // The title follows the kind until the Manager types their own.
+  const [title, setTitle] = useState<string | null>(null);
+  return (
+    <form action={action} aria-labelledby="certificate-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <fieldset className="mb-5">
+          <legend className="font-semibold">Which certificate?</legend>
+          <div className="mt-2 space-y-3">
+            {CERTIFICATE_KINDS.map((option) => (
+              <label key={option.kind} className="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="certificateKind"
+                  value={option.kind}
+                  defaultChecked={kind === option.kind}
+                  onChange={() => setKind(option.kind)}
+                  className="mt-1 size-6 shrink-0 accent-primary"
+                />
+                <span>
+                  <span className="font-semibold">{option.label}</span>
+                  <span className="block text-muted-foreground">{option.hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <VersionFields
+          state={state}
+          titleHint="As owners will see it."
+          expiry="never"
+          dateLabel="Completion date"
+          dateHint="The day the director completed the course, as the certificate shows. Owners see it."
+          controlledTitle={{ value: title ?? state.values?.title ?? titleFor(kind), onChange: setTitle }}
+        />
+      </div>
+      <p className="mb-6 max-w-prose">Adding doesn&apos;t publish. You&apos;ll publish the certificate on the next screen.</p>
+      <SubmitButton>Add certificate</SubmitButton>
+    </form>
+  );
+}
+
+/** Marks a director "no longer serving" (D-093). */
+export function DirectorLeftForm({ associationId, directorEntryId }: { associationId: string; directorEntryId: string }) {
+  const [state, action] = useRoundedAction(directorLeftAction.bind(null, associationId, directorEntryId));
+  return (
+    <form action={action} aria-labelledby="left-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field
+          label="Last day they served"
+          name="leftOn"
+          type="date"
+          className="max-w-xs [&_input]:w-56"
+          defaultValue={typed(state, "leftOn", null)}
+          required
+        />
+      </div>
+      <SubmitButton>Mark no longer serving</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** Ticks a copy-or-notice duty "done on <date>" (D-097). */
+export function TickDutyForm({
+  associationId,
+  documentId,
+  title,
+  today,
+}: {
+  associationId: string;
+  documentId: string;
+  title: string;
+  /** YYYY-MM-DD, the default date. */
+  today: string;
+}) {
+  const [state, action] = useRoundedAction(tickDutyAction.bind(null, associationId, documentId));
+  return (
+    <form action={action} aria-label={`Tick done: ${title}`} noValidate className="flex flex-wrap items-end gap-x-4">
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field
+          label="Done on"
+          name="doneOn"
+          type="date"
+          className="mb-3 max-w-xs [&_input]:w-48"
+          defaultValue={typed(state, "doneOn", today)}
+          required
+        />
+      </div>
+      <SubmitButton className="mb-3 px-4 py-2 text-base">Tick done</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
   );

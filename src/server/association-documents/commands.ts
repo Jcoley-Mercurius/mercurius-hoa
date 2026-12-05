@@ -1,22 +1,30 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  CERTIFICATE_KINDS,
   hasExpiry,
+  hasFiscalYear,
+  isDirectorCertifications,
   isUploadSection,
   REDACTION_CHECKLIST,
   sectionInfo,
   takesAmendments,
+  type CertificateKind,
   type UploadSection,
 } from "@/lib/association-documents";
+import { formatCalendarDate } from "@/lib/format";
+import { fiscalYearOfDate } from "@/server/associations/fiscal-year";
 import { siteStatus } from "@/server/associations/site-status";
 import { localDate } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
-import { isCalendarDate, requiredText } from "@/server/commands/fields";
+import { isCalendarDate, requiredText, wholeNumber } from "@/server/commands/fields";
+import type { Tx } from "@/server/db/database";
 import { ANY_FILE_TYPES, MAX_FILE_BYTES } from "@/server/files/file-types";
 import { FileRefused, type StoredFile } from "@/server/files/file-store";
 import { checkPdfAccessibility, type PdfAccessibility } from "@/server/files/pdf-accessibility";
 import { isNeverPublished, neverPublishedRefusal, type NeverPublishedRecord } from "@/server/owner-area/never-published";
-import { postedDocumentCounts, postedDocuments } from "./queries";
+import { associationCalendar, postedDocumentCounts, postedDocuments } from "./queries";
+import { certificateDueOn } from "./section-status";
 
 /**
  * Association documents (D-085, D-087, D-088, D-092, D-094, D-100, D-159).
@@ -43,6 +51,19 @@ import { postedDocumentCounts, postedDocuments } from "./queries";
  *   the Workspace. Remove from Owner Area records a reason against the version
  *   owners were seeing; nothing is deleted, and that version is never shown
  *   again.
+ * - Budgets and financial reports (D-098): each fiscal year's is its own
+ *   document, uploaded with its fiscal year. A budget may be proposed; owners
+ *   see it as "Proposed <year>" until the adopted one is posted. A fiscal year
+ *   has one adopted budget, one proposed budget and one financial report;
+ *   Replace corrects a year's file.
+ * - Director certifications (D-093; L-27): one entry per director, with the
+ *   date they were elected or appointed. Certificates are added to the entry,
+ *   the education certificate or an annual continuing-education one, and
+ *   Published like any document. A director who leaves is marked "no longer
+ *   serving"; their certificates leave the Owner Area and stay here.
+ * - Copy-or-notice duties (D-097; L-26): an amendment, an adopted budget or a
+ *   financial report carries one. Ticking it records "done on <date>"; posting
+ *   never meets it.
  */
 
 /** A file for a document: an upload, with the name the browser gave it. */
@@ -69,7 +90,14 @@ interface PolicyVersionInput extends VersionInput {
 }
 
 export const addAssociationDocument = defineCommand<
-  { associationId: string; section: UploadSection } & PolicyVersionInput,
+  {
+    associationId: string;
+    section: UploadSection;
+    /** Budgets and financial reports only, and required for them: the fiscal year it is for (D-098). */
+    fiscalYear?: number | null;
+    /** Budgets only: a proposed budget, not yet adopted. */
+    proposed?: boolean;
+  } & PolicyVersionInput,
   { documentId: string; documentVersionId: string; accessibility: PdfAccessibility }
 >({
   name: "association_document.add",
@@ -78,19 +106,75 @@ export const addAssociationDocument = defineCommand<
   async execute(context, input) {
     const { tx, now, associationId } = context;
     if (!isUploadSection(input.section)) throw new CommandRefused(this.name, "Choose the section the document belongs in.");
+    if (isDirectorCertifications(input.section)) {
+      throw new CommandRefused(this.name, "Add a director certificate from the director's entry under Director certifications.");
+    }
+    const fiscal = await fiscalYearFields(this.name, context, input.section, input);
     const fields = versionFields(this.name, input.section, input);
     const kept = await keepVersionFiles(this.name, context, input);
 
     const documentId = randomUUID();
-    await tx.insertInto("associationDocument").values({ id: documentId, associationId, section: input.section, createdAt: now }).execute();
+    await tx
+      .insertInto("associationDocument")
+      .values({ id: documentId, associationId, section: input.section, createdAt: now, ...fiscal })
+      .execute();
     const documentVersionId = await insertVersion(context, documentId, 1, fields, kept);
 
     return {
       output: { documentId, documentVersionId, accessibility: kept.accessibility },
-      audit: { documentId, documentVersionId, section: input.section, ...versionAudit(fields, kept) },
+      audit: {
+        documentId,
+        documentVersionId,
+        section: input.section,
+        fiscalYear: fiscal.fiscalYear ?? undefined,
+        proposed: fiscal.proposed || undefined,
+        ...versionAudit(fields, kept),
+      },
     };
   },
 });
+
+/** The fiscal year and proposed flag a document is uploaded with, checked against the section (D-098). */
+async function fiscalYearFields(
+  command: string,
+  { tx, now, associationId }: CommandContext,
+  section: UploadSection,
+  input: { fiscalYear?: number | null; proposed?: boolean },
+): Promise<{ fiscalYear: number | null; proposed: boolean }> {
+  const proposed = input.proposed ?? false;
+  if (!hasFiscalYear(section)) {
+    if (input.fiscalYear != null) throw new CommandRefused(command, "Only a budget or financial report has a fiscal year.");
+    if (proposed) throw new CommandRefused(command, "Only a budget can be proposed.");
+    return { fiscalYear: null, proposed: false };
+  }
+  if (proposed && section !== "budgets") throw new CommandRefused(command, "Only a budget can be proposed.");
+  if (input.fiscalYear == null) throw new CommandRefused(command, "Choose the fiscal year it is for.");
+  const fiscalYear = wholeNumber(command, "The fiscal year", input.fiscalYear, 1900, 2200);
+
+  const { today, calendar } = await associationCalendar(tx, associationId, now);
+  const current = fiscalYearOfDate(today, calendar.fiscalYearStartMonth);
+  if (section === "budgets" && fiscalYear > current + 1) {
+    throw new CommandRefused(command, `A budget can be for fiscal year ${current + 1} at the latest.`);
+  }
+  if (section === "financial_reports" && fiscalYear >= current) {
+    throw new CommandRefused(command, `Fiscal year ${fiscalYear} hasn't ended, so it has no financial report yet.`);
+  }
+
+  const existing = await tx
+    .selectFrom("associationDocument")
+    .select("proposed")
+    .where("section", "=", section)
+    .where("fiscalYear", "=", fiscalYear)
+    .execute();
+  const what = section === "budgets" ? (proposed ? "a proposed budget" : "an adopted budget") : "a financial report";
+  if (existing.some((document) => document.proposed === proposed)) {
+    throw new CommandRefused(command, `Fiscal year ${fiscalYear} already has ${what}. To correct its file, open it and use Replace.`);
+  }
+  if (proposed && existing.some((document) => !document.proposed)) {
+    throw new CommandRefused(command, `Fiscal year ${fiscalYear}'s adopted budget is already uploaded.`);
+  }
+  return { fiscalYear, proposed };
+}
 
 export const addAmendment = defineCommand<
   { associationId: string; baseDocumentId: string } & VersionInput,
@@ -212,6 +296,8 @@ export const publishToOwnerArea = defineCommand<
         "associationDocumentRemoval.documentVersionId",
         "associationDocumentVersion.id",
       )
+      .leftJoin("directorEntry", "directorEntry.id", "associationDocument.directorEntryId")
+      .leftJoin("directorDeparture", "directorDeparture.directorEntryId", "associationDocument.directorEntryId")
       .select([
         "associationDocumentVersion.id",
         "associationDocumentVersion.version",
@@ -219,12 +305,17 @@ export const publishToOwnerArea = defineCommand<
         "associationDocument.section",
         "associationDocumentPublication.publishedAt",
         "associationDocumentRemoval.removedAt",
+        "directorEntry.directorName",
+        "directorDeparture.leftOn as directorLeftOn",
       ])
       .where("associationDocumentVersion.documentId", "=", record.documentId)
       .orderBy("associationDocumentVersion.version", "desc")
       .execute();
     const [latest] = versions;
     if (!latest) throw new CommandRefused(this.name, "There is no such document.");
+    if (latest.directorLeftOn) {
+      throw new CommandRefused(this.name, `${latest.directorName} is no longer serving, so their certificates aren't posted.`);
+    }
     if (latest.removedAt) {
       throw new CommandRefused(
         this.name,
@@ -358,6 +449,217 @@ export const confirmNoneAsOf = defineCommand<
       })
       .execute();
     return { output: { noneAsOf }, audit: { section: input.section, noneAsOf } };
+  },
+});
+
+export const addDirectorEntry = defineCommand<
+  {
+    associationId: string;
+    directorName: string;
+    /** YYYY-MM-DD: the day they were elected or appointed. */
+    tookOfficeOn: string;
+    tookOfficeBy: "elected" | "appointed";
+  },
+  { directorEntryId: string; certificateDueOn: string }
+>({
+  name: "director_entry.add",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId }, input) {
+    const directorName = requiredText(this.name, "The director's name", input.directorName);
+    if (input.tookOfficeBy !== "elected" && input.tookOfficeBy !== "appointed") {
+      throw new CommandRefused(this.name, "Choose whether the director was elected or appointed.");
+    }
+    if (!isCalendarDate(input.tookOfficeOn)) {
+      throw new CommandRefused(this.name, `Enter the date the director was ${input.tookOfficeBy}.`);
+    }
+    const { today } = await associationCalendar(tx, associationId, now);
+    if (input.tookOfficeOn > today) {
+      throw new CommandRefused(this.name, `The date the director was ${input.tookOfficeBy} can't be after today.`);
+    }
+    const serving = await tx
+      .selectFrom("directorEntry")
+      .leftJoin("directorDeparture", "directorDeparture.directorEntryId", "directorEntry.id")
+      .select("directorEntry.id")
+      .where("directorEntry.directorName", "=", directorName)
+      .where("directorDeparture.directorEntryId", "is", null)
+      .executeTakeFirst();
+    if (serving) throw new CommandRefused(this.name, `${directorName} already has an entry.`);
+
+    const directorEntryId = randomUUID();
+    await tx
+      .insertInto("directorEntry")
+      .values({
+        id: directorEntryId,
+        associationId,
+        directorName,
+        tookOfficeOn: input.tookOfficeOn,
+        tookOfficeBy: input.tookOfficeBy,
+        createdAt: now,
+        createdById: actor.id,
+        createdByName: actor.name,
+      })
+      .execute();
+    return {
+      output: { directorEntryId, certificateDueOn: certificateDueOn(input.tookOfficeOn) },
+      audit: { directorEntryId, directorName, tookOfficeOn: input.tookOfficeOn, tookOfficeBy: input.tookOfficeBy },
+    };
+  },
+});
+
+export const addDirectorCertificate = defineCommand<
+  { associationId: string; directorEntryId: string; certificateKind: CertificateKind } & VersionInput,
+  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility }
+>({
+  name: "association_document.add_certificate",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const { tx, now, associationId } = context;
+    const entry = await servingEntry(this.name, tx, input.directorEntryId);
+    if (!CERTIFICATE_KINDS.some((kind) => kind.kind === input.certificateKind)) {
+      throw new CommandRefused(this.name, "Choose the kind of certificate.");
+    }
+    const fields = versionFields(this.name, "director_certifications", input);
+    const { today } = await associationCalendar(tx, associationId, now);
+    if (fields.documentDate > today) throw new CommandRefused(this.name, "The certificate's completion date can't be after today.");
+    const kept = await keepVersionFiles(this.name, context, input);
+
+    const documentId = randomUUID();
+    await tx
+      .insertInto("associationDocument")
+      .values({
+        id: documentId,
+        associationId,
+        section: "director_certifications",
+        directorEntryId: input.directorEntryId,
+        certificateKind: input.certificateKind,
+        createdAt: now,
+      })
+      .execute();
+    const documentVersionId = await insertVersion(context, documentId, 1, fields, kept);
+
+    return {
+      output: { documentId, documentVersionId, accessibility: kept.accessibility },
+      audit: {
+        documentId,
+        documentVersionId,
+        section: "director_certifications",
+        directorEntryId: input.directorEntryId,
+        directorName: entry.directorName,
+        certificateKind: input.certificateKind,
+        ...versionAudit(fields, kept),
+      },
+    };
+  },
+});
+
+export const recordDirectorLeft = defineCommand<
+  { associationId: string; directorEntryId: string; /** YYYY-MM-DD: the last day they served. */ leftOn: string },
+  { leftOn: string }
+>({
+  name: "director_entry.left",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId }, input) {
+    const entry = await servingEntry(this.name, tx, input.directorEntryId);
+    if (!isCalendarDate(input.leftOn)) throw new CommandRefused(this.name, "Enter the last day the director served.");
+    const { today } = await associationCalendar(tx, associationId, now);
+    if (input.leftOn > today) throw new CommandRefused(this.name, "The last day the director served can't be after today.");
+    if (input.leftOn < entry.tookOfficeOn) {
+      throw new CommandRefused(
+        this.name,
+        `The last day the director served can't be before they took office, ${formatCalendarDate(entry.tookOfficeOn)}.`,
+      );
+    }
+    await tx
+      .insertInto("directorDeparture")
+      .values({
+        directorEntryId: input.directorEntryId,
+        associationId,
+        leftOn: input.leftOn,
+        recordedAt: now,
+        recordedById: actor.id,
+        recordedByName: actor.name,
+      })
+      .execute();
+    return {
+      output: { leftOn: input.leftOn },
+      audit: { directorEntryId: input.directorEntryId, directorName: entry.directorName, leftOn: input.leftOn },
+    };
+  },
+});
+
+/** A director's entry, refused if there is none or the director no longer serves. */
+async function servingEntry(command: string, tx: Tx, directorEntryId: string) {
+  const entry = /^[0-9a-f-]{36}$/.test(directorEntryId)
+    ? await tx
+        .selectFrom("directorEntry")
+        .leftJoin("directorDeparture", "directorDeparture.directorEntryId", "directorEntry.id")
+        .select(["directorEntry.directorName", "directorEntry.tookOfficeOn", "directorDeparture.leftOn"])
+        .where("directorEntry.id", "=", directorEntryId)
+        .executeTakeFirst()
+    : undefined;
+  if (!entry) throw new CommandRefused(command, "There is no such director's entry.");
+  if (entry.leftOn) throw new CommandRefused(command, `${entry.directorName} is no longer serving.`);
+  return entry;
+}
+
+export const tickCopyOrNotice = defineCommand<
+  { associationId: string; documentId: string; /** YYYY-MM-DD: when the copies or notice went to members. */ doneOn: string },
+  { doneOn: string }
+>({
+  name: "copy_or_notice.done",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId }, input) {
+    const document = /^[0-9a-f-]{36}$/.test(input.documentId)
+      ? await tx
+          .selectFrom("associationDocument")
+          .innerJoin("associationDocumentVersion", "associationDocumentVersion.documentId", "associationDocument.id")
+          .leftJoin("copyOrNoticeDone", "copyOrNoticeDone.documentId", "associationDocument.id")
+          .select([
+            "associationDocument.section",
+            "associationDocument.amendsDocumentId",
+            "associationDocument.proposed",
+            "associationDocumentVersion.title",
+            "copyOrNoticeDone.doneOn",
+          ])
+          .where("associationDocument.id", "=", input.documentId)
+          .orderBy("associationDocumentVersion.version", "desc")
+          .limit(1)
+          .executeTakeFirst()
+      : undefined;
+    if (!document) throw new CommandRefused(this.name, "There is no such document.");
+    const hasDuty =
+      document.amendsDocumentId !== null ||
+      (document.section === "budgets" && !document.proposed) ||
+      document.section === "financial_reports";
+    if (!hasDuty) {
+      throw new CommandRefused(this.name, "Only an amendment, an adopted budget or a financial report has a copy-or-notice duty.");
+    }
+    if (document.doneOn) {
+      throw new CommandRefused(this.name, `“${document.title}” is already ticked done on ${formatCalendarDate(document.doneOn)}.`);
+    }
+    if (!isCalendarDate(input.doneOn)) throw new CommandRefused(this.name, "Enter the date the copies or notice went to members.");
+    const { today } = await associationCalendar(tx, associationId, now);
+    if (input.doneOn > today) throw new CommandRefused(this.name, "The date the copies or notice went to members can't be after today.");
+
+    await tx
+      .insertInto("copyOrNoticeDone")
+      .values({
+        documentId: input.documentId,
+        associationId,
+        doneOn: input.doneOn,
+        recordedAt: now,
+        recordedById: actor.id,
+        recordedByName: actor.name,
+      })
+      .execute();
+    return {
+      output: { doneOn: input.doneOn },
+      audit: { documentId: input.documentId, title: document.title, section: document.section, doneOn: input.doneOn },
+    };
   },
 });
 

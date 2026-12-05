@@ -89,7 +89,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
 
     const audit = (await listAuditEntries(database, associationId)).filter(
       (e) => !e.command.startsWith("notice.") && !e.command.startsWith("bid_request.") && !e.command.startsWith("owner_area.") &&
-        !e.command.startsWith("access_request.") && !e.command.startsWith("association_document."),
+        !e.command.startsWith("access_request.") && !e.command.startsWith("association_document.") &&
+        !e.command.startsWith("director_entry.") && !e.command.startsWith("copy_or_notice."),
     );
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
@@ -371,7 +372,7 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     ]);
   });
 
-  it("posts watermarked fictional documents in a, b, c, d, h and Other documents, with j and k none as of R−100 (D-154)", async () => {
+  it("posts watermarked fictional documents in a–d, f–i and Other documents, with j and k none as of R−100 (D-154)", async () => {
     const subdomain = uniqueSubdomain("heronreach");
     const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
 
@@ -418,14 +419,29 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       // The revised rules adopted at R−200 replaced those posted at launch, at R−42.
       rules: [["Rules and Regulations", "2026-04-30", "Updated 2026-10-05"]],
       contracts_and_bids: [],
-      budgets: [],
-      financial_reports: [],
+      // Budgets for Y, Y−1 and Y−2, and each financial report whose 90-day date has passed by R (D-098).
+      budgets: [
+        ["Annual budget, fiscal year 2026", "2025-12-09", launched],
+        ["Annual budget, fiscal year 2025", "2024-12-09", launched],
+        ["Annual budget, fiscal year 2024", "2023-12-09", launched],
+      ],
+      financial_reports: [
+        ["Annual financial report, fiscal year 2025", "2026-03-12", launched],
+        ["Annual financial report, fiscal year 2024", "2025-03-12", launched],
+      ],
       insurance: [
         ["Commercial general liability policy", "2025-12-06", launched], // R−345
         ["Fidelity and crime policy", "2026-04-15", launched], // R−215
         ["Directors and officers liability policy", "2026-06-04", launched], // R−165
       ],
-      director_certifications: [],
+      // Four directors with certificates, Marjorie Keane also with continuing education (D-093).
+      director_certifications: [
+        ["Gene Holloway: director education certificate", "2026-02-13", launched], // R−276
+        ["Luis Ortega: director education certificate", "2026-02-27", launched], // R−262
+        ["Marjorie Keane: director education certificate", "2024-03-01", launched], // R−990
+        ["Marjorie Keane: continuing-education certificate", "2026-04-30", launched], // R−200
+        ["Priya Natarajan: director education certificate", "2026-03-20", launched], // R−241
+      ],
       director_officer_contracts: "None as of 2026-08-08", // R−100
       conflict_documents: "None as of 2026-08-08",
       retention_rules: [],
@@ -436,9 +452,9 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     });
 
     // Every posted copy passes the accessibility check, and each Publish was confirmed and authorised.
-    const { sections, checklist } = await listAssociationDocuments(database, associationId, R);
+    const { sections, checklist, directors, duties } = await listAssociationDocuments(database, associationId, R);
     const documents = sections.flatMap((section) => section.documents);
-    expect(documents).toHaveLength(14);
+    expect(documents).toHaveLength(24);
     for (const document of documents) {
       expect(document.accessibilityWarning).toBeNull();
       expect(document.publication).toMatchObject({ publisherName: DANA_WHITFIELD.name, authorisingDirector: MARJORIE_KEANE });
@@ -458,6 +474,38 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     ]);
     const insurance = (items: typeof checklist) => items.find((item) => item.section === "insurance")!.status;
     expect(insurance(checklist)).toEqual({ kind: "posted" });
+    // Owners see the current year first, then earlier years (D-098).
+    const budgetYears = owner.find((section) => section.info.section === "budgets")!.fiscalYears!;
+    expect([budgetYears.current, budgetYears.earlier].map((years) => years.map((entry) => entry.fiscalYear))).toEqual([
+      [2026],
+      [2025, 2024],
+    ]);
+    const statuses = Object.fromEntries(checklist.map((item) => [item.section, item.status.kind]));
+    expect(statuses).toMatchObject({
+      budgets: "posted",
+      financial_reports: "posted",
+      insurance: "posted",
+      director_certifications: "posted",
+    });
+
+    // Tasha Brooks, appointed at R−40, is pending with her 90-day date at R+50 (S6).
+    expect(directors.map((director) => [director.directorName, director.standing])).toEqual([
+      ["Gene Holloway", { kind: "certified", certifiedOn: "2026-02-13", renewalDueOn: "2030-02-13" }],
+      ["Luis Ortega", { kind: "certified", certifiedOn: "2026-02-27", renewalDueOn: "2030-02-27" }],
+      ["Marjorie Keane", { kind: "certified", certifiedOn: "2024-03-01", renewalDueOn: "2028-03-01" }],
+      ["Priya Natarajan", { kind: "certified", certifiedOn: "2026-03-20", renewalDueOn: "2030-03-20" }],
+      ["Tasha Brooks", { kind: "pending", dueOn: "2027-01-05" }],
+    ]);
+    const afterTasha = new Date(R.getTime() + 51 * 24 * 60 * 60 * 1000);
+    expect(
+      (await listAssociationDocuments(database, associationId, afterTasha)).checklist.find(
+        (item) => item.section === "director_certifications",
+      )!.status,
+    ).toEqual({ kind: "out_of_date", reason: "Tasha Brooks's certificate was due January 5, 2027" });
+
+    // Every copy-or-notice duty is ticked done: five amendments, three budgets, two reports (D-097).
+    expect(duties).toHaveLength(10);
+    expect(duties.filter((duty) => duty.done === null)).toEqual([]);
     const afterExpiry = new Date(R.getTime() + 21 * 24 * 60 * 60 * 1000);
     expect(insurance((await listAssociationDocuments(database, associationId, afterExpiry)).checklist)).toEqual({
       kind: "out_of_date",

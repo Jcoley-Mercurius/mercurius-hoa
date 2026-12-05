@@ -1,0 +1,160 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+
+import { certificateKindLabel } from "@/lib/association-documents";
+import { formatCalendarDate, formatInstant } from "@/lib/format";
+import { getDirectorEntry } from "@/server/association-documents/queries";
+import { getAssociationRecord } from "@/server/associations/queries";
+import { peopleServices } from "@/server/people/runtime";
+import { requireManagerOf } from "../../../../../session";
+import { describeStanding } from "../../describe";
+import { AddCertificateForm, DirectorLeftForm } from "../../forms";
+
+type Props = {
+  params: Promise<{ associationId: string; directorEntryId: string }>;
+  searchParams: Promise<{ added?: string }>;
+};
+
+export const metadata: Metadata = { title: "Director certification" };
+
+/**
+ * One director's entry in Director certifications (D-093; § 720.303(4)(b)1.i,
+ * § 720.3033(1)(a); L-27): when they were elected or appointed, where their
+ * certification stands (pending with its 90-day date, or certified with its
+ * 4-year renewal date), each certificate added to the entry, Add certificate,
+ * and Mark no longer serving. This isn't a Board roster: the authorising
+ * director of a Publish is always typed (D-010).
+ */
+export default async function DirectorEntryPage({ params, searchParams }: Props) {
+  const { associationId, directorEntryId } = await params;
+  const { added } = await searchParams;
+  await requireManagerOf(associationId);
+  const { database } = peopleServices();
+  const [director, record] = await Promise.all([
+    getDirectorEntry(database, associationId, directorEntryId),
+    getAssociationRecord(database, associationId),
+  ]);
+  if (!director) notFound();
+  const timeZone = record?.timeZone ?? "America/New_York";
+  const serving = director.departure === null;
+
+  return (
+    <main className="mx-auto max-w-5xl px-6 py-10">
+      <p className="mb-4">
+        <Link href={`/associations/${associationId}/documents#section-director_certifications`} prefetch={false}>
+          Association documents
+        </Link>
+      </p>
+      <h1 className="text-3xl font-semibold">{director.directorName}</h1>
+      <p className="mt-1 text-lg text-muted-foreground">Director certification (§ 720.303(4)(b)1.i)</p>
+      {added && (
+        <p role="status" className="mt-4 font-semibold text-success">
+          Director added. Add their certificate below when you have it.
+        </p>
+      )}
+
+      <dl className="mt-6 grid max-w-3xl grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+        <dt className="font-semibold">{director.tookOfficeBy === "appointed" ? "Appointed" : "Elected"}</dt>
+        <dd>{formatCalendarDate(director.tookOfficeOn)}</dd>
+        <dt className="font-semibold">Certification</dt>
+        <dd className={director.standing.kind === "pending" ? "font-semibold" : undefined}>{describeStanding(director.standing)}</dd>
+        <dt className="font-semibold">Entry added</dt>
+        <dd>
+          {formatInstant(director.createdAt, timeZone)} by {director.createdByName}
+        </dd>
+        {director.departure && (
+          <>
+            <dt className="font-semibold">Marked no longer serving</dt>
+            <dd>
+              {formatInstant(director.departure.recordedAt, timeZone)} by {director.departure.recordedByName}
+            </dd>
+          </>
+        )}
+      </dl>
+      <p className="mt-4 max-w-prose text-muted-foreground">
+        A director submits the education certificate within 90 days of being elected or appointed; it is valid for up to
+        4 years (§ 720.3033(1)(a)). Annual continuing-education certificates are posted too, as a working reading of
+        the statute (L-27).
+      </p>
+
+      <section aria-labelledby="certificates-heading" className="mt-12 border-t border-border pt-8">
+        <h2 id="certificates-heading" className="mb-4 text-2xl font-semibold">
+          Certificates
+        </h2>
+        {director.certificates.length === 0 ? (
+          <p className="text-muted-foreground">No certificates added.</p>
+        ) : (
+          <table className="w-full border-collapse text-left">
+            <caption className="sr-only">Certificates of {director.directorName}</caption>
+            <thead>
+              <tr className="border-b-2 border-foreground/60">
+                <th scope="col" className="py-2 pr-4">
+                  Certificate
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  Completed
+                </th>
+                <th scope="col" className="py-2">
+                  Owner Area
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {director.certificates.map((certificate) => (
+                <tr key={certificate.id} className="border-b border-border align-top">
+                  <th scope="row" className="py-2 pr-4 font-normal">
+                    <span className="block text-sm text-muted-foreground">{certificateKindLabel(certificate.certificateKind!)}</span>
+                    <Link href={`/associations/${associationId}/documents/${certificate.id}`} prefetch={false}>
+                      {certificate.title}
+                    </Link>
+                  </th>
+                  <td className="py-2 pr-4">{formatCalendarDate(certificate.documentDate)}</td>
+                  <td className="py-2">
+                    {certificate.ownerArea.kind === "shown"
+                      ? `Published ${formatInstant(certificate.ownerArea.publishedAt, timeZone)}`
+                      : certificate.ownerArea.kind === "director_left"
+                        ? "Left the Owner Area"
+                        : certificate.ownerArea.kind === "removed"
+                          ? "Removed"
+                          : "Not published"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      {serving && (
+        <>
+          <section aria-labelledby="certificate-heading" className="mt-12 border-t border-border pt-8">
+            <h2 id="certificate-heading" className="mb-2 text-2xl font-semibold">
+              Add certificate
+            </h2>
+            <p className="mb-6 max-w-prose text-muted-foreground">
+              A renewed education certificate is added as a new certificate; use Replace on a certificate only to
+              correct its file.
+            </p>
+            <AddCertificateForm
+              associationId={associationId}
+              directorEntryId={director.id}
+              directorName={director.directorName}
+            />
+          </section>
+
+          <section aria-labelledby="left-heading" className="mt-12 border-t border-border pt-8">
+            <h2 id="left-heading" className="mb-2 text-2xl font-semibold">
+              Mark no longer serving
+            </h2>
+            <p className="mb-6 max-w-prose text-muted-foreground">
+              When the director leaves the Board. Their certificates leave the Owner Area and stay here. If they serve
+              again later, add a new entry.
+            </p>
+            <DirectorLeftForm associationId={associationId} directorEntryId={director.id} />
+          </section>
+        </>
+      )}
+    </main>
+  );
+}

@@ -3,15 +3,19 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 
-import type { UploadSection } from "@/lib/association-documents";
+import type { CertificateKind, UploadSection } from "@/lib/association-documents";
 import { formatCalendarDate } from "@/lib/format";
 import {
   addAmendment,
   addAssociationDocument,
+  addDirectorCertificate,
+  addDirectorEntry,
   confirmNoneAsOf,
   publishToOwnerArea,
+  recordDirectorLeft,
   removeFromOwnerArea,
   replaceAssociationDocument,
+  tickCopyOrNotice,
 } from "@/server/association-documents/commands";
 import { getFileStore } from "@/server/files/runtime";
 import { peopleServices } from "@/server/people/runtime";
@@ -51,9 +55,12 @@ export async function addDocumentAction(associationId: string, _previous: FormSt
   const actor = await managerActor(associationId);
   let documentId = "";
   const refused = await attempt(async () => {
+    const fiscalYear = text(form, "fiscalYear");
     ({ documentId } = await peopleServices().run(addAssociationDocument, actor, {
       associationId,
       section: text(form, "section") as UploadSection,
+      fiscalYear: fiscalYear ? Number(fiscalYear) : null,
+      proposed: text(form, "proposed") === "yes",
       ...versionInput(form),
     }));
   }, typedWithoutFiles(form));
@@ -157,4 +164,79 @@ export async function confirmNoneAction(associationId: string, section: UploadSe
   if (refused) return refused;
   refresh();
   return { problem: null, saved: `Confirmed: none as of ${formatCalendarDate(noneAsOf)}.` };
+}
+
+/** Adds a director's entry to Director certifications, then opens it (D-093). */
+export async function addDirectorAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let directorEntryId = "";
+  const refused = await attempt(async () => {
+    ({ directorEntryId } = await peopleServices().run(addDirectorEntry, actor, {
+      associationId,
+      directorName: text(form, "directorName"),
+      tookOfficeOn: text(form, "tookOfficeOn"),
+      tookOfficeBy: text(form, "tookOfficeBy") as "elected" | "appointed",
+    }));
+  }, typedValues(form));
+  if (refused) return refused;
+  redirect(`/associations/${associationId}/documents/directors/${directorEntryId}?added=1`);
+}
+
+/** Adds a certificate to a director's entry, then opens it, ready to Publish (D-093; L-27). */
+export async function addCertificateAction(
+  associationId: string,
+  directorEntryId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let documentId = "";
+  const refused = await attempt(async () => {
+    const { title, documentDate, postedCopy, original } = versionInput(form);
+    ({ documentId } = await peopleServices().run(addDirectorCertificate, actor, {
+      associationId,
+      directorEntryId,
+      certificateKind: text(form, "certificateKind") as CertificateKind,
+      title,
+      documentDate,
+      postedCopy,
+      original,
+    }));
+  }, typedWithoutFiles(form));
+  if (refused) return refused;
+  redirect(`/associations/${associationId}/documents/${documentId}?added=1`);
+}
+
+/** Marks a director "no longer serving": their certificates leave the Owner Area (D-093). */
+export async function directorLeftAction(
+  associationId: string,
+  directorEntryId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () => peopleServices().run(recordDirectorLeft, actor, { associationId, directorEntryId, leftOn: text(form, "leftOn") }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Marked no longer serving. Their certificates have left the Owner Area and stay here." };
+}
+
+/** Ticks a copy-or-notice duty done on a date (D-097). */
+export async function tickDutyAction(
+  associationId: string,
+  documentId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let doneOn = "";
+  const refused = await attempt(async () => {
+    ({ doneOn } = await peopleServices().run(tickCopyOrNotice, actor, { associationId, documentId, doneOn: text(form, "doneOn") }));
+  }, typedValues(form));
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: `Ticked: done on ${formatCalendarDate(doneOn)}.` };
 }

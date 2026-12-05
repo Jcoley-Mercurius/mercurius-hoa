@@ -1,13 +1,22 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { certificateKindLabel, isDirectorCertifications } from "@/lib/association-documents";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
-import { listAssociationDocuments, type WorkspaceDocument } from "@/server/association-documents/queries";
+import {
+  listAssociationDocuments,
+  type WorkspaceDirector,
+  type WorkspaceDocument,
+  type WorkspaceDuty,
+} from "@/server/association-documents/queries";
 import type { SectionStatus } from "@/server/association-documents/section-status";
+import { fiscalYearMonths, fiscalYearOf } from "@/server/associations/fiscal-year";
 import { getAssociationRecord } from "@/server/associations/queries";
+import { localDate } from "@/server/clock/calendar";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../session";
-import { ConfirmNoneForm, UploadDocumentForm } from "./forms";
+import { describeStanding } from "./describe";
+import { AddDirectorForm, ConfirmNoneForm, TickDutyForm, UploadDocumentForm } from "./forms";
 
 type Props = { params: Promise<{ associationId: string }> };
 
@@ -15,21 +24,31 @@ export const metadata: Metadata = { title: "Association documents" };
 
 /**
  * Association documents (D-085, D-087, D-094): the section checklist, which
- * never blocks anything; the upload form; and every section with its documents,
- * amendments under their base document, each with where it stands in the Owner
- * Area (published, updated, removed, or a newer version waiting), an insurance
- * policy's expiry, and a flag when its posted copy failed the accessibility
- * check (D-159).
+ * never blocks anything; the copy-or-notice duties (D-097); the upload form;
+ * and every section with its documents, amendments under their base document,
+ * budgets and financial reports by fiscal year (D-098), each with where it
+ * stands in the Owner Area (published, updated, removed, or a newer version
+ * waiting), an insurance policy's expiry, and a flag when its posted copy failed
+ * the accessibility check (D-159). Director certifications list one entry per
+ * director (D-093).
  */
 export default async function AssociationDocumentsPage({ params }: Props) {
   const { associationId } = await params;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
-  const [{ sections, checklist }, record] = await Promise.all([
-    listAssociationDocuments(database, associationId, clock.now()),
+  const now = clock.now();
+  const [{ sections, checklist, directors, duties }, record] = await Promise.all([
+    listAssociationDocuments(database, associationId, now),
     getAssociationRecord(database, associationId),
   ]);
   const timeZone = record?.timeZone ?? "America/New_York";
+  const startMonth = record?.fiscalYearStartMonth ?? 1;
+  const today = localDate(now, timeZone);
+  const currentFiscalYear = fiscalYearOf(now, startMonth, timeZone);
+  const fiscalYears = Array.from({ length: 10 }, (_, index) => currentFiscalYear + 1 - index).map((year) => ({
+    value: String(year),
+    label: `${year} (${fiscalYearMonths(year, startMonth)})`,
+  }));
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
@@ -72,11 +91,27 @@ export default async function AssociationDocumentsPage({ params }: Props) {
         </table>
       </section>
 
+      <section aria-labelledby="duties-heading" className="mt-12 border-t border-border pt-8">
+        <h2 id="duties-heading" className="mb-2 text-2xl font-semibold">
+          Copies or notice to members
+        </h2>
+        <p className="mb-4 max-w-prose text-muted-foreground">
+          Each amendment, adopted budget and financial report must also go to every member, as a copy or a notice that
+          it is available. Posting it in the Owner Area doesn&apos;t count. Tick each one when it is done. It never stops
+          anything.
+        </p>
+        {duties.length === 0 ? (
+          <p className="text-muted-foreground">None yet: they appear when you upload an amendment, a budget or a financial report.</p>
+        ) : (
+          <DutiesTable associationId={associationId} duties={duties} today={today} timeZone={timeZone} />
+        )}
+      </section>
+
       <section aria-labelledby="upload-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="upload-heading" className="mb-4 text-2xl font-semibold">
           Upload a document
         </h2>
-        <UploadDocumentForm associationId={associationId} />
+        <UploadDocumentForm associationId={associationId} fiscalYears={fiscalYears} currentFiscalYear={currentFiscalYear} />
       </section>
 
       <section aria-labelledby="sections-heading" className="mt-12 border-t border-border pt-8">
@@ -96,7 +131,9 @@ export default async function AssociationDocumentsPage({ params }: Props) {
                 {info.citation && <span className="ml-2 text-base font-normal text-muted-foreground">{info.citation}</span>}
               </h3>
               {status && <p className="mt-1">{describeStatus(status)}</p>}
-              {documents.length === 0 ? (
+              {isDirectorCertifications(info.section) ? (
+                <DirectorsSection associationId={associationId} directors={directors} />
+              ) : documents.length === 0 ? (
                 <p className="mt-2 text-muted-foreground">No documents uploaded.</p>
               ) : (
                 <table className="mt-3 w-full border-collapse text-left">
@@ -119,6 +156,11 @@ export default async function AssociationDocumentsPage({ params }: Props) {
                       <tr key={document.id} className="border-b border-border align-top">
                         <th scope="row" className={document.amendsDocumentId ? "py-2 pr-4 pl-6 font-normal" : "py-2 pr-4 font-normal"}>
                           {document.amendsDocumentId && <span className="block text-sm text-muted-foreground">Amendment</span>}
+                          {document.fiscalYear !== null && (
+                            <span className="block text-sm text-muted-foreground">
+                              {document.proposed ? "Proposed budget, " : ""}Fiscal year {document.fiscalYear}
+                            </span>
+                          )}
                           <Link href={`/associations/${associationId}/documents/${document.id}`} prefetch={false}>
                             {document.title}
                           </Link>
@@ -160,9 +202,131 @@ function describeOwnerArea(document: WorkspaceDocument, timeZone: string): strin
         return `${ownerArea.updated ? "Updated" : "Published"} ${formatInstant(ownerArea.publishedAt, timeZone)}`;
       case "removed":
         return `Removed ${formatInstant(ownerArea.removedAt, timeZone)}`;
+      case "director_left":
+        return `Left the Owner Area: no longer serving from ${formatCalendarDate(ownerArea.leftOn)}`;
     }
   })();
   return waiting ? `${shown}. Version ${document.version} not published.` : shown;
+}
+
+function DirectorsSection({ associationId, directors }: { associationId: string; directors: WorkspaceDirector[] }) {
+  return (
+    <>
+      {directors.length === 0 ? (
+        <p className="mt-2 text-muted-foreground">No directors added.</p>
+      ) : (
+        <table className="mt-3 w-full border-collapse text-left">
+          <caption className="sr-only">Each director&apos;s entry and certification</caption>
+          <thead>
+            <tr className="border-b-2 border-foreground/60">
+              <th scope="col" className="py-2 pr-4">
+                Director
+              </th>
+              <th scope="col" className="py-2 pr-4">
+                Elected or appointed
+              </th>
+              <th scope="col" className="py-2">
+                Certification
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {directors.map((director) => (
+              <tr key={director.id} className="border-b border-border align-top">
+                <th scope="row" className="py-2 pr-4 font-normal">
+                  <Link href={`/associations/${associationId}/documents/directors/${director.id}`} prefetch={false}>
+                    {director.directorName}
+                  </Link>
+                  {director.certificates.map((certificate) => (
+                    <span key={certificate.id} className="block text-sm text-muted-foreground">
+                      {certificateKindLabel(certificate.certificateKind!)}, {formatCalendarDate(certificate.documentDate)}:{" "}
+                      {certificate.ownerArea.kind === "shown" ? "published" : "not in the Owner Area"}
+                    </span>
+                  ))}
+                </th>
+                <td className="py-2 pr-4">
+                  {director.tookOfficeBy === "appointed" ? "Appointed" : "Elected"} {formatCalendarDate(director.tookOfficeOn)}
+                </td>
+                <td className={director.standing.kind === "pending" ? "py-2 font-semibold" : "py-2"}>
+                  {describeStanding(director.standing)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <h4 id="add-director-heading" className="mt-6 mb-2 text-lg font-semibold">
+        Add a director
+      </h4>
+      <p className="mb-4 max-w-prose text-muted-foreground">
+        One entry per director. Add their certificates from the entry. This doesn&apos;t change who can authorise a
+        Publish: that director is always typed.
+      </p>
+      <AddDirectorForm associationId={associationId} />
+    </>
+  );
+}
+
+function DutiesTable({
+  associationId,
+  duties,
+  today,
+  timeZone,
+}: {
+  associationId: string;
+  duties: WorkspaceDuty[];
+  today: string;
+  timeZone: string;
+}) {
+  return (
+    <table className="w-full border-collapse text-left">
+      <caption className="sr-only">Copies or notice to members for each amendment, budget and financial report</caption>
+      <thead>
+        <tr className="border-b-2 border-foreground/60">
+          <th scope="col" className="py-2 pr-4">
+            Document
+          </th>
+          <th scope="col" className="py-2 pr-4">
+            What goes to members
+          </th>
+          <th scope="col" className="py-2">
+            Done
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {duties.map((duty) => (
+          <tr key={duty.documentId} className="border-b border-border align-top">
+            <th scope="row" className="py-2 pr-4 font-normal">
+              <Link href={`/associations/${associationId}/documents/${duty.documentId}`} prefetch={false}>
+                {duty.title}
+              </Link>
+            </th>
+            <td className="py-2 pr-4">
+              {duty.description} ({duty.citation}).
+              {!duty.done && (
+                <span className={duty.dueOn < today ? "block font-semibold text-problem" : "block"}>
+                  {duty.dueOn < today ? "Overdue: was due" : "Due"} {formatCalendarDate(duty.dueOn)}.
+                </span>
+              )}
+            </td>
+            <td className="py-2">
+              {duty.done ? (
+                <>
+                  Done on {formatCalendarDate(duty.done.doneOn)}
+                  <span className="block text-sm text-muted-foreground">
+                    Ticked by {duty.done.recordedByName}, {formatInstant(duty.done.recordedAt, timeZone)}
+                  </span>
+                </>
+              ) : (
+                <TickDutyForm associationId={associationId} documentId={duty.documentId} title={duty.title} today={today} />
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
 function describeStatus(status: SectionStatus): string {

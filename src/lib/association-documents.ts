@@ -1,8 +1,9 @@
 /**
  * The Association documents page's fixed sections, in statutory order (D-085),
- * which of them take amendments or record an expiry date (D-087, D-094), and the
- * (5)(g) checklist every Owner Area Publish is confirmed against (D-088). Pure
- * and shared by the Workspace, the Owner Area and the commands.
+ * which of them take amendments, record an expiry date, belong to a fiscal year
+ * or are filed under a director (D-087, D-093, D-094, D-098), and the (5)(g)
+ * checklist every Owner Area Publish is confirmed against (D-088). Pure and
+ * shared by the Workspace, the Owner Area and the commands.
  */
 
 /** A section a document can be uploaded into. Section e is generated, so it isn't one. */
@@ -91,7 +92,7 @@ export const SECTIONS: readonly SectionInfo[] = [
     generated: false,
     required: true,
     noneAllowed: false,
-    hint: "The annual budget for a fiscal year.",
+    hint: "The annual budget for one fiscal year, adopted or proposed.",
   },
   {
     section: "financial_reports",
@@ -100,7 +101,7 @@ export const SECTIONS: readonly SectionInfo[] = [
     generated: false,
     required: true,
     noneAllowed: false,
-    hint: "The annual financial report for a fiscal year.",
+    hint: "The annual financial report for one fiscal year.",
   },
   {
     section: "insurance",
@@ -118,7 +119,7 @@ export const SECTIONS: readonly SectionInfo[] = [
     generated: false,
     required: true,
     noneAllowed: false,
-    hint: "Each director's education certificate.",
+    hint: "Each director's education certificate and continuing-education certificates, added from the director's entry.",
   },
   {
     section: "director_officer_contracts",
@@ -181,6 +182,36 @@ export function takesAmendments(section: Section): boolean {
 /** Only an insurance policy records an expiry date, and each one must (D-094). */
 export function hasExpiry(section: Section): boolean {
   return section === "insurance";
+}
+
+/** Budgets and financial reports: each fiscal year's is its own document (D-098). */
+export function hasFiscalYear(section: Section): section is "budgets" | "financial_reports" {
+  return section === "budgets" || section === "financial_reports";
+}
+
+/** Director certifications are added from a director's entry, never from the general upload (D-093). */
+export function isDirectorCertifications(section: Section): section is "director_certifications" {
+  return section === "director_certifications";
+}
+
+/** A director certificate: the 90-day education certificate, or an annual continuing-education one (L-27). */
+export type CertificateKind = "education" | "continuing_education";
+
+export const CERTIFICATE_KINDS: readonly { kind: CertificateKind; label: string; hint: string }[] = [
+  {
+    kind: "education",
+    label: "Education certificate",
+    hint: "The certificate of the educational curriculum, due within 90 days of election or appointment and valid for up to 4 years (§ 720.3033(1)(a)).",
+  },
+  {
+    kind: "continuing_education",
+    label: "Continuing-education certificate",
+    hint: "A certificate of the annual continuing education. The app doesn't count hours.",
+  },
+];
+
+export function certificateKindLabel(kind: CertificateKind): string {
+  return CERTIFICATE_KINDS.find((candidate) => candidate.kind === kind)!.label;
 }
 
 /**

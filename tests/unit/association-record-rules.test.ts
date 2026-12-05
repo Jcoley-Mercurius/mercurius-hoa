@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import { formatDollars, parseDollars } from "@/lib/money";
-import { fiscalYearMonths, fiscalYearOf } from "@/server/associations/fiscal-year";
+import {
+  financialReportDueOn,
+  fiscalYearEndsOn,
+  fiscalYearMonths,
+  fiscalYearOf,
+  fiscalYearOfDate,
+  fiscalYearStartsOn,
+} from "@/server/associations/fiscal-year";
 import { parcelCountNotes } from "@/server/associations/parcel-count";
 
 const EASTERN = "America/New_York";
@@ -78,5 +85,24 @@ describe("dollar amounts", () => {
     [5, "$0.05"],
   ])("%i cents reads %s", (cents, text) => {
     expect(formatDollars(cents)).toBe(text);
+  });
+});
+
+describe("financial report due date (§ 720.303(7); D-094)", () => {
+  it.each([
+    ["90 days after a calendar year", 2025, 1, null, "2026-03-31"],
+    ["90 days after a leap-year end", 2027, 1, null, "2028-03-30"],
+    ["90 days after a July year", 2025, 7, null, "2026-09-28"],
+    ["the bylaws' date after the year ends", 2025, 1, { month: 5, day: 1 }, "2026-05-01"],
+    ["the bylaws' date later in the year the July year ends", 2025, 7, { month: 9, day: 30 }, "2026-09-30"],
+    ["the bylaws' date falling before the year ends: the next one", 2025, 7, { month: 3, day: 1 }, "2027-03-01"],
+  ] as const)("%s: fiscal year %i is due %s", (_case, year, startMonth, bylaws, due) => {
+    expect(financialReportDueOn(year, startMonth, bylaws)).toBe(due);
+  });
+
+  it("knows each fiscal year's first and last day", () => {
+    expect([fiscalYearStartsOn(2026, 7), fiscalYearEndsOn(2026, 7)]).toEqual(["2026-07-01", "2027-06-30"]);
+    expect([fiscalYearStartsOn(2026, 1), fiscalYearEndsOn(2026, 1)]).toEqual(["2026-01-01", "2026-12-31"]);
+    expect(fiscalYearOfDate("2026-06-30", 7)).toBe(2025);
   });
 });

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { hasExpiry, sectionInfo, takesAmendments } from "@/lib/association-documents";
+import { certificateKindLabel, hasExpiry, sectionInfo, takesAmendments } from "@/lib/association-documents";
 import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
 import {
   getAssociationDocumentDetail,
@@ -11,11 +11,12 @@ import {
   type WorkspaceDocumentVersion,
 } from "@/server/association-documents/queries";
 import { isExpired } from "@/server/association-documents/section-status";
+import { fiscalYearMonths } from "@/server/associations/fiscal-year";
 import { getAssociationRecord } from "@/server/associations/queries";
 import { localDate } from "@/server/clock/calendar";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../session";
-import { AddAmendmentForm, PublishDocumentForm, RemoveFromOwnerAreaForm, ReplaceDocumentForm } from "../forms";
+import { AddAmendmentForm, PublishDocumentForm, RemoveFromOwnerAreaForm, ReplaceDocumentForm, TickDutyForm } from "../forms";
 
 type Props = {
   params: Promise<{ associationId: string; documentId: string }>;
@@ -28,9 +29,11 @@ export const metadata: Metadata = { title: "Association document" };
  * One Association document: its section, date and files, an insurance policy's
  * expiry, the accessibility warning on its posted copy if any (D-159), and where
  * it stands in the Owner Area, with the Publish form, with the (5)(g) checklist
- * and the authorising director (D-088), or Remove from Owner Area. Then Replace,
- * Add amendment for a base document in a–c, and every earlier version with its
- * publication and removal records (D-010, D-087).
+ * and the authorising director (D-088), or Remove from Owner Area. Then its
+ * copy-or-notice duty, if it has one (D-097), Replace, Add amendment for a base
+ * document in a–c, and every earlier version with its publication and removal
+ * records (D-010, D-087). A budget or financial report shows its fiscal year
+ * (D-098); a director certificate, its director (D-093).
  */
 export default async function AssociationDocumentPage({ params, searchParams }: Props) {
   const { associationId, documentId } = await params;
@@ -42,7 +45,7 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
     getAssociationRecord(database, associationId),
   ]);
   if (!detail) notFound();
-  const { document, base, amendments } = detail;
+  const { document, base, amendments, director, duty } = detail;
   const timeZone = record?.timeZone ?? "America/New_York";
   const today = localDate(clock.now(), timeZone);
   const section = sectionInfo(document.section);
@@ -76,6 +79,28 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
           {section.heading}
           {section.citation && ` (${section.citation})`}
         </dd>
+        {document.fiscalYear !== null && (
+          <>
+            <dt className="font-semibold">Fiscal year</dt>
+            <dd>
+              {document.fiscalYear} ({fiscalYearMonths(document.fiscalYear, record?.fiscalYearStartMonth ?? 1)})
+              {document.proposed && ": proposed budget, not yet adopted. Owners see it as “Proposed” until the adopted budget for this year is published."}
+            </dd>
+          </>
+        )}
+        {director && (
+          <>
+            <dt className="font-semibold">Director</dt>
+            <dd>
+              <Link href={`/associations/${associationId}/documents/directors/${director.id}`} prefetch={false}>
+                {director.directorName}
+              </Link>
+              {director.departure && `, no longer serving from ${formatCalendarDate(director.departure.leftOn)}`}
+            </dd>
+            <dt className="font-semibold">Certificate</dt>
+            <dd>{certificateKindLabel(document.certificateKind!)}</dd>
+          </>
+        )}
         {base && (
           <>
             <dt className="font-semibold">Amends</dt>
@@ -86,7 +111,7 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
             </dd>
           </>
         )}
-        <dt className="font-semibold">Document date</dt>
+        <dt className="font-semibold">{director ? "Completion date" : "Document date"}</dt>
         <dd>{formatCalendarDate(document.documentDate)}</dd>
         {document.expiresOn && (
           <>
@@ -142,7 +167,11 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
           Owner Area
         </h2>
         <OwnerAreaSummary document={document} timeZone={timeZone} />
-        {latestUnpublished && ownerArea.kind !== "removed" ? (
+        {ownerArea.kind === "director_left" || director?.departure ? (
+          <p className="mt-4 max-w-prose">
+            {director?.directorName} is no longer serving, so this certificate isn&apos;t posted. It stays here.
+          </p>
+        ) : latestUnpublished && ownerArea.kind !== "removed" ? (
           <div className="mt-6">
             <p className="mb-6 max-w-prose">
               {ownerArea.kind === "shown"
@@ -174,6 +203,31 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
           </section>
         )}
       </section>
+
+      {duty && (
+        <section aria-labelledby="duty-heading" className="mt-12 border-t border-border pt-8">
+          <h2 id="duty-heading" className="mb-2 text-2xl font-semibold">
+            Copies or notice to members
+          </h2>
+          <p className="mb-4 max-w-prose">
+            {duty.description} ({duty.citation}). Posting it in the Owner Area doesn&apos;t count: the copies or notice go
+            to each member.
+          </p>
+          {duty.done ? (
+            <p className="font-semibold">
+              Done on {formatCalendarDate(duty.done.doneOn)}, ticked by {duty.done.recordedByName}{" "}
+              {formatInstant(duty.done.recordedAt, timeZone)}.
+            </p>
+          ) : (
+            <>
+              <p className={duty.dueOn < today ? "mb-4 font-semibold text-problem" : "mb-4"}>
+                {duty.dueOn < today ? "Overdue: was due" : "Due"} {formatCalendarDate(duty.dueOn)}.
+              </p>
+              <TickDutyForm associationId={associationId} documentId={document.id} title={document.title} today={today} />
+            </>
+          )}
+        </section>
+      )}
 
       <section aria-labelledby="replace-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="replace-heading" className="mb-2 text-2xl font-semibold">
@@ -293,6 +347,14 @@ function OwnerAreaSummary({ document, timeZone }: { document: WorkspaceDocument;
       against each item of the (5)(g) checklist.
     </>
   );
+  if (ownerArea.kind === "director_left") {
+    return (
+      <>
+        <p className="font-semibold">Left the Owner Area: the director is no longer serving.</p>
+        <p className="mt-2 max-w-prose">{published} Owners no longer see it.</p>
+      </>
+    );
+  }
   if (ownerArea.kind === "removed") {
     return (
       <>
