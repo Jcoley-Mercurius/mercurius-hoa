@@ -2,40 +2,54 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { sectionInfo } from "@/lib/association-documents";
+import { hasExpiry, sectionInfo, takesAmendments } from "@/lib/association-documents";
 import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
-import { getAssociationDocument, type WorkspaceDocumentFile } from "@/server/association-documents/queries";
+import {
+  getAssociationDocumentDetail,
+  type WorkspaceDocument,
+  type WorkspaceDocumentFile,
+  type WorkspaceDocumentVersion,
+} from "@/server/association-documents/queries";
+import { isExpired } from "@/server/association-documents/section-status";
 import { getAssociationRecord } from "@/server/associations/queries";
+import { localDate } from "@/server/clock/calendar";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../session";
-import { PublishDocumentForm } from "../forms";
+import { AddAmendmentForm, PublishDocumentForm, RemoveFromOwnerAreaForm, ReplaceDocumentForm } from "../forms";
 
 type Props = {
   params: Promise<{ associationId: string; documentId: string }>;
-  searchParams: Promise<{ added?: string }>;
+  searchParams: Promise<{ added?: string; replaced?: string }>;
 };
 
 export const metadata: Metadata = { title: "Association document" };
 
 /**
- * One Association document: its section, date and files, the accessibility
- * warning on its posted copy if any (D-159), and either its Publish form, with
- * the (5)(g) checklist and the authorising director (D-088), or the record of
- * its Publish (D-010).
+ * One Association document: its section, date and files, an insurance policy's
+ * expiry, the accessibility warning on its posted copy if any (D-159), and where
+ * it stands in the Owner Area, with the Publish form, with the (5)(g) checklist
+ * and the authorising director (D-088), or Remove from Owner Area. Then Replace,
+ * Add amendment for a base document in a–c, and every earlier version with its
+ * publication and removal records (D-010, D-087).
  */
 export default async function AssociationDocumentPage({ params, searchParams }: Props) {
   const { associationId, documentId } = await params;
-  const { added } = await searchParams;
+  const { added, replaced } = await searchParams;
   await requireManagerOf(associationId);
-  const { database } = peopleServices();
-  const [document, record] = await Promise.all([
-    getAssociationDocument(database, associationId, documentId),
+  const { database, clock } = peopleServices();
+  const [detail, record] = await Promise.all([
+    getAssociationDocumentDetail(database, associationId, documentId),
     getAssociationRecord(database, associationId),
   ]);
-  if (!document) notFound();
+  if (!detail) notFound();
+  const { document, base, amendments } = detail;
   const timeZone = record?.timeZone ?? "America/New_York";
+  const today = localDate(clock.now(), timeZone);
   const section = sectionInfo(document.section);
+  const documentLink = (id: string) => `/associations/${associationId}/documents/${id}`;
   const fileLink = (file: WorkspaceDocumentFile) => `/associations/${associationId}/files/${file.id}`;
+  const { ownerArea } = document;
+  const latestUnpublished = document.publication === null;
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
@@ -45,9 +59,14 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
         </Link>
       </p>
       <h1 className="text-3xl font-semibold">{document.title}</h1>
-      {added && !document.publication && (
+      {added && latestUnpublished && (
         <p role="status" className="mt-4 font-semibold text-success">
           Document uploaded. It isn&apos;t in the Owner Area until you publish it below.
+        </p>
+      )}
+      {replaced && latestUnpublished && (
+        <p role="status" className="mt-4 font-semibold text-success">
+          Version {replaced} uploaded. Owners don&apos;t see it until you publish it below.
         </p>
       )}
 
@@ -57,8 +76,29 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
           {section.heading}
           {section.citation && ` (${section.citation})`}
         </dd>
+        {base && (
+          <>
+            <dt className="font-semibold">Amends</dt>
+            <dd>
+              <Link href={documentLink(base.id)} prefetch={false}>
+                {base.title}
+              </Link>
+            </dd>
+          </>
+        )}
         <dt className="font-semibold">Document date</dt>
         <dd>{formatCalendarDate(document.documentDate)}</dd>
+        {document.expiresOn && (
+          <>
+            <dt className="font-semibold">Expires</dt>
+            <dd className={isExpired(document.expiresOn, today) ? "font-semibold text-problem" : undefined}>
+              {formatCalendarDate(document.expiresOn)}
+              {isExpired(document.expiresOn, today) && ": expired. Replace it with the renewed policy."}
+            </dd>
+          </>
+        )}
+        <dt className="font-semibold">Version</dt>
+        <dd>{document.version}</dd>
         <dt className="font-semibold">Uploaded</dt>
         <dd>
           {formatInstant(document.addedAt, timeZone)} by {document.addedByName}
@@ -101,26 +141,197 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
         <h2 id="owner-area-heading" className="mb-4 text-2xl font-semibold">
           Owner Area
         </h2>
-        {document.publication ? (
-          <>
-            <p className="font-semibold">Published to the Owner Area.</p>
-            <p className="mt-2">
-              Published {formatInstant(document.publication.publishedAt, timeZone)} by {document.publication.publisherName},
-              authorised by {document.publication.authorisingDirector}, after confirming the posted copy against each item
-              of the (5)(g) checklist. Owners see the title, the document date, &ldquo;Posted&rdquo; with the date, and the
-              download; never who published or authorised it.
-            </p>
-          </>
-        ) : (
-          <>
+        <OwnerAreaSummary document={document} timeZone={timeZone} />
+        {latestUnpublished && ownerArea.kind !== "removed" ? (
+          <div className="mt-6">
             <p className="mb-6 max-w-prose">
-              Not published. Owners will see it under {section.heading}, with its title, its date, &ldquo;Posted&rdquo;
-              with today&apos;s date and a download of the posted copy.
+              {ownerArea.kind === "shown"
+                ? `Version ${document.version} isn't published. Owners still see version ${ownerArea.version} until you publish it; then they see only version ${document.version}, marked “Updated” with today's date.`
+                : `Not published. Owners will see it under ${section.heading}, with its title, its date, “Posted” with today's date and a download of the posted copy.`}
             </p>
             <PublishDocumentForm associationId={associationId} documentId={document.id} />
-          </>
+          </div>
+        ) : latestUnpublished ? (
+          <div className="mt-6">
+            <p className="mb-6 max-w-prose">
+              Version {document.version} isn&apos;t published. Publishing it puts the document back in the Owner Area,
+              marked &ldquo;Updated&rdquo;.
+            </p>
+            <PublishDocumentForm associationId={associationId} documentId={document.id} />
+          </div>
+        ) : ownerArea.kind === "removed" ? (
+          <p className="mt-4 max-w-prose">To post it again, replace it with a new version below and publish that.</p>
+        ) : null}
+        {ownerArea.kind === "shown" && (
+          <section aria-labelledby="remove-heading" className="mt-8">
+            <h3 id="remove-heading" className="mb-2 text-xl font-semibold">
+              Remove from the Owner Area
+            </h3>
+            <p className="mb-4 max-w-prose text-muted-foreground">
+              Owners stop seeing it. Nothing is deleted: the document and every version stay here, with your reason.
+            </p>
+            <RemoveFromOwnerAreaForm associationId={associationId} documentId={document.id} />
+          </section>
         )}
       </section>
+
+      <section aria-labelledby="replace-heading" className="mt-12 border-t border-border pt-8">
+        <h2 id="replace-heading" className="mb-2 text-2xl font-semibold">
+          Replace
+        </h2>
+        <p className="mb-6 max-w-prose text-muted-foreground">
+          Upload a new version: for a wrong file, a restated document, new rules or a renewed policy. Owners see only the
+          current version; every earlier one stays here.
+        </p>
+        <ReplaceDocumentForm
+          associationId={associationId}
+          documentId={document.id}
+          title={document.title}
+          policy={hasExpiry(document.section)}
+        />
+      </section>
+
+      {takesAmendments(document.section) && !base && (
+        <section aria-labelledby="amendments-heading" className="mt-12 border-t border-border pt-8">
+          <h2 id="amendments-heading" className="mb-4 text-2xl font-semibold">
+            Amendments
+          </h2>
+          {amendments.length === 0 ? (
+            <p className="text-muted-foreground">No amendments added.</p>
+          ) : (
+            <ul className="list-disc space-y-2 pl-6">
+              {amendments.map((amendment) => (
+                <li key={amendment.id}>
+                  <Link href={documentLink(amendment.id)} prefetch={false}>
+                    {amendment.title}
+                  </Link>
+                  , dated {formatCalendarDate(amendment.documentDate)}.{" "}
+                  {amendment.ownerArea.kind === "shown"
+                    ? "In the Owner Area."
+                    : amendment.ownerArea.kind === "removed"
+                      ? "Removed from the Owner Area."
+                      : "Not published."}
+                </li>
+              ))}
+            </ul>
+          )}
+          <h3 id="amendment-heading" className="mt-8 mb-2 text-xl font-semibold">
+            Add amendment
+          </h3>
+          <p className="mb-6 max-w-prose text-muted-foreground">
+            Each amendment is a document of its own, listed under {document.title} in date order. Owners see every one
+            that is published.
+          </p>
+          <AddAmendmentForm associationId={associationId} baseDocumentId={document.id} />
+        </section>
+      )}
+
+      {document.versions.length > 1 && (
+        <section aria-labelledby="versions-heading" className="mt-12 border-t border-border pt-8">
+          <h2 id="versions-heading" className="mb-2 text-2xl font-semibold">
+            Every version
+          </h2>
+          <p className="mb-4 max-w-prose text-muted-foreground">
+            Each is kept as an Official Record. Owners see only the current one.
+          </p>
+          <table className="w-full border-collapse text-left">
+            <caption className="sr-only">Every version of {document.title}, newest first</caption>
+            <thead>
+              <tr className="border-b-2 border-foreground/60">
+                <th scope="col" className="py-2 pr-4">
+                  Version
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  Uploaded
+                </th>
+                <th scope="col" className="py-2">
+                  Owner Area
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {document.versions.map((version) => (
+                <tr key={version.id} className="border-b border-border align-top">
+                  <th scope="row" className="py-2 pr-4 font-normal">
+                    <span className="font-semibold">Version {version.version}</span>: {version.title}, dated{" "}
+                    {formatCalendarDate(version.documentDate)}
+                    {version.expiresOn && `, expires ${formatCalendarDate(version.expiresOn)}`}.{" "}
+                    <a href={fileLink(version.postedCopy)}>Posted copy</a>
+                    {version.original && (
+                      <>
+                        {" "}
+                        and <a href={fileLink(version.original)}>original</a>
+                      </>
+                    )}
+                    .
+                  </th>
+                  <td className="py-2 pr-4">
+                    {formatInstant(version.addedAt, timeZone)} by {version.addedByName}
+                  </td>
+                  <td className="py-2">
+                    <VersionHistory version={version} timeZone={timeZone} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
     </main>
+  );
+}
+
+function OwnerAreaSummary({ document, timeZone }: { document: WorkspaceDocument; timeZone: string }) {
+  const { ownerArea } = document;
+  if (ownerArea.kind === "not_published") return null;
+  const version = document.versions.find((candidate) => candidate.version === ownerArea.version)!;
+  const publication = version.publication!;
+  const published = (
+    <>
+      Version {version.version} was published {formatInstant(publication.publishedAt, timeZone)} by{" "}
+      {publication.publisherName}, authorised by {publication.authorisingDirector}, after confirming the posted copy
+      against each item of the (5)(g) checklist.
+    </>
+  );
+  if (ownerArea.kind === "removed") {
+    return (
+      <>
+        <p className="font-semibold">Removed from the Owner Area.</p>
+        <p className="mt-2 max-w-prose">
+          {published} {ownerArea.removedByName} removed it {formatInstant(ownerArea.removedAt, timeZone)}:{" "}
+          &ldquo;{ownerArea.reason}&rdquo;. Owners no longer see it.
+        </p>
+      </>
+    );
+  }
+  return (
+    <>
+      <p className="font-semibold">
+        {ownerArea.updated
+          ? `In the Owner Area, marked “Updated”: version ${ownerArea.version}.`
+          : "Published to the Owner Area."}
+      </p>
+      <p className="mt-2 max-w-prose">
+        {published} Owners see the title, the document date, &ldquo;{ownerArea.updated ? "Updated" : "Posted"}&rdquo; with
+        the date and the download; never who published or authorised it.
+      </p>
+    </>
+  );
+}
+
+function VersionHistory({ version, timeZone }: { version: WorkspaceDocumentVersion; timeZone: string }) {
+  if (!version.publication) return <>Never published</>;
+  return (
+    <>
+      Published {formatInstant(version.publication.publishedAt, timeZone)} by {version.publication.publisherName},
+      authorised by {version.publication.authorisingDirector}.
+      {version.removal && (
+        <>
+          {" "}
+          Removed {formatInstant(version.removal.removedAt, timeZone)} by {version.removal.removedByName}: &ldquo;
+          {version.removal.reason}&rdquo;.
+        </>
+      )}
+    </>
   );
 }

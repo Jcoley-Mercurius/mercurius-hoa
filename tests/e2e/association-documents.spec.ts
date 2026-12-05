@@ -25,6 +25,12 @@ import { acceptAndEnrol, expect, expectAxeClean } from "./workspace";
  * section heading in statutory order, with "Not yet posted" or "None as of", the
  * document under its section and its download, and never the warning, the
  * publisher or the director. axe runs on the upload screens and the owner page.
+ *
+ * Ticket 18: the Manager adds an amendment under the declaration, replaces the
+ * declaration with a restated version and removes the amendment with a reason.
+ * The owner sees the amendment under its base, then only the current version,
+ * marked "Updated", then no amendment. axe runs on the document screen with its
+ * Replace, Add amendment, Remove and version history.
  */
 
 test.describe.configure({ timeout: 300_000 });
@@ -130,6 +136,97 @@ test("a Manager uploads and publishes an Association document, and a Parcel Owne
   expect(download.status).toBe(200);
   expect(download.contentType).toBe("application/pdf");
   expect(Buffer.from(download.bytes).equals(Buffer.from(SCANNED_MINUTES))).toBe(true);
+});
+
+test("a Manager keeps a document current: adds an amendment, replaces the document and removes the amendment", async ({
+  page,
+  browser,
+}, testInfo) => {
+  const { associationId, subdomain, manager, adaId } = await launchedAssociation(page);
+  const declarationPath = testInfo.outputPath("declaration.pdf");
+  const amendmentPath = testInfo.outputPath("amendment.pdf");
+  const restatedPath = testInfo.outputPath("restated.pdf");
+  await writeFile(declarationPath, fictionalPdf({ title: "Declaration", paragraphs: ["Article 1. Common areas."] }));
+  await writeFile(amendmentPath, fictionalPdf({ title: "First Amendment", paragraphs: ["Article 2 is amended."] }));
+  await writeFile(restatedPath, fictionalPdf({ title: "Restated Declaration", paragraphs: ["Article 1, as restated."] }));
+
+  const publishHere = async () => {
+    const publish = page.getByRole("form", { name: "Publish to the Owner Area" });
+    for (const box of await publish.getByRole("checkbox").all()) await box.check();
+    await publish.getByLabel("Authorising director").fill("Ruth Alvarez");
+    await publish.getByRole("button", { name: "Publish to the Owner Area" }).click();
+    await expect(publish).toHaveCount(0);
+  };
+
+  // ---- The declaration, uploaded and published ----
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Association documents" }).click();
+  const upload = page.getByRole("form", { name: "Upload a document" });
+  await upload.getByLabel("Section").selectOption({ label: "Declaration of covenants (§ 720.303(4)(b)1.c)" });
+  await upload.getByLabel("Title").fill("Declaration of Covenants");
+  await upload.getByLabel("Document date").fill("2004-04-02");
+  await upload.getByLabel("Posted copy").setInputFiles(declarationPath);
+  await upload.getByRole("button", { name: "Upload document" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Declaration of Covenants" })).toBeVisible();
+  const declarationUrl = page.url();
+  await publishHere();
+
+  // ---- Add amendment: its own document, under the declaration ----
+  const amend = page.getByRole("form", { name: "Add amendment" });
+  await amend.getByLabel("Title").fill("First Amendment to the Declaration");
+  await amend.getByLabel("Document date").fill("2009-11-05");
+  await amend.getByLabel("Posted copy").setInputFiles(amendmentPath);
+  await amend.getByRole("button", { name: "Add amendment" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "First Amendment to the Declaration" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Declaration of Covenants" }).last()).toBeVisible();
+  await publishHere();
+  const amendmentUrl = page.url();
+
+  // ---- Ada sees the amendment under the declaration ----
+  const owner = await signedInOwner(await (await browser.newContext()).newPage(), { associationId, subdomain, manager, adaId });
+  await owner.goto(address(subdomain, "/owner-area/documents"));
+  const declaration = owner.getByRole("region", { name: /^Declaration of covenants/ });
+  await expect(declaration.getByRole("list", { name: "Amendments" }).getByRole("link")).toHaveText([
+    "First Amendment to the Declaration",
+  ]);
+  await expect(declaration).toContainText("Dated April 2, 2004. Posted");
+
+  // ---- Replace: owners keep the current version until the new one is published ----
+  await page.goto(declarationUrl);
+  const replace = page.getByRole("form", { name: "Replace" });
+  await expect(replace.getByLabel("Title")).toHaveValue("Declaration of Covenants");
+  await replace.getByLabel("Title").fill("Amended and Restated Declaration of Covenants");
+  await replace.getByLabel("Document date").fill("2026-05-18");
+  await replace.getByLabel("Posted copy").setInputFiles(restatedPath);
+  await replace.getByRole("button", { name: "Upload new version" }).click();
+  await expect(page.getByRole("status").first()).toContainText("Version 2 uploaded");
+  await expect(page.getByText(/Owners still see version 1 until you publish it/)).toBeVisible();
+  await owner.reload();
+  await expect(declaration.getByRole("link", { name: "Declaration of Covenants", exact: true })).toBeVisible();
+  await publishHere();
+  await expect(page.getByText("In the Owner Area, marked “Updated”: version 2.")).toBeVisible();
+  await expect(page.getByRole("table", { name: /Every version of/ }).getByRole("row")).toHaveCount(3);
+  await expectAxeClean(page);
+
+  await owner.reload();
+  await expect(declaration.getByRole("link", { name: "Amended and Restated Declaration of Covenants" })).toBeVisible();
+  await expect(declaration.getByRole("link", { name: "Declaration of Covenants", exact: true })).toHaveCount(0);
+  await expect(declaration).toContainText("Dated May 18, 2026. Updated");
+
+  // ---- Remove the amendment from the Owner Area: a reason is required ----
+  await page.goto(amendmentUrl);
+  const remove = page.getByRole("form", { name: "Remove from the Owner Area" });
+  await remove.getByRole("button", { name: "Remove from the Owner Area" }).click();
+  await expect(remove.getByRole("alert")).toContainText("The reason for removing it is required.");
+  await expectAxeClean(page);
+  await remove.getByLabel("Reason").fill("Folded into the restated declaration.");
+  await remove.getByRole("button", { name: "Remove from the Owner Area" }).click();
+  await expect(page.getByText("Removed from the Owner Area.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/“Folded into the restated declaration\.”/)).toBeVisible();
+
+  await owner.reload();
+  await expect(declaration.getByRole("list", { name: "Amendments" })).toHaveCount(0);
+  await expect(owner.locator("body")).not.toContainText(/First Amendment|Folded into/);
+  await expectAxeClean(owner);
 });
 
 /** A launched Association with Ada on its Roster; its Manager, Sam Egret, is signed in on `page`. */

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { formatCalendarDate, formatInstant } from "@/lib/format";
-import { listAssociationDocuments } from "@/server/association-documents/queries";
+import { listAssociationDocuments, type WorkspaceDocument } from "@/server/association-documents/queries";
 import type { SectionStatus } from "@/server/association-documents/section-status";
 import { getAssociationRecord } from "@/server/associations/queries";
 import { peopleServices } from "@/server/people/runtime";
@@ -14,17 +14,19 @@ type Props = { params: Promise<{ associationId: string }> };
 export const metadata: Metadata = { title: "Association documents" };
 
 /**
- * Association documents (D-085, D-094): the section checklist, which never
- * blocks anything; the upload form; and every section with its documents, each
- * marked published or not and flagged when its posted copy failed the
- * accessibility check (D-159).
+ * Association documents (D-085, D-087, D-094): the section checklist, which
+ * never blocks anything; the upload form; and every section with its documents,
+ * amendments under their base document, each with where it stands in the Owner
+ * Area (published, updated, removed, or a newer version waiting), an insurance
+ * policy's expiry, and a flag when its posted copy failed the accessibility
+ * check (D-159).
  */
 export default async function AssociationDocumentsPage({ params }: Props) {
   const { associationId } = await params;
   await requireManagerOf(associationId);
-  const { database } = peopleServices();
+  const { database, clock } = peopleServices();
   const [{ sections, checklist }, record] = await Promise.all([
-    listAssociationDocuments(database, associationId),
+    listAssociationDocuments(database, associationId, clock.now()),
     getAssociationRecord(database, associationId),
   ]);
   const timeZone = record?.timeZone ?? "America/New_York";
@@ -115,20 +117,21 @@ export default async function AssociationDocumentsPage({ params }: Props) {
                   <tbody>
                     {documents.map((document) => (
                       <tr key={document.id} className="border-b border-border align-top">
-                        <th scope="row" className="py-2 pr-4 font-normal">
+                        <th scope="row" className={document.amendsDocumentId ? "py-2 pr-4 pl-6 font-normal" : "py-2 pr-4 font-normal"}>
+                          {document.amendsDocumentId && <span className="block text-sm text-muted-foreground">Amendment</span>}
                           <Link href={`/associations/${associationId}/documents/${document.id}`} prefetch={false}>
                             {document.title}
                           </Link>
+                          {document.version > 1 && <span className="text-muted-foreground"> (version {document.version})</span>}
+                          {document.expiresOn && (
+                            <span className="block text-sm">Expires {formatCalendarDate(document.expiresOn)}</span>
+                          )}
                           {document.accessibilityWarning && (
                             <span className="block text-sm font-semibold text-problem">Accessibility warning</span>
                           )}
                         </th>
                         <td className="py-2 pr-4">{formatCalendarDate(document.documentDate)}</td>
-                        <td className="py-2">
-                          {document.publication
-                            ? `Published ${formatInstant(document.publication.publishedAt, timeZone)}`
-                            : "Not published"}
-                        </td>
+                        <td className="py-2">{describeOwnerArea(document, timeZone)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -143,6 +146,23 @@ export default async function AssociationDocumentsPage({ params }: Props) {
       </section>
     </main>
   );
+}
+
+/** Where a document stands in the Owner Area, and whether a newer version waits to be published. */
+function describeOwnerArea(document: WorkspaceDocument, timeZone: string): string {
+  const { ownerArea } = document;
+  const waiting = document.publication === null && ownerArea.kind !== "not_published";
+  const shown = (() => {
+    switch (ownerArea.kind) {
+      case "not_published":
+        return "Not published";
+      case "shown":
+        return `${ownerArea.updated ? "Updated" : "Published"} ${formatInstant(ownerArea.publishedAt, timeZone)}`;
+      case "removed":
+        return `Removed ${formatInstant(ownerArea.removedAt, timeZone)}`;
+    }
+  })();
+  return waiting ? `${shown}. Version ${document.version} not published.` : shown;
 }
 
 function describeStatus(status: SectionStatus): string {

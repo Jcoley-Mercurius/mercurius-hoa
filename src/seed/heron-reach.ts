@@ -18,7 +18,13 @@ import type { Database } from "@/server/db/database";
 import { createFileStore, type FileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
 import { REDACTION_CHECKLIST } from "@/lib/association-documents";
-import { addAssociationDocument, confirmNoneAsOf, publishToOwnerArea } from "@/server/association-documents/commands";
+import {
+  addAmendment,
+  addAssociationDocument,
+  confirmNoneAsOf,
+  publishToOwnerArea,
+  replaceAssociationDocument,
+} from "@/server/association-documents/commands";
 import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/server/bid-requests/bids";
 import { addCandidate, openBidRequest } from "@/server/bid-requests/commands";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
@@ -43,6 +49,7 @@ import {
   HERON_REACH_DOCUMENTS,
   HERON_REACH_DOCUMENTS_UPLOADED,
   HERON_REACH_NONE_SECTIONS,
+  HERON_REACH_RULES_REPLACED,
   seedDocumentPdf,
   type SeedDocument,
 } from "./heron-reach-documents";
@@ -125,6 +132,8 @@ export const HERON_REACH_TIMELINE = {
   firstOwnerLogin: -89,
   /** Dana posts the clubhouse rental form under Other documents. */
   clubhouseFormPosted: -42,
+  /** The same day, Dana replaces the rules posted at launch with the revised rules adopted at R−200 (D-087). */
+  rulesReplaced: HERON_REACH_RULES_REPLACED,
   pastBoardMeetingPublished: -40,
   pastBoardMeetingCorrected: -38,
   pastBoardMeeting: -35,
@@ -366,7 +375,14 @@ export async function seedHeronReach({
   // Association documents (D-154): the founding documents, rules and insurance
   // policies uploaded before launch, with j and k confirmed as none.
   const calendarDay = (days: number) => localDate(relativeToR(resetMoment, days), HERON_REACH_TIME_ZONE);
-  const uploadDocument = (document: SeedDocument) => addSeedDocument(run, files, associationId, document, calendarDay);
+  // Each document's id by its title, so an amendment can be filed under its base.
+  const documentIds = new Map<string, string>();
+  const uploadDocument = async (document: SeedDocument) => {
+    const baseDocumentId = document.amends === undefined ? undefined : documentIds.get(document.amends);
+    const documentId = await addSeedDocument(run, files, associationId, document, calendarDay, baseDocumentId);
+    documentIds.set(document.title, documentId);
+    return documentId;
+  };
   at(HERON_REACH_TIMELINE.documentsUploaded);
   const foundingDocuments = HERON_REACH_DOCUMENTS.filter((document) => document.posted === HERON_REACH_TIMELINE.launched);
   const foundingIds: string[] = [];
@@ -417,6 +433,16 @@ export async function seedHeronReach({
     }
   };
   await postedLater(HERON_REACH_TIMELINE.clubhouseFormPosted);
+
+  // The rules posted at launch were the old ones: Dana replaces them with the
+  // revised rules the Board adopted at R−200, and owners see them "Updated".
+  at(HERON_REACH_TIMELINE.rulesReplaced);
+  for (const document of HERON_REACH_DOCUMENTS) {
+    if (document.replacement?.replaced !== HERON_REACH_TIMELINE.rulesReplaced) continue;
+    const documentId = documentIds.get(document.title)!;
+    await replaceSeedDocument(run, files, associationId, documentId, document, calendarDay);
+    await publishSeedDocument(run, associationId, documentId);
+  }
 
   // The past Board Meeting, published on time, then corrected for a room change,
   // still on time (D-155): "Corrected" and the earlier version show.
@@ -597,24 +623,58 @@ async function heronReachOwnerLogins(database: Database, associationId: string) 
   ];
 }
 
-/** Dana uploads a seed document, its posted copy a watermarked fictional PDF with no separate original. */
+/**
+ * Dana uploads a seed document, its posted copy a watermarked fictional PDF with
+ * no separate original: an amendment under its base document, any other
+ * document into its section, a policy with its expiry date.
+ */
 async function addSeedDocument(
   run: ReturnType<typeof createCommandRunner>,
   files: FileStore,
   associationId: string,
   document: SeedDocument,
   calendarDay: (days: number) => string,
+  baseDocumentId: string | undefined,
 ): Promise<string> {
   const upload = await files.beginUpload(associationId);
   await putUpload(upload.url, seedDocumentPdf(document), "application/pdf");
-  const { documentId } = await run(addAssociationDocument, DANA_WHITFIELD, {
+  const version = {
     associationId,
-    section: document.section,
     title: document.title,
     documentDate: typeof document.date === "number" ? calendarDay(document.date) : document.date,
     postedCopy: { uploadId: upload.uploadId, fileName: `${document.title}.pdf` },
+  };
+  if (document.amends !== undefined) {
+    if (!baseDocumentId) throw new Error(`“${document.title}” amends “${document.amends}”, which isn't uploaded first.`);
+    return (await run(addAmendment, DANA_WHITFIELD, { ...version, baseDocumentId })).documentId;
+  }
+  const { documentId } = await run(addAssociationDocument, DANA_WHITFIELD, {
+    ...version,
+    section: document.section,
+    expiresOn: document.expires === undefined ? null : calendarDay(document.expires),
   });
   return documentId;
+}
+
+/** Dana replaces a seed document with its later version (D-087). */
+async function replaceSeedDocument(
+  run: ReturnType<typeof createCommandRunner>,
+  files: FileStore,
+  associationId: string,
+  documentId: string,
+  document: SeedDocument,
+  calendarDay: (days: number) => string,
+) {
+  const replacement = document.replacement!;
+  const upload = await files.beginUpload(associationId);
+  await putUpload(upload.url, seedDocumentPdf({ title: document.title, paragraphs: replacement.paragraphs }), "application/pdf");
+  await run(replaceAssociationDocument, DANA_WHITFIELD, {
+    associationId,
+    documentId,
+    title: document.title,
+    documentDate: calendarDay(replacement.date),
+    postedCopy: { uploadId: upload.uploadId, fileName: `${document.title}.pdf` },
+  });
 }
 
 /** Dana publishes a seed document after the (5)(g) confirmation, authorised by Marjorie Keane. */

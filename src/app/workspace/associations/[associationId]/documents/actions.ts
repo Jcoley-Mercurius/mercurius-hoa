@@ -5,7 +5,14 @@ import { redirect } from "next/navigation";
 
 import type { UploadSection } from "@/lib/association-documents";
 import { formatCalendarDate } from "@/lib/format";
-import { addAssociationDocument, confirmNoneAsOf, publishToOwnerArea } from "@/server/association-documents/commands";
+import {
+  addAmendment,
+  addAssociationDocument,
+  confirmNoneAsOf,
+  publishToOwnerArea,
+  removeFromOwnerArea,
+  replaceAssociationDocument,
+} from "@/server/association-documents/commands";
 import { getFileStore } from "@/server/files/runtime";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../session";
@@ -19,28 +26,100 @@ export async function beginDocumentUploadAction(associationId: string): Promise<
   return getFileStore().beginUpload(associationId);
 }
 
+/** A version's title, date, expiry and files, as the upload, Replace and Add amendment forms send them. */
+function versionInput(form: FormData) {
+  return {
+    title: text(form, "title"),
+    documentDate: text(form, "documentDate"),
+    expiresOn: text(form, "expiresOn") || null,
+    postedCopy: { uploadId: text(form, "postedUploadId"), fileName: text(form, "postedUploadIdName") },
+    original: text(form, "originalUploadId")
+      ? { uploadId: text(form, "originalUploadId"), fileName: text(form, "originalUploadIdName") }
+      : null,
+  };
+}
+
+/** What was typed, to put back after a problem. A file is chosen again. */
+function typedWithoutFiles(form: FormData): Record<string, string> {
+  const values = typedValues(form);
+  for (const field of ["postedUploadId", "postedUploadIdName", "originalUploadId", "originalUploadIdName"]) delete values[field];
+  return values;
+}
+
 /** Uploads a document into its section, then opens it, ready to Publish. */
 export async function addDocumentAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
   const actor = await managerActor(associationId);
-  // A file is chosen again after a problem.
-  const values = typedValues(form);
-  for (const field of ["postedUploadId", "postedUploadIdName", "originalUploadId", "originalUploadIdName"]) delete values[field];
-
   let documentId = "";
   const refused = await attempt(async () => {
     ({ documentId } = await peopleServices().run(addAssociationDocument, actor, {
       associationId,
       section: text(form, "section") as UploadSection,
-      title: text(form, "title"),
-      documentDate: text(form, "documentDate"),
-      postedCopy: { uploadId: text(form, "postedUploadId"), fileName: text(form, "postedUploadIdName") },
-      original: text(form, "originalUploadId")
-        ? { uploadId: text(form, "originalUploadId"), fileName: text(form, "originalUploadIdName") }
-        : null,
+      ...versionInput(form),
     }));
-  }, values);
+  }, typedWithoutFiles(form));
   if (refused) return refused;
   redirect(`/associations/${associationId}/documents/${documentId}?added=1`);
+}
+
+/** Files an amendment under its base document, then opens it, ready to Publish (D-087). */
+export async function addAmendmentAction(
+  associationId: string,
+  baseDocumentId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let documentId = "";
+  const refused = await attempt(async () => {
+    const { title, documentDate, postedCopy, original } = versionInput(form);
+    ({ documentId } = await peopleServices().run(addAmendment, actor, {
+      associationId,
+      baseDocumentId,
+      title,
+      documentDate,
+      postedCopy,
+      original,
+    }));
+  }, typedWithoutFiles(form));
+  if (refused) return refused;
+  redirect(`/associations/${associationId}/documents/${documentId}?added=1`);
+}
+
+/** Uploads a new version of a document; owners keep seeing the one before until it is Published (D-087). */
+export async function replaceDocumentAction(
+  associationId: string,
+  documentId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let version = 0;
+  const refused = await attempt(async () => {
+    ({ version } = await peopleServices().run(replaceAssociationDocument, actor, {
+      associationId,
+      documentId,
+      ...versionInput(form),
+    }));
+  }, typedWithoutFiles(form));
+  if (refused) return refused;
+  redirect(`/associations/${associationId}/documents/${documentId}?replaced=${version}`);
+}
+
+/** Takes a document out of the Owner Area, with a reason. It stays in the Workspace (D-087). */
+export async function removeDocumentAction(
+  associationId: string,
+  documentId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () => peopleServices().run(removeFromOwnerArea, actor, { associationId, documentId, reason: text(form, "reason") }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Removed from the Owner Area. It stays here, with every version." };
 }
 
 /** Publishes a document to the Owner Area after the (5)(g) confirmation, with the authorising director. */

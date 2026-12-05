@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  hasExpiry,
   isUploadSection,
   REDACTION_CHECKLIST,
   sectionInfo,
+  takesAmendments,
   type UploadSection,
 } from "@/lib/association-documents";
 import { siteStatus } from "@/server/associations/site-status";
@@ -14,10 +16,10 @@ import { ANY_FILE_TYPES, MAX_FILE_BYTES } from "@/server/files/file-types";
 import { FileRefused, type StoredFile } from "@/server/files/file-store";
 import { checkPdfAccessibility, type PdfAccessibility } from "@/server/files/pdf-accessibility";
 import { isNeverPublished, neverPublishedRefusal, type NeverPublishedRecord } from "@/server/owner-area/never-published";
-import { postedDocumentCounts } from "./queries";
+import { postedDocumentCounts, postedDocuments } from "./queries";
 
 /**
- * Association documents (D-085, D-088, D-092, D-094, D-100, D-159).
+ * Association documents (D-085, D-087, D-088, D-092, D-094, D-100, D-159).
  *
  * - The Manager uploads a document into exactly one section, with its title and
  *   its own date (effective, adopted or recorded). It carries a posted copy, a
@@ -33,6 +35,14 @@ import { postedDocumentCounts } from "./queries";
  * - The records D-092 and D-144 name are refused by name, with no override.
  * - For the rules, j and k, the Manager may confirm "None as of <today>" while
  *   nothing is posted there.
+ * - An insurance policy records the date it expires; nothing else does (D-094).
+ * - Keeping the set current (D-087): Add amendment files an amendment as its own
+ *   document under a base document in a–c. Replace adds a new version, which is
+ *   Published like any other; until then owners keep seeing the version before,
+ *   and after it they see only the new one, "Updated". Every version stays in
+ *   the Workspace. Remove from Owner Area records a reason against the version
+ *   owners were seeing; nothing is deleted, and that version is never shown
+ *   again.
  */
 
 /** A file for a document: an upload, with the name the browser gave it. */
@@ -41,75 +51,128 @@ export interface DocumentUpload {
   fileName?: string | null;
 }
 
+/** What every version of a document carries: its title, its own date and its files. */
+interface VersionInput {
+  title: string;
+  /** The document's own date, YYYY-MM-DD. */
+  documentDate: string;
+  /** What owners will download: a PDF. */
+  postedCopy: DocumentUpload;
+  /** The original, when the posted copy was redacted from it: any file type, Workspace only. */
+  original?: DocumentUpload | null;
+}
+
+/** An insurance policy's version also records when it expires (D-094). */
+interface PolicyVersionInput extends VersionInput {
+  /** Insurance policies only, and required for them: the last day the policy covers, YYYY-MM-DD. */
+  expiresOn?: string | null;
+}
+
 export const addAssociationDocument = defineCommand<
-  {
-    associationId: string;
-    section: UploadSection;
-    title: string;
-    /** The document's own date, YYYY-MM-DD. */
-    documentDate: string;
-    /** What owners will download: a PDF. */
-    postedCopy: DocumentUpload;
-    /** The original, when the posted copy was redacted from it: any file type, Workspace only. */
-    original?: DocumentUpload | null;
-  },
+  { associationId: string; section: UploadSection } & PolicyVersionInput,
   { documentId: string; documentVersionId: string; accessibility: PdfAccessibility }
 >({
   name: "association_document.add",
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute(context, input) {
-    const { tx, now, actor, associationId } = context;
+    const { tx, now, associationId } = context;
     if (!isUploadSection(input.section)) throw new CommandRefused(this.name, "Choose the section the document belongs in.");
-    const title = requiredText(this.name, "The document's title", input.title);
-    if (!isCalendarDate(input.documentDate)) {
-      throw new CommandRefused(this.name, "Enter the document's date: when it took effect, was adopted or was recorded.");
-    }
-    if (!input.postedCopy.uploadId) throw new CommandRefused(this.name, "Choose the posted copy: a PDF.");
-
-    let accessibility: PdfAccessibility = { hasTextLayer: false, tagged: false };
-    const postedFile = await keepFile(this.name, context, "The posted copy", input.postedCopy, {
-      types: ["pdf"],
-      inspect: (bytes) => (accessibility = checkPdfAccessibility(bytes)),
-    });
-    const originalFile = input.original?.uploadId
-      ? await keepFile(this.name, context, "The original", input.original, { types: ANY_FILE_TYPES })
-      : null;
+    const fields = versionFields(this.name, input.section, input);
+    const kept = await keepVersionFiles(this.name, context, input);
 
     const documentId = randomUUID();
-    const documentVersionId = randomUUID();
     await tx.insertInto("associationDocument").values({ id: documentId, associationId, section: input.section, createdAt: now }).execute();
-    await tx
-      .insertInto("associationDocumentVersion")
-      .values({
-        id: documentVersionId,
-        associationId,
-        documentId,
-        version: 1,
-        title,
-        documentDate: input.documentDate,
-        postedFileId: postedFile.id,
-        originalFileId: originalFile?.id ?? null,
-        postedHasTextLayer: accessibility.hasTextLayer,
-        postedIsTagged: accessibility.tagged,
-        addedAt: now,
-        addedById: actor.id,
-        addedByName: actor.name,
-      })
-      .execute();
+    const documentVersionId = await insertVersion(context, documentId, 1, fields, kept);
 
     return {
-      output: { documentId, documentVersionId, accessibility },
+      output: { documentId, documentVersionId, accessibility: kept.accessibility },
+      audit: { documentId, documentVersionId, section: input.section, ...versionAudit(fields, kept) },
+    };
+  },
+});
+
+export const addAmendment = defineCommand<
+  { associationId: string; baseDocumentId: string } & VersionInput,
+  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility }
+>({
+  name: "association_document.add_amendment",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const { tx, now, associationId } = context;
+    const base = await tx
+      .selectFrom("associationDocument")
+      .innerJoin("associationDocumentVersion", "associationDocumentVersion.documentId", "associationDocument.id")
+      .select(["associationDocument.section", "associationDocument.amendsDocumentId", "associationDocumentVersion.title"])
+      .where("associationDocument.id", "=", input.baseDocumentId)
+      .orderBy("associationDocumentVersion.version", "desc")
+      .limit(1)
+      .executeTakeFirst();
+    if (!base) throw new CommandRefused(this.name, "There is no such document.");
+    if (!takesAmendments(base.section)) {
+      throw new CommandRefused(this.name, "Only the articles, bylaws and declaration take amendments.");
+    }
+    if (base.amendsDocumentId !== null) {
+      throw new CommandRefused(this.name, "Add an amendment to its base document, not to another amendment.");
+    }
+    const fields = versionFields(this.name, base.section, input);
+    const kept = await keepVersionFiles(this.name, context, input);
+
+    const documentId = randomUUID();
+    await tx
+      .insertInto("associationDocument")
+      .values({ id: documentId, associationId, section: base.section, amendsDocumentId: input.baseDocumentId, createdAt: now })
+      .execute();
+    const documentVersionId = await insertVersion(context, documentId, 1, fields, kept);
+
+    return {
+      output: { documentId, documentVersionId, accessibility: kept.accessibility },
       audit: {
         documentId,
         documentVersionId,
-        section: input.section,
-        title,
-        documentDate: input.documentDate,
-        postedCopy: fileAudit(postedFile),
-        original: originalFile ? fileAudit(originalFile) : undefined,
-        postedHasTextLayer: accessibility.hasTextLayer,
-        postedIsTagged: accessibility.tagged,
+        section: base.section,
+        baseDocumentId: input.baseDocumentId,
+        baseTitle: base.title,
+        ...versionAudit(fields, kept),
+      },
+    };
+  },
+});
+
+export const replaceAssociationDocument = defineCommand<
+  { associationId: string; documentId: string } & PolicyVersionInput,
+  { documentVersionId: string; version: number; accessibility: PdfAccessibility }
+>({
+  name: "association_document.replace",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const { tx } = context;
+    const latest = await tx
+      .selectFrom("associationDocument")
+      .innerJoin("associationDocumentVersion", "associationDocumentVersion.documentId", "associationDocument.id")
+      .select(["associationDocument.section", "associationDocumentVersion.version", "associationDocumentVersion.title"])
+      .where("associationDocument.id", "=", input.documentId)
+      .orderBy("associationDocumentVersion.version", "desc")
+      .limit(1)
+      .executeTakeFirst();
+    if (!latest) throw new CommandRefused(this.name, "There is no such document.");
+    const fields = versionFields(this.name, latest.section, input);
+    const kept = await keepVersionFiles(this.name, context, input);
+
+    const version = latest.version + 1;
+    const documentVersionId = await insertVersion(context, input.documentId, version, fields, kept);
+
+    return {
+      output: { documentVersionId, version, accessibility: kept.accessibility },
+      audit: {
+        documentId: input.documentId,
+        documentVersionId,
+        version,
+        section: latest.section,
+        replacedTitle: latest.title,
+        ...versionAudit(fields, kept),
       },
     };
   },
@@ -144,18 +207,30 @@ export const publishToOwnerArea = defineCommand<
         "associationDocumentPublication.documentVersionId",
         "associationDocumentVersion.id",
       )
+      .leftJoin(
+        "associationDocumentRemoval",
+        "associationDocumentRemoval.documentVersionId",
+        "associationDocumentVersion.id",
+      )
       .select([
         "associationDocumentVersion.id",
         "associationDocumentVersion.version",
         "associationDocumentVersion.title",
         "associationDocument.section",
         "associationDocumentPublication.publishedAt",
+        "associationDocumentRemoval.removedAt",
       ])
       .where("associationDocumentVersion.documentId", "=", record.documentId)
       .orderBy("associationDocumentVersion.version", "desc")
       .execute();
     const [latest] = versions;
     if (!latest) throw new CommandRefused(this.name, "There is no such document.");
+    if (latest.removedAt) {
+      throw new CommandRefused(
+        this.name,
+        `This version of “${latest.title}” was removed from the Owner Area. To post the document again, replace it with a new version and publish that.`,
+      );
+    }
     if (latest.publishedAt) throw new CommandRefused(this.name, `“${latest.title}” is already published to the Owner Area.`);
 
     const status = await siteStatus(tx, associationId);
@@ -197,6 +272,44 @@ export const publishToOwnerArea = defineCommand<
         title: latest.title,
         authorisingDirector,
         redactionConfirmed: [...REDACTION_CHECKLIST],
+      },
+    };
+  },
+});
+
+export const removeFromOwnerArea = defineCommand<
+  { associationId: string; documentId: string; reason: string },
+  { documentVersionId: string; version: number }
+>({
+  name: "owner_area.remove",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId }, input) {
+    const shown = (await postedDocuments(tx)).find((document) => document.documentId === input.documentId);
+    if (!shown) throw new CommandRefused(this.name, "That document isn't in the Owner Area.");
+    const reason = requiredText(this.name, "The reason for removing it", input.reason);
+
+    await tx
+      .insertInto("associationDocumentRemoval")
+      .values({
+        documentVersionId: shown.versionId,
+        associationId,
+        documentId: input.documentId,
+        removedAt: now,
+        removedById: actor.id,
+        removedByName: actor.name,
+        reason,
+      })
+      .execute();
+    return {
+      output: { documentVersionId: shown.versionId, version: shown.version },
+      audit: {
+        documentId: input.documentId,
+        documentVersionId: shown.versionId,
+        version: shown.version,
+        section: shown.section,
+        title: shown.title,
+        reason,
       },
     };
   },
@@ -247,6 +360,91 @@ export const confirmNoneAsOf = defineCommand<
     return { output: { noneAsOf }, audit: { section: input.section, noneAsOf } };
   },
 });
+
+/** A version's checked fields: its title, its own date and, for an insurance policy, its expiry. */
+interface VersionFields {
+  title: string;
+  documentDate: string;
+  expiresOn: string | null;
+}
+
+function versionFields(command: string, section: UploadSection, input: PolicyVersionInput): VersionFields {
+  const title = requiredText(command, "The document's title", input.title);
+  if (!isCalendarDate(input.documentDate)) {
+    throw new CommandRefused(command, "Enter the document's date: when it took effect, was adopted or was recorded.");
+  }
+  const expiresOn = input.expiresOn?.trim() || null;
+  if (!hasExpiry(section)) {
+    if (expiresOn) throw new CommandRefused(command, "Only an insurance policy has an expiry date.");
+  } else if (!expiresOn || !isCalendarDate(expiresOn)) {
+    throw new CommandRefused(command, "Enter the date the policy expires: the last day it covers.");
+  } else if (expiresOn < input.documentDate) {
+    throw new CommandRefused(command, "The policy can't expire before its document date.");
+  }
+  if (!input.postedCopy.uploadId) throw new CommandRefused(command, "Choose the posted copy: a PDF.");
+  return { title, documentDate: input.documentDate, expiresOn };
+}
+
+interface KeptFiles {
+  postedFile: StoredFile;
+  originalFile: StoredFile | null;
+  accessibility: PdfAccessibility;
+}
+
+/** Keeps the posted copy, checked for a text layer and tags (D-159), and the original if there is one. */
+async function keepVersionFiles(command: string, context: CommandContext, input: VersionInput): Promise<KeptFiles> {
+  let accessibility: PdfAccessibility = { hasTextLayer: false, tagged: false };
+  const postedFile = await keepFile(command, context, "The posted copy", input.postedCopy, {
+    types: ["pdf"],
+    inspect: (bytes) => (accessibility = checkPdfAccessibility(bytes)),
+  });
+  const originalFile = input.original?.uploadId
+    ? await keepFile(command, context, "The original", input.original, { types: ANY_FILE_TYPES })
+    : null;
+  return { postedFile, originalFile, accessibility };
+}
+
+async function insertVersion(
+  { tx, now, actor, associationId }: CommandContext,
+  documentId: string,
+  version: number,
+  fields: VersionFields,
+  { postedFile, originalFile, accessibility }: KeptFiles,
+): Promise<string> {
+  const id = randomUUID();
+  await tx
+    .insertInto("associationDocumentVersion")
+    .values({
+      id,
+      associationId,
+      documentId,
+      version,
+      title: fields.title,
+      documentDate: fields.documentDate,
+      expiresOn: fields.expiresOn,
+      postedFileId: postedFile.id,
+      originalFileId: originalFile?.id ?? null,
+      postedHasTextLayer: accessibility.hasTextLayer,
+      postedIsTagged: accessibility.tagged,
+      addedAt: now,
+      addedById: actor.id,
+      addedByName: actor.name,
+    })
+    .execute();
+  return id;
+}
+
+function versionAudit(fields: VersionFields, { postedFile, originalFile, accessibility }: KeptFiles) {
+  return {
+    title: fields.title,
+    documentDate: fields.documentDate,
+    expiresOn: fields.expiresOn ?? undefined,
+    postedCopy: fileAudit(postedFile),
+    original: originalFile ? fileAudit(originalFile) : undefined,
+    postedHasTextLayer: accessibility.hasTextLayer,
+    postedIsTagged: accessibility.tagged,
+  };
+}
 
 async function keepFile(
   command: string,
