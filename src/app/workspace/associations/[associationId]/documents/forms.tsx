@@ -14,9 +14,12 @@ import {
 } from "@/components/form";
 import {
   CERTIFICATE_KINDS,
+  hasExpiry,
   hasFiscalYear,
   isDirectorCertifications,
   REDACTION_CHECKLIST,
+  sectionInfo,
+  takesAmendments,
   UPLOAD_SECTIONS,
   type CertificateKind,
   type UploadSection,
@@ -34,11 +37,14 @@ import {
   beginDocumentUploadAction,
   confirmNoneAction,
   directorLeftAction,
+  publishBatchAction,
   publishDocumentAction,
   removeDocumentAction,
   replaceDocumentAction,
   saveRetentionDraftAction,
+  sortUnsortedAction,
   tickDutyAction,
+  uploadSeveralAction,
 } from "./actions";
 
 /**
@@ -106,6 +112,7 @@ function VersionFields({
   dateLabel = "Document date",
   dateHint = "When the document took effect, was adopted or was recorded. Owners see it.",
   controlledTitle,
+  sortedFile,
 }: {
   state: FormState;
   title?: string;
@@ -118,6 +125,8 @@ function VersionFields({
   dateHint?: string;
   /** A title that follows another choice until it is typed in: controlled by the form. */
   controlledTitle?: { value: string; onChange: (value: string) => void };
+  /** Sorting an Unsorted file (D-141): the file is the posted copy, unless a redacted one is chosen. */
+  sortedFile?: { isPdf: boolean };
 }) {
   return (
     <>
@@ -160,20 +169,37 @@ function VersionFields({
           required={expiry === "policy"}
         />
       )}
-      <Field
-        label="Posted copy"
-        hint={`A PDF of at most ${MEGABYTES} MB: what owners will download. If the document holds anything on the (5)(g) list, redact it in this copy first; the app never redacts.`}
-        name="postedFile"
-        type="file"
-        accept="application/pdf"
-        required
-      />
-      <Field
-        label="Original (optional)"
-        hint={`Only if the posted copy was redacted: the unredacted original, any file type, at most ${MEGABYTES} MB. It stays in the Workspace and is never posted.`}
-        name="originalFile"
-        type="file"
-      />
+      {sortedFile ? (
+        <Field
+          label={sortedFile.isPdf ? "Redacted posted copy (optional)" : "Posted copy"}
+          hint={
+            sortedFile.isPdf
+              ? `Only if this file holds anything on the (5)(g) list: a redacted PDF of at most ${MEGABYTES} MB, posted in its place. This file then stays in the Workspace as the original. The app never redacts.`
+              : `This file isn't a PDF, so choose a PDF of it, at most ${MEGABYTES} MB: what owners will download. Redact anything on the (5)(g) list in it first. This file stays in the Workspace as the original.`
+          }
+          name="postedFile"
+          type="file"
+          accept="application/pdf"
+          required={!sortedFile.isPdf}
+        />
+      ) : (
+        <>
+          <Field
+            label="Posted copy"
+            hint={`A PDF of at most ${MEGABYTES} MB: what owners will download. If the document holds anything on the (5)(g) list, redact it in this copy first; the app never redacts.`}
+            name="postedFile"
+            type="file"
+            accept="application/pdf"
+            required
+          />
+          <Field
+            label="Original (optional)"
+            hint={`Only if the posted copy was redacted: the unredacted original, any file type, at most ${MEGABYTES} MB. It stays in the Workspace and is never posted.`}
+            name="originalFile"
+            type="file"
+          />
+        </>
+      )}
     </>
   );
 }
@@ -338,45 +364,59 @@ export function RemoveFromOwnerAreaForm({ associationId, documentId }: { associa
   );
 }
 
+/** The (5)(g) checklist (D-088), ticked again after a problem. One confirmation covers whatever the form publishes. */
+function RedactionChecklist({ state, batch = false }: { state: FormState; batch?: boolean }) {
+  const ticked = new Set(typed(state, "redactionConfirmed", null).split("\n"));
+  return (
+    <fieldset className="mb-6" aria-describedby="redaction-hint">
+      <legend className="text-lg font-semibold">The (5)(g) checklist</legend>
+      <p id="redaction-hint" className="mt-1 max-w-prose text-muted-foreground">
+        Owners may not see these records (§ 720.303(5)(g)), so they must not be posted (§ 720.303(4)(b)4). Tick each one
+        when you have checked {batch ? "the posted copy of every ticked document" : "the posted copy"} and it contains
+        none of it, or it is redacted. Your confirmation is recorded with the Publish
+        {batch ? " of each document" : ""}.
+      </p>
+      <ul className="mt-3 space-y-2">
+        {REDACTION_CHECKLIST.map((item) => (
+          <li key={item}>
+            <label className="flex items-start gap-3">
+              <input
+                type="checkbox"
+                name="redactionConfirmed"
+                value={item}
+                defaultChecked={ticked.has(item)}
+                className="mt-1 size-6 shrink-0 accent-primary"
+              />
+              <span>{item}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+    </fieldset>
+  );
+}
+
+function AuthorisingDirectorField({ state }: { state: FormState }) {
+  return (
+    <Field
+      label="Authorising director"
+      hint="The director who authorised publishing, typed as they sign. It is recorded with the Publish and never shown to owners."
+      name="authorisingDirector"
+      autoComplete="off"
+      defaultValue={typed(state, "authorisingDirector", null)}
+      required
+    />
+  );
+}
+
 export function PublishDocumentForm({ associationId, documentId }: { associationId: string; documentId: string }) {
   const [state, action] = useRoundedAction(publishDocumentAction.bind(null, associationId, documentId));
-  const ticked = new Set(typed(state, "redactionConfirmed", null).split("\n"));
   return (
     <form action={action} aria-label="Publish to the Owner Area" noValidate>
       <FormProblem message={state.problem} />
       <div key={state.round}>
-        <fieldset className="mb-6" aria-describedby="redaction-hint">
-          <legend className="text-lg font-semibold">The (5)(g) checklist</legend>
-          <p id="redaction-hint" className="mt-1 max-w-prose text-muted-foreground">
-            Owners may not see these records (§ 720.303(5)(g)), so they must not be posted (§ 720.303(4)(b)4). Tick
-            each one when you have checked the posted copy and it contains none of it, or it is redacted. Your
-            confirmation is recorded with the Publish.
-          </p>
-          <ul className="mt-3 space-y-2">
-            {REDACTION_CHECKLIST.map((item) => (
-              <li key={item}>
-                <label className="flex items-start gap-3">
-                  <input
-                    type="checkbox"
-                    name="redactionConfirmed"
-                    value={item}
-                    defaultChecked={ticked.has(item)}
-                    className="mt-1 size-6 shrink-0 accent-primary"
-                  />
-                  <span>{item}</span>
-                </label>
-              </li>
-            ))}
-          </ul>
-        </fieldset>
-        <Field
-          label="Authorising director"
-          hint="The director who authorised publishing, typed as they sign. It is recorded with the Publish and never shown to owners."
-          name="authorisingDirector"
-          autoComplete="off"
-          defaultValue={typed(state, "authorisingDirector", null)}
-          required
-        />
+        <RedactionChecklist state={state} />
+        <AuthorisingDirectorField state={state} />
       </div>
       <SubmitButton>Publish to the Owner Area</SubmitButton>
       <SavedStatus message={state.saved} />
@@ -599,6 +639,276 @@ export function AdoptRetentionDraftForm({ associationId, draftId }: { associatio
         Recording the adoption doesn&apos;t publish. You&apos;ll publish the rules on the next screen.
       </p>
       <SubmitButton>Record the adoption</SubmitButton>
+    </form>
+  );
+}
+
+/**
+ * Upload several (D-141): each chosen file goes from the browser to its own
+ * one-time address in quarantine, then the action puts them all in the
+ * Unsorted tray.
+ */
+export function UploadSeveralForm({ associationId, maxFiles }: { associationId: string; maxFiles: number }) {
+  const [state, action] = useRoundedAction(async (previous: FormState, form: FormData): Promise<FormState> => {
+    const chosen = form.getAll("files").filter((file): file is File => file instanceof File && file.size > 0);
+    form.delete("files");
+    if (chosen.length === 0) return { problem: "Choose the files to upload." };
+    if (chosen.length > maxFiles) return { problem: `Upload at most ${maxFiles} files at a time.` };
+    const tooBig = chosen.find((file) => file.size > MAX_FILE_BYTES);
+    if (tooBig) return { problem: `“${tooBig.name}” is too big: each file must be at most ${MEGABYTES} MB.` };
+    for (const file of chosen) {
+      const upload = await beginDocumentUploadAction(associationId);
+      const response = await fetch(upload.url, {
+        method: "PUT",
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+        body: file,
+      }).catch(() => null);
+      if (!response?.ok) return { problem: `“${file.name}” didn't upload. Check your connection and try again.` };
+      form.append("uploadId", upload.uploadId);
+      form.append("uploadName", file.name);
+    }
+    return uploadSeveralAction(associationId, previous, form);
+  });
+  return (
+    <form action={action} aria-labelledby="upload-several-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field
+          label="Files"
+          hint={`Up to ${maxFiles} files, any type, each at most ${MEGABYTES} MB. They go into Unsorted, which only Managers see.`}
+          name="files"
+          type="file"
+          multiple
+          required
+        />
+      </div>
+      <SubmitButton>Upload to Unsorted</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** A base document in a–c that an amendment can be filed under. */
+export interface BaseChoice {
+  id: string;
+  section: UploadSection;
+  title: string;
+}
+
+/**
+ * Sorting an Unsorted file (D-141): one section, as a base document, an
+ * amendment, a fiscal year's budget or report, or a director's certificate,
+ * with its title and its own date. Nothing is chosen for the Manager.
+ */
+export function SortUnsortedForm({
+  associationId,
+  unsortedFileId,
+  isPdf,
+  bases,
+  directors,
+  fiscalYears,
+  currentFiscalYear,
+}: {
+  associationId: string;
+  unsortedFileId: string;
+  isPdf: boolean;
+  bases: readonly BaseChoice[];
+  /** Serving directors' entries. */
+  directors: readonly { id: string; directorName: string }[];
+  fiscalYears: readonly { value: string; label: string }[];
+  currentFiscalYear: number;
+}) {
+  const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
+    withDocumentFiles(associationId, form, (both) => sortUnsortedAction(associationId, unsortedFileId, previous, both)),
+  );
+  const [chosen, setChosen] = useState(typed(state, "section", ""));
+  const [kind, setKind] = useState(typed(state, "kind", "base"));
+  const section = chosen ? (chosen as UploadSection) : null;
+  const fiscal = section && hasFiscalYear(section) ? section : null;
+  const amendable = section !== null && takesAmendments(section);
+  const sectionBases = bases.filter((base) => base.section === section);
+  return (
+    <form action={action} aria-labelledby="sort-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <SelectField
+          label="Section"
+          hint="The one section this document belongs in. Choose it yourself: the app never suggests one."
+          name="section"
+          defaultValue={typed(state, "section", "")}
+          onChange={(event) => setChosen(event.target.value)}
+          options={[
+            { value: "", label: "Choose a section" },
+            ...UPLOAD_SECTIONS.map((info) => ({
+              value: info.section,
+              label: info.citation ? `${info.heading} (${info.citation})` : info.heading,
+            })),
+          ]}
+          required
+        />
+        {amendable && (
+          <>
+            <RadioGroupField
+              legend="What is it?"
+              name="kind"
+              defaultValue={typed(state, "kind", "base")}
+              onChange={(value) => setKind(value)}
+              options={[
+                { value: "base", label: `The ${sectionInfo(section).heading.toLowerCase()} itself` },
+                { value: "amendment", label: "An amendment to it" },
+              ]}
+              required
+            />
+            {kind === "amendment" &&
+              (sectionBases.length === 0 ? (
+                <p className="mb-5 max-w-prose font-semibold text-problem">
+                  There is no base document in {sectionInfo(section).heading} yet. Sort or upload it first, then file the
+                  amendment under it.
+                </p>
+              ) : (
+                <SelectField
+                  label="Amends"
+                  hint="The base document this amendment is filed under."
+                  name="baseDocumentId"
+                  defaultValue={typed(state, "baseDocumentId", sectionBases.length === 1 ? sectionBases[0]!.id : "")}
+                  options={[
+                    ...(sectionBases.length === 1 ? [] : [{ value: "", label: "Choose the base document" }]),
+                    ...sectionBases.map((base) => ({ value: base.id, label: base.title })),
+                  ]}
+                  required
+                />
+              ))}
+          </>
+        )}
+        {fiscal && (
+          <>
+            <SelectField
+              label="Fiscal year"
+              hint={
+                fiscal === "budgets"
+                  ? "The fiscal year the budget is for. Each year's budget is a document of its own."
+                  : "The fiscal year the report covers. Each year's report is a document of its own."
+              }
+              name="fiscalYear"
+              defaultValue={typed(state, "fiscalYear", String(fiscal === "budgets" ? currentFiscalYear : currentFiscalYear - 1))}
+              options={fiscalYears}
+              required
+            />
+            {fiscal === "budgets" && (
+              <CheckboxField
+                label="Proposed budget, not yet adopted"
+                hint="Owners see it as “Proposed” with its year until you upload and publish the adopted budget for that year."
+                name="proposed"
+                value="yes"
+                defaultChecked={typed(state, "proposed", null) === "yes"}
+              />
+            )}
+          </>
+        )}
+        {section && isDirectorCertifications(section) && (
+          <>
+            {directors.length === 0 ? (
+              <p className="mb-5 max-w-prose font-semibold text-problem">
+                No director has an entry yet. Add the director under Director certifications first.
+              </p>
+            ) : (
+              <SelectField
+                label="Director"
+                hint="The serving director whose certificate this is."
+                name="directorEntryId"
+                defaultValue={typed(state, "directorEntryId", "")}
+                options={[
+                  { value: "", label: "Choose the director" },
+                  ...directors.map((director) => ({ value: director.id, label: director.directorName })),
+                ]}
+                required
+              />
+            )}
+            <RadioGroupField
+              legend="Which certificate?"
+              name="certificateKind"
+              defaultValue={typed(state, "certificateKind", "education")}
+              options={CERTIFICATE_KINDS.map((option) => ({ value: option.kind, label: option.label }))}
+              required
+            />
+          </>
+        )}
+        <VersionFields
+          state={state}
+          titleHint="As owners will see it, such as “Declaration of Covenants, Conditions and Restrictions”."
+          expiry={section && hasExpiry(section) ? "policy" : "never"}
+          adoption={section === "retention_rules"}
+          dateLabel={section && isDirectorCertifications(section) ? "Completion date" : undefined}
+          sortedFile={{ isPdf }}
+        />
+      </div>
+      <p className="mb-6 max-w-prose">Sorting doesn&apos;t publish. You&apos;ll publish the document on the next screen.</p>
+      <SubmitButton>Sort into this section</SubmitButton>
+    </form>
+  );
+}
+
+/** A document the batch Publish screen lists (D-142). */
+export interface BatchDocument {
+  id: string;
+  title: string;
+  /** Its section and anything that places it there, as one line. */
+  where: string;
+  /** "Version 2: owners see version 1 until it is published", or null for a first Publish. */
+  versionNote: string | null;
+  accessibilityWarning: boolean;
+}
+
+/**
+ * Batch Publish (D-142): every document waiting, by title and section, each
+ * ticked until the Manager unticks it, with one (5)(g) confirmation and the
+ * authorising director for all of them.
+ */
+export function PublishBatchForm({ associationId, documents }: { associationId: string; documents: readonly BatchDocument[] }) {
+  const [state, action] = useRoundedAction(publishBatchAction.bind(null, associationId));
+  const typedDocuments = state.values?.documentId;
+  const ticked = typedDocuments === undefined ? null : new Set(typedDocuments.split("\n"));
+  return (
+    <form action={action} aria-labelledby="batch-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <fieldset className="mb-8">
+          <legend className="text-lg font-semibold">Documents to publish</legend>
+          <p className="mt-1 max-w-prose text-muted-foreground">
+            Untick any you aren&apos;t publishing now. They stay here, unpublished.
+          </p>
+          <ul className="mt-3 space-y-3">
+            {documents.map((document) => (
+              <li key={document.id}>
+                <label className="flex items-start gap-3">
+                  <input
+                    type="checkbox"
+                    name="documentId"
+                    value={document.id}
+                    defaultChecked={ticked === null || ticked.has(document.id)}
+                    className="mt-1 size-6 shrink-0 accent-primary"
+                  />
+                  <span>
+                    <span className="font-semibold">{document.title}</span>
+                    <span className="block text-muted-foreground">{document.where}</span>
+                    {document.versionNote && <span className="block text-sm">{document.versionNote}</span>}
+                    {document.accessibilityWarning && (
+                      <span className="block text-sm font-semibold text-problem">
+                        Accessibility warning: its posted copy may not be readable by everyone. It doesn&apos;t stop
+                        publishing.
+                      </span>
+                    )}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+        <RedactionChecklist state={state} batch />
+        <AuthorisingDirectorField state={state} />
+      </div>
+      <SubmitButton>Publish the ticked documents</SubmitButton>
+      <SavedStatus message={state.saved} />
     </form>
   );
 }

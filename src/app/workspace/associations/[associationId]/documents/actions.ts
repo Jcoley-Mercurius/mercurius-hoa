@@ -12,12 +12,16 @@ import {
   addDirectorCertificate,
   addDirectorEntry,
   confirmNoneAsOf,
+  publishBatchToOwnerArea,
   publishToOwnerArea,
   recordDirectorLeft,
   removeFromOwnerArea,
   replaceAssociationDocument,
   saveRetentionRulesDraft,
+  sortUnsortedFile,
   tickCopyOrNotice,
+  uploadUnsorted,
+  type Placement,
 } from "@/server/association-documents/commands";
 import { getFileStore } from "@/server/files/runtime";
 import { peopleServices } from "@/server/people/runtime";
@@ -276,4 +280,87 @@ export async function adoptRetentionDraftAction(
   }, typedValues(form));
   if (refused) return refused;
   redirect(`/associations/${associationId}/documents/${documentId}?${version === 1 ? "added=1" : `replaced=${version}`}`);
+}
+
+/** Upload several (D-141): the files the browser sent to quarantine go into the Unsorted tray. */
+export async function uploadSeveralAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const uploadIds = form.getAll("uploadId").map(String);
+  const names = form.getAll("uploadName").map(String);
+  let count = 0;
+  const refused = await attempt(async () => {
+    const { unsortedFileIds } = await peopleServices().run(uploadUnsorted, actor, {
+      associationId,
+      files: uploadIds.map((uploadId, index) => ({ uploadId, fileName: names[index] ?? null })),
+    });
+    count = unsortedFileIds.length;
+  });
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: `${count === 1 ? "1 file" : `${count} files`} added to Unsorted. Sort each into its section.` };
+}
+
+/** Where the sort form places the file: its section, and what it is there (D-141). */
+function placementOf(form: FormData): Placement {
+  const section = text(form, "section") as UploadSection;
+  if (section === "director_certifications") {
+    return {
+      kind: "certificate",
+      directorEntryId: text(form, "directorEntryId"),
+      certificateKind: text(form, "certificateKind") as CertificateKind,
+    };
+  }
+  if (text(form, "kind") === "amendment") return { kind: "amendment", baseDocumentId: text(form, "baseDocumentId") };
+  const fiscalYear = text(form, "fiscalYear");
+  return { kind: "document", section, fiscalYear: fiscalYear ? Number(fiscalYear) : null, proposed: text(form, "proposed") === "yes" };
+}
+
+/** Sorts an unsorted file into one section as a new document, then opens it, ready to Publish (D-141). */
+export async function sortUnsortedAction(
+  associationId: string,
+  unsortedFileId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let documentId = "";
+  const refused = await attempt(async () => {
+    const { title, documentDate, expiresOn, adoptionDirector, postedCopy } = versionInput(form);
+    ({ documentId } = await peopleServices().run(sortUnsortedFile, actor, {
+      associationId,
+      unsortedFileId,
+      placement: placementOf(form),
+      title,
+      documentDate,
+      expiresOn,
+      adoptionDirector,
+      postedCopy: postedCopy.uploadId ? postedCopy : null,
+    }));
+  }, typedWithoutFiles(form));
+  if (refused) return refused;
+  redirect(`/associations/${associationId}/documents/${documentId}?sorted=1`);
+}
+
+/** A batch Publish (D-142): one (5)(g) confirmation for every document left ticked. */
+export async function publishBatchAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const ticked = form.getAll("redactionConfirmed").map(String);
+  const documentIds = form.getAll("documentId").map(String);
+  let count = 0;
+  const refused = await attempt(
+    async () => {
+      const { published } = await peopleServices().run(publishBatchToOwnerArea, actor, {
+        associationId,
+        documentIds,
+        authorisingDirector: text(form, "authorisingDirector"),
+        redactionConfirmed: ticked,
+      });
+      count = published.length;
+    },
+    // Every ticked item and document, one per line, to tick again after a problem.
+    { ...typedValues(form), redactionConfirmed: ticked.join("\n"), documentId: documentIds.join("\n") },
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: `Published ${count === 1 ? "1 document" : `${count} documents`} to the Owner Area.` };
 }

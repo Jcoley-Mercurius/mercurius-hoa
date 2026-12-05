@@ -42,10 +42,17 @@ export interface CommandContext {
   keepMade(file: Omit<MadeFile, "associationId" | "now">): Promise<StoredFile>;
 }
 
+/** What one audit entry records about a change. */
+export type AuditDetail = { [key: string]: Json | undefined };
+
 export interface CommandResult<Output> {
   output: Output;
-  /** What the audit entry records about this change. */
-  audit: { [key: string]: Json | undefined };
+  /**
+   * What the audit entry records about this change. A change to several records
+   * that must each be audited on their own, such as a batch Publish (D-142),
+   * gives one entry per record.
+   */
+  audit: AuditDetail | readonly AuditDetail[];
 }
 
 export interface Command<Input, Output> {
@@ -128,17 +135,21 @@ export function createCommandRunner({
         { tx, actor, now, associationId, sendEmail, keepUpload, keepMade },
         input,
       );
+      const entries: readonly AuditDetail[] = Array.isArray(audit) ? audit : [audit];
+      if (entries.length === 0) throw new Error(`${command.name} changed something without an audit entry.`);
       await tx
         .insertInto("auditLog")
-        .values({
-          associationId,
-          occurredAt: now,
-          actorKind: actor.kind,
-          actorId: actor.id,
-          actorName: actor.name,
-          command: command.name,
-          detail: JSON.stringify(audit),
-        })
+        .values(
+          entries.map((detail) => ({
+            associationId,
+            occurredAt: now,
+            actorKind: actor.kind,
+            actorId: actor.id,
+            actorName: actor.name,
+            command: command.name,
+            detail: JSON.stringify(detail),
+          })),
+        )
         .execute();
       return output;
     });

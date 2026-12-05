@@ -21,7 +21,7 @@ import { AddAmendmentForm, PublishDocumentForm, RemoveFromOwnerAreaForm, Replace
 
 type Props = {
   params: Promise<{ associationId: string; documentId: string }>;
-  searchParams: Promise<{ added?: string; replaced?: string }>;
+  searchParams: Promise<{ added?: string; replaced?: string; sorted?: string }>;
 };
 
 export const metadata: Metadata = { title: "Association document" };
@@ -40,7 +40,7 @@ export const metadata: Metadata = { title: "Association document" };
  */
 export default async function AssociationDocumentPage({ params, searchParams }: Props) {
   const { associationId, documentId } = await params;
-  const { added, replaced } = await searchParams;
+  const { added, replaced, sorted } = await searchParams;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
   const [detail, record] = await Promise.all([
@@ -68,6 +68,11 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
       {added && latestUnpublished && (
         <p role="status" className="mt-4 font-semibold text-success">
           Document uploaded. It isn&apos;t in the Owner Area until you publish it below.
+        </p>
+      )}
+      {sorted && latestUnpublished && (
+        <p role="status" className="mt-4 font-semibold text-success">
+          Sorted from Unsorted. It isn&apos;t in the Owner Area until you publish it below.
         </p>
       )}
       {replaced && latestUnpublished && (

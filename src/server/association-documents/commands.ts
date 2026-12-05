@@ -16,10 +16,10 @@ import { formatCalendarDate } from "@/lib/format";
 import { fiscalYearOfDate } from "@/server/associations/fiscal-year";
 import { siteStatus } from "@/server/associations/site-status";
 import { localDate } from "@/server/clock/calendar";
-import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
+import { CommandRefused, defineCommand, type AuditDetail, type CommandContext } from "@/server/commands/command";
 import { isCalendarDate, requiredText, wholeNumber } from "@/server/commands/fields";
 import type { Tx } from "@/server/db/database";
-import { ANY_FILE_TYPES, MAX_FILE_BYTES } from "@/server/files/file-types";
+import { ANY_FILE_TYPES, CONTENT_TYPES, detectFileType, MAX_FILE_BYTES } from "@/server/files/file-types";
 import { FileRefused, type StoredFile } from "@/server/files/file-store";
 import { checkPdfAccessibility, type PdfAccessibility } from "@/server/files/pdf-accessibility";
 import { writePdf } from "@/server/files/pdf-writer";
@@ -72,6 +72,12 @@ import { certificateDueOn } from "./section-status";
  *   the Board hasn't adopted can't be Published. The Manager uploads an adopted
  *   policy, or edits and saves the app's draft and then records the Board's
  *   adoption of it; the app makes the posted copy from the saved draft.
+ * - Upload several (D-141): files go into the Unsorted tray, Workspace only,
+ *   before or after launch. The Manager sorts each into one section as a new
+ *   document, under the same rules as an upload there; the app never suggests a
+ *   section. An unsorted file is never Published.
+ * - Batch Publish (D-142): one (5)(g) confirmation covers every document left
+ *   ticked; each is recorded and audited on its own.
  */
 
 /** A file for a document: an upload, with the name the browser gave it. */
@@ -102,6 +108,135 @@ interface SectionVersionInput extends VersionInput {
   adoptionDirector?: string | null;
 }
 
+/**
+ * Where a new document goes (D-141): its one section, and what it is there. A
+ * document in a section, with its fiscal year for a budget or financial report
+ * (D-098); an amendment, filed under its base document in a–c (D-087); or a
+ * certificate, filed under a director's entry (D-093).
+ */
+export type Placement =
+  | {
+      kind: "document";
+      section: UploadSection;
+      /** Budgets and financial reports only, and required for them: the fiscal year it is for (D-098). */
+      fiscalYear?: number | null;
+      /** Budgets only: a proposed budget, not yet adopted. */
+      proposed?: boolean;
+    }
+  | { kind: "amendment"; baseDocumentId: string }
+  | { kind: "certificate"; directorEntryId: string; certificateKind: CertificateKind };
+
+/** A placement, checked: the section, the new document's own columns, and what the audit entry records of it. */
+interface Placed {
+  section: UploadSection;
+  columns: {
+    amendsDocumentId?: string;
+    fiscalYear?: number | null;
+    proposed?: boolean;
+    directorEntryId?: string;
+    certificateKind?: CertificateKind;
+  };
+  audit: AuditDetail;
+}
+
+/** Checks where a new document goes, before its fields and files, refusing anything its section doesn't allow. */
+async function place(command: string, context: CommandContext, placement: Placement): Promise<Placed> {
+  const { tx } = context;
+  switch (placement.kind) {
+    case "document": {
+      const { section } = placement;
+      if (!isUploadSection(section)) throw new CommandRefused(command, "Choose the section the document belongs in.");
+      if (isDirectorCertifications(section)) {
+        throw new CommandRefused(command, "Add a director certificate from the director's entry under Director certifications.");
+      }
+      const fiscal = await fiscalYearFields(command, context, section, placement);
+      if (section === "retention_rules" && (await retentionRulesDocument(tx))) {
+        throw new CommandRefused(command, "The retention rules are already uploaded. To post new rules, open them and use Replace.");
+      }
+      return {
+        section,
+        columns: fiscal,
+        audit: { section, fiscalYear: fiscal.fiscalYear ?? undefined, proposed: fiscal.proposed || undefined },
+      };
+    }
+    case "amendment": {
+      if (!placement.baseDocumentId) throw new CommandRefused(command, "Choose the base document the amendment is filed under.");
+      const base = isId(placement.baseDocumentId)
+        ? await tx
+            .selectFrom("associationDocument")
+            .innerJoin("associationDocumentVersion", "associationDocumentVersion.documentId", "associationDocument.id")
+            .select(["associationDocument.section", "associationDocument.amendsDocumentId", "associationDocumentVersion.title"])
+            .where("associationDocument.id", "=", placement.baseDocumentId)
+            .orderBy("associationDocumentVersion.version", "desc")
+            .limit(1)
+            .executeTakeFirst()
+        : undefined;
+      if (!base) throw new CommandRefused(command, "There is no such document.");
+      if (!takesAmendments(base.section)) {
+        throw new CommandRefused(command, "Only the articles, bylaws and declaration take amendments.");
+      }
+      if (base.amendsDocumentId !== null) {
+        throw new CommandRefused(command, "Add an amendment to its base document, not to another amendment.");
+      }
+      return {
+        section: base.section,
+        columns: { amendsDocumentId: placement.baseDocumentId },
+        audit: { section: base.section, baseDocumentId: placement.baseDocumentId, baseTitle: base.title },
+      };
+    }
+    case "certificate": {
+      if (!placement.directorEntryId) throw new CommandRefused(command, "Choose the director the certificate is for.");
+      const entry = await servingEntry(command, tx, placement.directorEntryId);
+      if (!CERTIFICATE_KINDS.some((kind) => kind.kind === placement.certificateKind)) {
+        throw new CommandRefused(command, "Choose the kind of certificate.");
+      }
+      return {
+        section: "director_certifications",
+        columns: { directorEntryId: placement.directorEntryId, certificateKind: placement.certificateKind },
+        audit: {
+          section: "director_certifications",
+          directorEntryId: placement.directorEntryId,
+          directorName: entry.directorName,
+          certificateKind: placement.certificateKind,
+        },
+      };
+    }
+  }
+}
+
+/** A new document's version fields, checked against its section, and its placement's own rule on dates. */
+async function placedVersionFields(
+  command: string,
+  context: CommandContext,
+  placed: Placed,
+  input: SectionVersionInput,
+): Promise<VersionFields> {
+  const fields = await versionFields(command, context, placed.section, input);
+  if (placed.columns.directorEntryId) {
+    const { today } = await associationCalendar(context.tx, context.associationId, context.now);
+    if (fields.documentDate > today) throw new CommandRefused(command, "The certificate's completion date can't be after today.");
+  }
+  return fields;
+}
+
+/** Records a new document where it was placed, with its first version. */
+async function insertDocument(
+  context: CommandContext,
+  placed: Placed,
+  fields: VersionFields,
+  kept: KeptFiles,
+  unsortedFileId: string | null = null,
+): Promise<{ documentId: string; documentVersionId: string }> {
+  const { tx, now, associationId } = context;
+  const documentId = randomUUID();
+  await tx
+    .insertInto("associationDocument")
+    .values({ id: documentId, associationId, section: placed.section, createdAt: now, ...placed.columns })
+    .execute();
+  const documentVersionId = await insertVersion(context, documentId, 1, fields, kept, unsortedFileId);
+  return { documentId, documentVersionId };
+}
+
 export const addAssociationDocument = defineCommand<
   {
     associationId: string;
@@ -117,35 +252,18 @@ export const addAssociationDocument = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute(context, input) {
-    const { tx, now, associationId } = context;
-    if (!isUploadSection(input.section)) throw new CommandRefused(this.name, "Choose the section the document belongs in.");
-    if (isDirectorCertifications(input.section)) {
-      throw new CommandRefused(this.name, "Add a director certificate from the director's entry under Director certifications.");
-    }
-    const fiscal = await fiscalYearFields(this.name, context, input.section, input);
-    if (input.section === "retention_rules" && (await retentionRulesDocument(tx))) {
-      throw new CommandRefused(this.name, "The retention rules are already uploaded. To post new rules, open them and use Replace.");
-    }
-    const fields = await versionFields(this.name, context, input.section, input);
+    const placed = await place(this.name, context, {
+      kind: "document",
+      section: input.section,
+      fiscalYear: input.fiscalYear,
+      proposed: input.proposed,
+    });
+    const fields = await placedVersionFields(this.name, context, placed, input);
     const kept = await keepVersionFiles(this.name, context, input);
-
-    const documentId = randomUUID();
-    await tx
-      .insertInto("associationDocument")
-      .values({ id: documentId, associationId, section: input.section, createdAt: now, ...fiscal })
-      .execute();
-    const documentVersionId = await insertVersion(context, documentId, 1, fields, kept);
-
+    const { documentId, documentVersionId } = await insertDocument(context, placed, fields, kept);
     return {
       output: { documentId, documentVersionId, accessibility: kept.accessibility },
-      audit: {
-        documentId,
-        documentVersionId,
-        section: input.section,
-        fiscalYear: fiscal.fiscalYear ?? undefined,
-        proposed: fiscal.proposed || undefined,
-        ...versionAudit(fields, kept),
-      },
+      audit: { documentId, documentVersionId, ...placed.audit, ...versionAudit(fields, kept) },
     };
   },
 });
@@ -200,42 +318,13 @@ export const addAmendment = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute(context, input) {
-    const { tx, now, associationId } = context;
-    const base = await tx
-      .selectFrom("associationDocument")
-      .innerJoin("associationDocumentVersion", "associationDocumentVersion.documentId", "associationDocument.id")
-      .select(["associationDocument.section", "associationDocument.amendsDocumentId", "associationDocumentVersion.title"])
-      .where("associationDocument.id", "=", input.baseDocumentId)
-      .orderBy("associationDocumentVersion.version", "desc")
-      .limit(1)
-      .executeTakeFirst();
-    if (!base) throw new CommandRefused(this.name, "There is no such document.");
-    if (!takesAmendments(base.section)) {
-      throw new CommandRefused(this.name, "Only the articles, bylaws and declaration take amendments.");
-    }
-    if (base.amendsDocumentId !== null) {
-      throw new CommandRefused(this.name, "Add an amendment to its base document, not to another amendment.");
-    }
-    const fields = await versionFields(this.name, context, base.section, input);
+    const placed = await place(this.name, context, { kind: "amendment", baseDocumentId: input.baseDocumentId });
+    const fields = await placedVersionFields(this.name, context, placed, input);
     const kept = await keepVersionFiles(this.name, context, input);
-
-    const documentId = randomUUID();
-    await tx
-      .insertInto("associationDocument")
-      .values({ id: documentId, associationId, section: base.section, amendsDocumentId: input.baseDocumentId, createdAt: now })
-      .execute();
-    const documentVersionId = await insertVersion(context, documentId, 1, fields, kept);
-
+    const { documentId, documentVersionId } = await insertDocument(context, placed, fields, kept);
     return {
       output: { documentId, documentVersionId, accessibility: kept.accessibility },
-      audit: {
-        documentId,
-        documentVersionId,
-        section: base.section,
-        baseDocumentId: input.baseDocumentId,
-        baseTitle: base.title,
-        ...versionAudit(fields, kept),
-      },
+      audit: { documentId, documentVersionId, ...placed.audit, ...versionAudit(fields, kept) },
     };
   },
 });
@@ -278,8 +367,125 @@ export const replaceAssociationDocument = defineCommand<
   },
 });
 
-/** What can be asked to be Published to the Owner Area. Only Association documents can be. */
-export type OwnerAreaRecord = { type: "association_document"; documentId: string } | { type: NeverPublishedRecord; id: string };
+/**
+ * What can be asked to be Published to the Owner Area. Only Association
+ * documents can be. An unsorted file never can (D-141): it isn't a document
+ * until it is sorted into a section.
+ */
+export type OwnerAreaRecord =
+  | { type: "association_document"; documentId: string }
+  | { type: "unsorted_file"; id: string }
+  | { type: NeverPublishedRecord; id: string };
+
+/** Why an unsorted file is refused a Publish. */
+function unsortedRefusal(fileName: string | null): string {
+  return `${fileName ? `“${fileName}”` : "An unsorted file"} can never be published while it is unsorted. Sort it into a section first, then publish the document.`;
+}
+
+/** What a Publish needs whatever it covers: a live site, every (5)(g) item confirmed and the authorising director. */
+async function publishConditions(
+  command: string,
+  tx: Tx,
+  associationId: string,
+  input: { authorisingDirector: string; redactionConfirmed: readonly string[] },
+): Promise<{ authorisingDirector: string }> {
+  const status = await siteStatus(tx, associationId);
+  if (status === "not_launched") {
+    throw new CommandRefused(command, "The Public Site hasn't launched yet, so nothing can be published.");
+  }
+  if (status === "offline") throw new CommandRefused(command, "The Public Site is offline, so nothing can be published.");
+
+  const confirmed = new Set(input.redactionConfirmed);
+  if (!REDACTION_CHECKLIST.every((item) => confirmed.has(item))) {
+    throw new CommandRefused(
+      command,
+      "Confirm every item on the (5)(g) checklist: the posted copy contains none of them, or they are redacted.",
+    );
+  }
+  return { authorisingDirector: requiredText(command, "The authorising director", input.authorisingDirector) };
+}
+
+/** A document's latest version, refused unless it can be Published now. An unsorted file never can be (D-141). */
+async function publishableVersion(command: string, tx: Tx, documentId: string) {
+  const versions = isId(documentId)
+    ? await tx
+        .selectFrom("associationDocumentVersion")
+        .innerJoin("associationDocument", "associationDocument.id", "associationDocumentVersion.documentId")
+        .leftJoin(
+          "associationDocumentPublication",
+          "associationDocumentPublication.documentVersionId",
+          "associationDocumentVersion.id",
+        )
+        .leftJoin("associationDocumentRemoval", "associationDocumentRemoval.documentVersionId", "associationDocumentVersion.id")
+        .leftJoin("directorEntry", "directorEntry.id", "associationDocument.directorEntryId")
+        .leftJoin("directorDeparture", "directorDeparture.directorEntryId", "associationDocument.directorEntryId")
+        .select([
+          "associationDocumentVersion.id",
+          "associationDocumentVersion.version",
+          "associationDocumentVersion.title",
+          "associationDocument.section",
+          "associationDocumentPublication.publishedAt",
+          "associationDocumentRemoval.removedAt",
+          "directorEntry.directorName",
+          "directorDeparture.leftOn as directorLeftOn",
+        ])
+        .where("associationDocumentVersion.documentId", "=", documentId)
+        .orderBy("associationDocumentVersion.version", "desc")
+        .execute()
+    : [];
+  const [latest] = versions;
+  if (!latest) {
+    const unsorted = await unsortedFile(tx, documentId);
+    if (unsorted && !unsorted.sorted) throw new CommandRefused(command, unsortedRefusal(unsorted.file.fileName ?? null));
+    throw new CommandRefused(command, "There is no such document.");
+  }
+  if (latest.directorLeftOn) {
+    throw new CommandRefused(command, `${latest.directorName} is no longer serving, so their certificates aren't posted.`);
+  }
+  if (latest.removedAt) {
+    throw new CommandRefused(
+      command,
+      `This version of “${latest.title}” was removed from the Owner Area. To post the document again, replace it with a new version and publish that.`,
+    );
+  }
+  if (latest.publishedAt) throw new CommandRefused(command, `“${latest.title}” is already published to the Owner Area.`);
+  return latest;
+}
+
+/** Records a document's latest version as Published, with the (5)(g) confirmation, in a batch or on its own. */
+async function insertPublication(
+  { tx, now, actor, associationId }: CommandContext,
+  documentId: string,
+  latest: { id: string; version: number; section: UploadSection; title: string },
+  authorisingDirector: string,
+  batch: { batchId: string; batchSize: number } | null,
+): Promise<AuditDetail> {
+  await tx
+    .insertInto("associationDocumentPublication")
+    .values({
+      documentVersionId: latest.id,
+      associationId,
+      documentId,
+      publishedAt: now,
+      publisherId: actor.id,
+      publisherName: actor.name,
+      authorisingDirector,
+      redactionConfirmed: [...REDACTION_CHECKLIST],
+      batchId: batch?.batchId ?? null,
+    })
+    .execute();
+  return {
+    documentId,
+    documentVersionId: latest.id,
+    version: latest.version,
+    section: latest.section,
+    title: latest.title,
+    authorisingDirector,
+    redactionConfirmed: [...REDACTION_CHECKLIST],
+    batchId: batch?.batchId,
+    batchSize: batch?.batchSize,
+  };
+}
 
 export const publishToOwnerArea = defineCommand<
   {
@@ -294,95 +500,220 @@ export const publishToOwnerArea = defineCommand<
   name: "owner_area.publish",
   actors: ["manager"],
   associationId: (input) => input.associationId,
-  async execute({ tx, now, actor, associationId }, input) {
+  async execute(context, input) {
     const { record } = input;
     if (isNeverPublished(record.type)) throw new CommandRefused(this.name, neverPublishedRefusal(record.type));
+    if (record.type === "unsorted_file") {
+      const unsorted = "id" in record ? await unsortedFile(context.tx, record.id) : undefined;
+      throw new CommandRefused(this.name, unsortedRefusal(unsorted?.file.fileName ?? null));
+    }
     if (record.type !== "association_document") throw new CommandRefused(this.name, "Only Association documents can be published here.");
 
-    const versions = await tx
-      .selectFrom("associationDocumentVersion")
-      .innerJoin("associationDocument", "associationDocument.id", "associationDocumentVersion.documentId")
-      .leftJoin(
-        "associationDocumentPublication",
-        "associationDocumentPublication.documentVersionId",
-        "associationDocumentVersion.id",
-      )
-      .leftJoin(
-        "associationDocumentRemoval",
-        "associationDocumentRemoval.documentVersionId",
-        "associationDocumentVersion.id",
-      )
-      .leftJoin("directorEntry", "directorEntry.id", "associationDocument.directorEntryId")
-      .leftJoin("directorDeparture", "directorDeparture.directorEntryId", "associationDocument.directorEntryId")
-      .select([
-        "associationDocumentVersion.id",
-        "associationDocumentVersion.version",
-        "associationDocumentVersion.title",
-        "associationDocument.section",
-        "associationDocumentPublication.publishedAt",
-        "associationDocumentRemoval.removedAt",
-        "directorEntry.directorName",
-        "directorDeparture.leftOn as directorLeftOn",
-      ])
-      .where("associationDocumentVersion.documentId", "=", record.documentId)
-      .orderBy("associationDocumentVersion.version", "desc")
-      .execute();
-    const [latest] = versions;
-    if (!latest) throw new CommandRefused(this.name, "There is no such document.");
-    if (latest.directorLeftOn) {
-      throw new CommandRefused(this.name, `${latest.directorName} is no longer serving, so their certificates aren't posted.`);
-    }
-    if (latest.removedAt) {
-      throw new CommandRefused(
-        this.name,
-        `This version of “${latest.title}” was removed from the Owner Area. To post the document again, replace it with a new version and publish that.`,
-      );
-    }
-    if (latest.publishedAt) throw new CommandRefused(this.name, `“${latest.title}” is already published to the Owner Area.`);
+    const latest = await publishableVersion(this.name, context.tx, record.documentId);
+    const { authorisingDirector } = await publishConditions(this.name, context.tx, context.associationId, input);
+    const audit = await insertPublication(context, record.documentId, latest, authorisingDirector, null);
+    return { output: { documentVersionId: latest.id, version: latest.version }, audit };
+  },
+});
 
-    const status = await siteStatus(tx, associationId);
-    if (status === "not_launched") {
-      throw new CommandRefused(this.name, "The Public Site hasn't launched yet, so nothing can be published.");
+/**
+ * A batch Publish (D-142): one (5)(g) confirmation covering every document the
+ * Manager left ticked on a screen listing each by title and section. Each is
+ * checked as a single Publish would be, and gets its own publication record
+ * with the confirmation and its own audit entry. Unticked documents aren't sent,
+ * so they stay unpublished. If any ticked one can't be published, none is.
+ */
+export const publishBatchToOwnerArea = defineCommand<
+  {
+    associationId: string;
+    /** The documents left ticked. */
+    documentIds: readonly string[];
+    authorisingDirector: string;
+    /** The (5)(g) checklist items the Manager ticked, in the words shown. */
+    redactionConfirmed: readonly string[];
+  },
+  { batchId: string; published: { documentId: string; documentVersionId: string; version: number }[] }
+>({
+  name: "owner_area.publish_batch",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const documentIds = [...new Set(input.documentIds)];
+    if (documentIds.length === 0) throw new CommandRefused(this.name, "Tick at least one document to publish.");
+    const latest = [];
+    for (const documentId of documentIds) latest.push({ documentId, version: await publishableVersion(this.name, context.tx, documentId) });
+    const { authorisingDirector } = await publishConditions(this.name, context.tx, context.associationId, input);
+
+    const batch = { batchId: randomUUID(), batchSize: documentIds.length };
+    const audit: AuditDetail[] = [];
+    for (const { documentId, version } of latest) {
+      audit.push(await insertPublication(context, documentId, version, authorisingDirector, batch));
     }
-    if (status === "offline") throw new CommandRefused(this.name, "The Public Site is offline, so nothing can be published.");
-
-    const confirmed = new Set(input.redactionConfirmed);
-    if (!REDACTION_CHECKLIST.every((item) => confirmed.has(item))) {
-      throw new CommandRefused(
-        this.name,
-        "Confirm every item on the (5)(g) checklist: the posted copy contains none of them, or they are redacted.",
-      );
-    }
-    const authorisingDirector = requiredText(this.name, "The authorising director", input.authorisingDirector);
-
-    await tx
-      .insertInto("associationDocumentPublication")
-      .values({
-        documentVersionId: latest.id,
-        associationId,
-        documentId: record.documentId,
-        publishedAt: now,
-        publisherId: actor.id,
-        publisherName: actor.name,
-        authorisingDirector,
-        redactionConfirmed: [...REDACTION_CHECKLIST],
-      })
-      .execute();
-
     return {
-      output: { documentVersionId: latest.id, version: latest.version },
-      audit: {
-        documentId: record.documentId,
-        documentVersionId: latest.id,
-        version: latest.version,
-        section: latest.section,
-        title: latest.title,
-        authorisingDirector,
-        redactionConfirmed: [...REDACTION_CHECKLIST],
+      output: {
+        batchId: batch.batchId,
+        published: latest.map(({ documentId, version }) => ({ documentId, documentVersionId: version.id, version: version.version })),
       },
+      audit,
     };
   },
 });
+
+/** The most files one Upload several takes. */
+export const MAX_UNSORTED_FILES = 50;
+
+/**
+ * Upload several (D-141): files go into the Unsorted tray, seen only in the
+ * Workspace, before or after launch. Any file type is kept, as an original may
+ * be (D-100); each takes the normal upload, scanning and audit path (D-123,
+ * D-143), with an audit entry of its own. A PDF is checked for a text layer and
+ * tags as it arrives (D-159), for when it becomes a posted copy.
+ */
+export const uploadUnsorted = defineCommand<
+  { associationId: string; files: readonly DocumentUpload[] },
+  { unsortedFileIds: string[] }
+>({
+  name: "association_document.upload_unsorted",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const { tx, now, actor, associationId } = context;
+    const uploads = input.files.filter((file) => file.uploadId);
+    if (uploads.length === 0) throw new CommandRefused(this.name, "Choose the files to upload.");
+    if (uploads.length > MAX_UNSORTED_FILES) {
+      throw new CommandRefused(this.name, `Upload at most ${MAX_UNSORTED_FILES} files at a time.`);
+    }
+    const unsortedFileIds: string[] = [];
+    const audit: AuditDetail[] = [];
+    for (const upload of uploads) {
+      let accessibility: PdfAccessibility | null = null;
+      const file = await keepFile(this.name, context, upload.fileName ? `“${upload.fileName}”` : "A file", upload, {
+        types: ANY_FILE_TYPES,
+        inspect: (bytes) => {
+          if (detectFileType(bytes) === "pdf") accessibility = checkPdfAccessibility(bytes);
+        },
+      });
+      const checked = accessibility as PdfAccessibility | null;
+      const id = randomUUID();
+      await tx
+        .insertInto("unsortedFile")
+        .values({
+          id,
+          associationId,
+          storedFileId: file.id,
+          pdfHasTextLayer: checked?.hasTextLayer ?? null,
+          pdfIsTagged: checked?.tagged ?? null,
+          uploadedAt: now,
+          uploadedById: actor.id,
+          uploadedByName: actor.name,
+        })
+        .execute();
+      unsortedFileIds.push(id);
+      audit.push({
+        unsortedFileId: id,
+        file: fileAudit(file),
+        pdfHasTextLayer: checked?.hasTextLayer,
+        pdfIsTagged: checked?.tagged,
+        batchSize: uploads.length,
+      });
+    }
+    return { output: { unsortedFileIds }, audit };
+  },
+});
+
+/**
+ * Sorting an unsorted file (D-141): the Manager places it in one section, as a
+ * new document, with its title and its own date; the app never suggests where.
+ * The same rules apply as to an upload into that section. The file is the
+ * posted copy, so it must be a PDF and carries its upload check (D-159), unless
+ * the Manager adds a redacted posted copy, which is checked in turn: the file
+ * then stays in the Workspace as the original (D-088). Sorting doesn't publish.
+ */
+export const sortUnsortedFile = defineCommand<
+  {
+    associationId: string;
+    unsortedFileId: string;
+    placement: Placement;
+    title: string;
+    /** The document's own date, YYYY-MM-DD. */
+    documentDate: string;
+    expiresOn?: string | null;
+    adoptionDirector?: string | null;
+    /** A redacted copy to post in the file's place: a PDF. The file then becomes the original. */
+    postedCopy?: DocumentUpload | null;
+  },
+  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility }
+>({
+  name: "association_document.sort_unsorted",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const unsorted = await unsortedFile(context.tx, input.unsortedFileId);
+    if (!unsorted) throw new CommandRefused(this.name, "There is no such unsorted file.");
+    const name = unsorted.file.fileName ? `“${unsorted.file.fileName}”` : "This file";
+    if (unsorted.sorted) throw new CommandRefused(this.name, `${name} is already sorted.`);
+
+    const placed = await place(this.name, context, input.placement);
+    const redacted = input.postedCopy?.uploadId ? input.postedCopy : null;
+    const isPdf = unsorted.file.contentType === CONTENT_TYPES.pdf;
+    if (!redacted && !isPdf) {
+      throw new CommandRefused(this.name, `${name} isn't a PDF. Choose the posted copy: a PDF of it, for owners to download.`);
+    }
+    const fields = await placedVersionFields(this.name, context, placed, {
+      ...input,
+      postedCopy: redacted ?? { uploadId: unsorted.file.id },
+    });
+    const kept: KeptFiles = redacted
+      ? { ...(await keepVersionFiles(this.name, context, { ...input, postedCopy: redacted })), originalFile: unsorted.file }
+      : { postedFile: unsorted.file, originalFile: null, accessibility: unsorted.accessibility! };
+    const { documentId, documentVersionId } = await insertDocument(context, placed, fields, kept, unsorted.id);
+    return {
+      output: { documentId, documentVersionId, accessibility: kept.accessibility },
+      audit: { documentId, documentVersionId, unsortedFileId: unsorted.id, ...placed.audit, ...versionAudit(fields, kept) },
+    };
+  },
+});
+
+/** An Unsorted tray file, with its kept file, its upload check if a PDF, and whether it is sorted yet. */
+async function unsortedFile(tx: Tx, unsortedFileId: string) {
+  if (!isId(unsortedFileId)) return undefined;
+  const row = await tx
+    .selectFrom("unsortedFile")
+    .innerJoin("storedFile", "storedFile.id", "unsortedFile.storedFileId")
+    .leftJoin("associationDocumentVersion", "associationDocumentVersion.unsortedFileId", "unsortedFile.id")
+    .select([
+      "unsortedFile.id",
+      "unsortedFile.pdfHasTextLayer",
+      "unsortedFile.pdfIsTagged",
+      "storedFile.id as fileId",
+      "storedFile.associationId",
+      "storedFile.contentType",
+      "storedFile.sizeBytes",
+      "storedFile.sha256",
+      "storedFile.storedAt",
+      "storedFile.fileName",
+      "associationDocumentVersion.id as sortedInto",
+    ])
+    .where("unsortedFile.id", "=", unsortedFileId)
+    .executeTakeFirst();
+  if (!row) return undefined;
+  const file: StoredFile = {
+    id: row.fileId,
+    associationId: row.associationId,
+    contentType: row.contentType,
+    sizeBytes: Number(row.sizeBytes),
+    sha256: row.sha256,
+    storedAt: row.storedAt,
+    fileName: row.fileName,
+  };
+  const accessibility: PdfAccessibility | null =
+    row.pdfHasTextLayer === null ? null : { hasTextLayer: row.pdfHasTextLayer, tagged: row.pdfIsTagged! };
+  return { id: row.id, file, accessibility, sorted: row.sortedInto !== null };
+}
+
+function isId(value: string): boolean {
+  return /^[0-9a-f-]{36}$/.test(value);
+}
 
 export const removeFromOwnerArea = defineCommand<
   { associationId: string; documentId: string; reason: string },
@@ -531,41 +862,17 @@ export const addDirectorCertificate = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute(context, input) {
-    const { tx, now, associationId } = context;
-    const entry = await servingEntry(this.name, tx, input.directorEntryId);
-    if (!CERTIFICATE_KINDS.some((kind) => kind.kind === input.certificateKind)) {
-      throw new CommandRefused(this.name, "Choose the kind of certificate.");
-    }
-    const fields = await versionFields(this.name, context, "director_certifications", input);
-    const { today } = await associationCalendar(tx, associationId, now);
-    if (fields.documentDate > today) throw new CommandRefused(this.name, "The certificate's completion date can't be after today.");
+    const placed = await place(this.name, context, {
+      kind: "certificate",
+      directorEntryId: input.directorEntryId,
+      certificateKind: input.certificateKind,
+    });
+    const fields = await placedVersionFields(this.name, context, placed, input);
     const kept = await keepVersionFiles(this.name, context, input);
-
-    const documentId = randomUUID();
-    await tx
-      .insertInto("associationDocument")
-      .values({
-        id: documentId,
-        associationId,
-        section: "director_certifications",
-        directorEntryId: input.directorEntryId,
-        certificateKind: input.certificateKind,
-        createdAt: now,
-      })
-      .execute();
-    const documentVersionId = await insertVersion(context, documentId, 1, fields, kept);
-
+    const { documentId, documentVersionId } = await insertDocument(context, placed, fields, kept);
     return {
       output: { documentId, documentVersionId, accessibility: kept.accessibility },
-      audit: {
-        documentId,
-        documentVersionId,
-        section: "director_certifications",
-        directorEntryId: input.directorEntryId,
-        directorName: entry.directorName,
-        certificateKind: input.certificateKind,
-        ...versionAudit(fields, kept),
-      },
+      audit: { documentId, documentVersionId, ...placed.audit, ...versionAudit(fields, kept) },
     };
   },
 });
@@ -881,6 +1188,7 @@ async function insertVersion(
   version: number,
   fields: VersionFields,
   { postedFile, originalFile, accessibility }: KeptFiles,
+  unsortedFileId: string | null = null,
 ): Promise<string> {
   const id = randomUUID();
   await tx
@@ -899,6 +1207,7 @@ async function insertVersion(
       originalFileId: originalFile?.id ?? null,
       postedHasTextLayer: accessibility.hasTextLayer,
       postedIsTagged: accessibility.tagged,
+      unsortedFileId,
       addedAt: now,
       addedById: actor.id,
       addedByName: actor.name,

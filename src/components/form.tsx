@@ -208,6 +208,7 @@ export function RadioGroupField({
   defaultValue,
   required,
   className,
+  onChange,
 }: {
   legend: string;
   hint?: React.ReactNode;
@@ -216,6 +217,8 @@ export function RadioGroupField({
   defaultValue?: string;
   required?: boolean;
   className?: string;
+  /** Called with the option chosen, for a choice that shows or hides other fields. */
+  onChange?: (value: string) => void;
 }) {
   const id = useId();
   const hintId = `${id}-hint`;
@@ -236,6 +239,7 @@ export function RadioGroupField({
               value={option.value}
               defaultChecked={defaultValue === option.value}
               required={required}
+              onChange={onChange && (() => onChange(option.value))}
               className="size-6 accent-primary"
             />
             {option.label}

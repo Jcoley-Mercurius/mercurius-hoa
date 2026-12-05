@@ -2,9 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { certificateKindLabel, isDirectorCertifications } from "@/lib/association-documents";
-import { formatCalendarDate, formatInstant } from "@/lib/format";
+import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
+import { MAX_UNSORTED_FILES } from "@/server/association-documents/commands";
 import {
   listAssociationDocuments,
+  type UnsortedFile,
   type WorkspaceDirector,
   type WorkspaceDocument,
   type WorkspaceDuty,
@@ -16,7 +18,7 @@ import { localDate } from "@/server/clock/calendar";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../session";
 import { describeStanding } from "./describe";
-import { AddDirectorForm, ConfirmNoneForm, TickDutyForm, UploadDocumentForm } from "./forms";
+import { AddDirectorForm, ConfirmNoneForm, TickDutyForm, UploadDocumentForm, UploadSeveralForm } from "./forms";
 
 type Props = { params: Promise<{ associationId: string }> };
 
@@ -31,13 +33,16 @@ export const metadata: Metadata = { title: "Association documents" };
  * waiting), an insurance policy's expiry, and a flag when its posted copy failed
  * the accessibility check (D-159). Director certifications list one entry per
  * director (D-093). The retention rules section leads to the app's draft (D-090).
+ * Upload several puts files in the Unsorted tray, each sorted from its own page
+ * (D-141), and the documents waiting to be published can be published together
+ * with one (5)(g) confirmation (D-142).
  */
 export default async function AssociationDocumentsPage({ params }: Props) {
   const { associationId } = await params;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
   const now = clock.now();
-  const [{ sections, checklist, directors, duties }, record] = await Promise.all([
+  const [{ sections, checklist, directors, duties, unsorted, waitingToPublish }, record] = await Promise.all([
     listAssociationDocuments(database, associationId, now),
     getAssociationRecord(database, associationId),
   ]);
@@ -107,11 +112,55 @@ export default async function AssociationDocumentsPage({ params }: Props) {
         )}
       </section>
 
+      {waitingToPublish.length > 0 && (
+        <section aria-labelledby="waiting-heading" className="mt-12 border-t border-border pt-8">
+          <h2 id="waiting-heading" className="mb-2 text-2xl font-semibold">
+            Waiting to be published
+          </h2>
+          <p className="max-w-prose">
+            {waitingToPublish.length === 1
+              ? "1 document is uploaded but not published."
+              : `${waitingToPublish.length} documents are uploaded but not published.`}{" "}
+            Publish each from its own page, or{" "}
+            <Link href={`/associations/${associationId}/documents/publish`} prefetch={false}>
+              publish several at once
+            </Link>{" "}
+            with one (5)(g) confirmation.
+          </p>
+        </section>
+      )}
+
+      <section aria-labelledby="unsorted-heading" className="mt-12 border-t border-border pt-8">
+        <h2 id="unsorted-heading" className="mb-2 text-2xl font-semibold">
+          Unsorted
+        </h2>
+        <p className="mb-4 max-w-prose text-muted-foreground">
+          Files uploaded with Upload several, waiting to be sorted into a section. Only Managers see them, and an unsorted
+          file can never be published.
+        </p>
+        {unsorted.length === 0 ? (
+          <p className="text-muted-foreground">Nothing unsorted.</p>
+        ) : (
+          <UnsortedTable associationId={associationId} files={unsorted} timeZone={timeZone} />
+        )}
+      </section>
+
       <section aria-labelledby="upload-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="upload-heading" className="mb-4 text-2xl font-semibold">
           Upload a document
         </h2>
         <UploadDocumentForm associationId={associationId} fiscalYears={fiscalYears} currentFiscalYear={currentFiscalYear} />
+      </section>
+
+      <section aria-labelledby="upload-several-heading" className="mt-12 border-t border-border pt-8">
+        <h2 id="upload-several-heading" className="mb-2 text-2xl font-semibold">
+          Upload several
+        </h2>
+        <p className="mb-4 max-w-prose text-muted-foreground">
+          For bringing many files across at once. They go into Unsorted; then you sort each into its section, with its
+          title and date, before it can be published.
+        </p>
+        <UploadSeveralForm associationId={associationId} maxFiles={MAX_UNSORTED_FILES} />
       </section>
 
       <section aria-labelledby="sections-heading" className="mt-12 border-t border-border pt-8">
@@ -196,6 +245,47 @@ export default async function AssociationDocumentsPage({ params }: Props) {
         })}
       </section>
     </main>
+  );
+}
+
+function UnsortedTable({ associationId, files, timeZone }: { associationId: string; files: UnsortedFile[]; timeZone: string }) {
+  return (
+    <table className="w-full border-collapse text-left">
+      <caption className="sr-only">Unsorted files, oldest first</caption>
+      <thead>
+        <tr className="border-b-2 border-foreground/60">
+          <th scope="col" className="py-2 pr-4">
+            File
+          </th>
+          <th scope="col" className="py-2 pr-4">
+            Uploaded
+          </th>
+          <th scope="col" className="py-2">
+            <span className="sr-only">Sort</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {files.map((unsorted) => (
+          <tr key={unsorted.id} className="border-b border-border align-top">
+            <th scope="row" className="py-2 pr-4 font-normal">
+              <a href={`/associations/${associationId}/files/${unsorted.file.id}`}>{unsorted.file.fileName ?? "Unnamed file"}</a>
+              <span className="block text-sm text-muted-foreground">
+                {unsorted.isPdf ? "PDF" : "Not a PDF"}, {formatFileSize(unsorted.file.sizeBytes)}
+              </span>
+            </th>
+            <td className="py-2 pr-4">
+              {formatInstant(unsorted.uploadedAt, timeZone)} by {unsorted.uploadedByName}
+            </td>
+            <td className="py-2">
+              <Link href={`/associations/${associationId}/documents/unsorted/${unsorted.id}`} prefetch={false}>
+                Sort<span className="sr-only"> {unsorted.file.fileName ?? "this file"}</span>
+              </Link>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

@@ -160,7 +160,25 @@ export interface WorkspaceDirector {
   certificates: WorkspaceDocument[];
 }
 
+/** A file in the Unsorted tray (D-141): Workspace only, never Published until sorted into a section. */
+export interface UnsortedFile {
+  id: string;
+  file: WorkspaceDocumentFile;
+  /** The D-159 check of a PDF, for when it becomes a posted copy; null for any other type. */
+  accessibilityWarning: string | null;
+  isPdf: boolean;
+  uploadedAt: Date;
+  uploadedByName: string;
+}
+
 export interface WorkspaceDocuments {
+  /** The Unsorted tray, oldest first: files uploaded with Upload several and not yet sorted. */
+  unsorted: UnsortedFile[];
+  /**
+   * Every document whose latest version can be Published now, in section order:
+   * what the batch Publish screen lists (D-142).
+   */
+  waitingToPublish: WorkspaceDocument[];
   sections: WorkspaceSection[];
   checklist: { section: ChecklistSection; heading: string; status: SectionStatus }[];
   /** Section i's entries: serving directors first, by name, then those no longer serving. */
@@ -378,7 +396,12 @@ export async function listAssociationDocuments(
     const duties = (await copyOrNoticeDuties(tx, documents, calendar)).toSorted(
       (a, b) => Number(a.done !== null) - Number(b.done !== null) || a.dueOn.localeCompare(b.dueOn) || a.title.localeCompare(b.title),
     );
-    return { sections, checklist, directors, duties };
+    const waitingToPublish = sections.flatMap(({ info, documents: inSection }) =>
+      (isDirectorCertifications(info.section) ? servingDirectors.flatMap((director) => director.certificates) : inSection).filter(
+        (document) => document.publication === null,
+      ),
+    );
+    return { unsorted: await unsortedFiles(tx), waitingToPublish, sections, checklist, directors, duties };
   });
 }
 
@@ -475,6 +498,47 @@ export async function getRetentionRulesWorkspace(
       rules: documents.find((document) => document.section === "retention_rules") ?? null,
     };
   });
+}
+
+/** One file in the Unsorted tray, for its sorting page; null once it is sorted, or if there is none. */
+export async function getUnsortedFile(database: Database, associationId: string, unsortedFileId: string): Promise<UnsortedFile | null> {
+  if (!isId(unsortedFileId)) return null;
+  return database.inAssociation(
+    associationId,
+    async (tx) => (await unsortedFiles(tx)).find((file) => file.id === unsortedFileId) ?? null,
+  );
+}
+
+/** The Unsorted tray: every file uploaded with Upload several and not yet sorted, oldest first. */
+async function unsortedFiles(tx: Tx): Promise<UnsortedFile[]> {
+  const rows = await tx
+    .selectFrom("unsortedFile")
+    .innerJoin("storedFile", "storedFile.id", "unsortedFile.storedFileId")
+    .leftJoin("associationDocumentVersion", "associationDocumentVersion.unsortedFileId", "unsortedFile.id")
+    .where("associationDocumentVersion.id", "is", null)
+    .select([
+      "unsortedFile.id",
+      "unsortedFile.pdfHasTextLayer",
+      "unsortedFile.pdfIsTagged",
+      "unsortedFile.uploadedAt",
+      "unsortedFile.uploadedByName",
+      "storedFile.id as fileId",
+      "storedFile.fileName",
+      "storedFile.contentType",
+      "storedFile.sizeBytes",
+    ])
+    .orderBy("unsortedFile.uploadedAt")
+    .orderBy("storedFile.fileName")
+    .execute();
+  return rows.map((row) => ({
+    id: row.id,
+    file: { id: row.fileId, fileName: row.fileName, contentType: row.contentType, sizeBytes: Number(row.sizeBytes) },
+    isPdf: row.pdfHasTextLayer !== null,
+    accessibilityWarning:
+      row.pdfHasTextLayer === null ? null : accessibilityWarning({ hasTextLayer: row.pdfHasTextLayer, tagged: row.pdfIsTagged! }),
+    uploadedAt: row.uploadedAt,
+    uploadedByName: row.uploadedByName,
+  }));
 }
 
 function isId(value: string): boolean {
