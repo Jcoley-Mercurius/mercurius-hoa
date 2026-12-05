@@ -23,9 +23,11 @@ import {
   addAssociationDocument,
   addDirectorCertificate,
   addDirectorEntry,
+  adoptRetentionRulesDraft,
   confirmNoneAsOf,
   publishToOwnerArea,
   replaceAssociationDocument,
+  saveRetentionRulesDraft,
   tickCopyOrNotice,
 } from "@/server/association-documents/commands";
 import { addCalendarDays } from "@/lib/calendar-date";
@@ -38,6 +40,7 @@ import { accessRequestStatement, submitAccessRequest } from "@/server/owner-area
 import { acceptOwnerInvitation, inviteOwner, viewOwnerInvitation } from "@/server/owner-area/invitations";
 import { suspendOwnerLogin } from "@/server/owner-area/logins";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
+import { retentionRulesDraft } from "@/server/retention/draft";
 import { applyRosterUpload } from "@/server/roster/commands";
 import { getRoster, getRosterOwner } from "@/server/roster/queries";
 import {
@@ -148,6 +151,8 @@ export const HERON_REACH_TIMELINE = {
   launched: -90,
   /** The first owner is invited and accepts; one more each day after, ending before R−40. */
   firstOwnerLogin: -89,
+  /** The Board adopts the records retention rules from the app's draft; Dana records it and publishes them (D-090). */
+  retentionRulesAdopted: -60,
   /** Dana posts the clubhouse rental form under Other documents. */
   clubhouseFormPosted: -42,
   /** The same day, Dana replaces the rules posted at launch with the revised rules adopted at R−200 (D-087). */
@@ -454,16 +459,39 @@ export async function seedHeronReach({
   });
   for (const documentId of foundingIds) await publishSeedDocument(run, associationId, documentId);
 
-  // From here the story moves forward day by day. Each step first posts any
-  // seed document due by then, on its own day, so time never runs backwards.
-  const due = seedDocuments
-    .filter((document) => document.posted > HERON_REACH_TIMELINE.launched)
-    .toSorted((a, b) => a.posted - b.posted);
+  // The Board adopts the retention rules from the app's draft, unedited. Dana
+  // saves the draft, records the adoption and publishes the rules (D-090).
+  const adoptRetentionRules = async () => {
+    const { draftId } = await run(saveRetentionRulesDraft, DANA_WHITFIELD, {
+      associationId,
+      body: retentionRulesDraft({ associationName: HERON_REACH.legalName, longerRetentionYears: null }),
+    });
+    const { documentId } = await run(adoptRetentionRulesDraft, DANA_WHITFIELD, {
+      associationId,
+      draftId,
+      adoptedOn: calendarDay(HERON_REACH_TIMELINE.retentionRulesAdopted),
+      adoptionDirector: MARJORIE_KEANE,
+    });
+    await publishSeedDocument(run, associationId, documentId);
+  };
+
+  // From here the story moves forward day by day. Each step first does what is
+  // due by then, each on its own day, so time never runs backwards: a seed
+  // document posted, or the retention rules adopted.
+  const due = [
+    ...seedDocuments
+      .filter((document) => document.posted > HERON_REACH_TIMELINE.launched)
+      .map((document) => ({
+        day: document.posted,
+        step: async () => publishSeedDocument(run, associationId, await uploadDocument(document)),
+      })),
+    { day: HERON_REACH_TIMELINE.retentionRulesAdopted, step: adoptRetentionRules },
+  ].toSorted((a, b) => a.day - b.day);
   const postDue = async (through: number) => {
-    while (due.length > 0 && due[0]!.posted <= through) {
-      const document = due.shift()!;
-      at(document.posted);
-      await publishSeedDocument(run, associationId, await uploadDocument(document));
+    while (due.length > 0 && due[0]!.day <= through) {
+      const { day, step } = due.shift()!;
+      at(day);
+      await step();
     }
   };
   const advance = async (days: number) => {

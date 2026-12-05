@@ -90,7 +90,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     const audit = (await listAuditEntries(database, associationId)).filter(
       (e) => !e.command.startsWith("notice.") && !e.command.startsWith("bid_request.") && !e.command.startsWith("owner_area.") &&
         !e.command.startsWith("access_request.") && !e.command.startsWith("association_document.") &&
-        !e.command.startsWith("director_entry.") && !e.command.startsWith("copy_or_notice."),
+        !e.command.startsWith("director_entry.") && !e.command.startsWith("copy_or_notice.") &&
+        !e.command.startsWith("retention_rules."),
     );
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
@@ -444,7 +445,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       ],
       director_officer_contracts: "None as of 2026-08-08", // R−100
       conflict_documents: "None as of 2026-08-08",
-      retention_rules: [],
+      // Adopted by the Board from the app's draft at R−60, and published the same day (D-090).
+      retention_rules: [["Records retention rules", "2026-09-17", "Posted 2026-09-17"]],
       other_documents: [
         ["Clubhouse rental form", "2026-07-19", "Posted 2026-10-05"], // R−120, posted R−42
         ["Approved minutes of the Board Meeting", "2026-09-14", "Posted 2026-10-13"], // R−63, posted R−34
@@ -454,7 +456,7 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     // Every posted copy passes the accessibility check, and each Publish was confirmed and authorised.
     const { sections, checklist, directors, duties } = await listAssociationDocuments(database, associationId, R);
     const documents = sections.flatMap((section) => section.documents);
-    expect(documents).toHaveLength(24);
+    expect(documents).toHaveLength(25);
     for (const document of documents) {
       expect(document.accessibilityWarning).toBeNull();
       expect(document.publication).toMatchObject({ publisherName: DANA_WHITFIELD.name, authorisingDirector: MARJORIE_KEANE });
@@ -486,7 +488,15 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       financial_reports: "posted",
       insurance: "posted",
       director_certifications: "posted",
+      retention_rules: "posted",
     });
+    const retention = documents.find((document) => document.section === "retention_rules")!;
+    expect(retention).toMatchObject({ adoptionDirector: MARJORIE_KEANE, madeFromDraft: true, documentDate: "2026-09-17" });
+    // Bylaws still in force are current; the rules replaced at R−42 count 7 years from then (D-089; L-25).
+    expect(rules.versions.map((version) => version.disposal)).toEqual([
+      { kind: "after_currency_ends", years: 7 },
+      { kind: "on", date: "2033-10-05", from: "2026-10-05", years: 7, counts: "from_end_of_currency" },
+    ]);
 
     // Tasha Brooks, appointed at R−40, is pending with her 90-day date at R+50 (S6).
     expect(directors.map((director) => [director.directorName, director.standing])).toEqual([

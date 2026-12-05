@@ -22,7 +22,9 @@ import type { Tx } from "@/server/db/database";
 import { ANY_FILE_TYPES, MAX_FILE_BYTES } from "@/server/files/file-types";
 import { FileRefused, type StoredFile } from "@/server/files/file-store";
 import { checkPdfAccessibility, type PdfAccessibility } from "@/server/files/pdf-accessibility";
+import { writePdf } from "@/server/files/pdf-writer";
 import { isNeverPublished, neverPublishedRefusal, type NeverPublishedRecord } from "@/server/owner-area/never-published";
+import { adoptionLine, RETENTION_RULES_TITLE, rulesParagraphs } from "@/server/retention/draft";
 import { associationCalendar, postedDocumentCounts, postedDocuments } from "./queries";
 import { certificateDueOn } from "./section-status";
 
@@ -64,6 +66,12 @@ import { certificateDueOn } from "./section-status";
  * - Copy-or-notice duties (D-097; L-26): an amendment, an adopted budget or a
  *   financial report carries one. Ticking it records "done on <date>"; posting
  *   never meets it.
+ * - Records retention rules (D-090; § 720.303(4)(c)): the section holds one
+ *   document, and every version of it records the day the Board adopted it, as
+ *   its document date, and the typed director confirming the adoption, so rules
+ *   the Board hasn't adopted can't be Published. The Manager uploads an adopted
+ *   policy, or edits and saves the app's draft and then records the Board's
+ *   adoption of it; the app makes the posted copy from the saved draft.
  */
 
 /** A file for a document: an upload, with the name the browser gave it. */
@@ -83,10 +91,15 @@ interface VersionInput {
   original?: DocumentUpload | null;
 }
 
-/** An insurance policy's version also records when it expires (D-094). */
-interface PolicyVersionInput extends VersionInput {
+/** What some sections' versions also record: an insurance policy's expiry (D-094), the rules' adoption (D-090). */
+interface SectionVersionInput extends VersionInput {
   /** Insurance policies only, and required for them: the last day the policy covers, YYYY-MM-DD. */
   expiresOn?: string | null;
+  /**
+   * Retention rules only, and required for them: the typed director confirming
+   * the Board adopted it. The document date is the day it was adopted.
+   */
+  adoptionDirector?: string | null;
 }
 
 export const addAssociationDocument = defineCommand<
@@ -97,7 +110,7 @@ export const addAssociationDocument = defineCommand<
     fiscalYear?: number | null;
     /** Budgets only: a proposed budget, not yet adopted. */
     proposed?: boolean;
-  } & PolicyVersionInput,
+  } & SectionVersionInput,
   { documentId: string; documentVersionId: string; accessibility: PdfAccessibility }
 >({
   name: "association_document.add",
@@ -110,7 +123,10 @@ export const addAssociationDocument = defineCommand<
       throw new CommandRefused(this.name, "Add a director certificate from the director's entry under Director certifications.");
     }
     const fiscal = await fiscalYearFields(this.name, context, input.section, input);
-    const fields = versionFields(this.name, input.section, input);
+    if (input.section === "retention_rules" && (await retentionRulesDocument(tx))) {
+      throw new CommandRefused(this.name, "The retention rules are already uploaded. To post new rules, open them and use Replace.");
+    }
+    const fields = await versionFields(this.name, context, input.section, input);
     const kept = await keepVersionFiles(this.name, context, input);
 
     const documentId = randomUUID();
@@ -200,7 +216,7 @@ export const addAmendment = defineCommand<
     if (base.amendsDocumentId !== null) {
       throw new CommandRefused(this.name, "Add an amendment to its base document, not to another amendment.");
     }
-    const fields = versionFields(this.name, base.section, input);
+    const fields = await versionFields(this.name, context, base.section, input);
     const kept = await keepVersionFiles(this.name, context, input);
 
     const documentId = randomUUID();
@@ -225,7 +241,7 @@ export const addAmendment = defineCommand<
 });
 
 export const replaceAssociationDocument = defineCommand<
-  { associationId: string; documentId: string } & PolicyVersionInput,
+  { associationId: string; documentId: string } & SectionVersionInput,
   { documentVersionId: string; version: number; accessibility: PdfAccessibility }
 >({
   name: "association_document.replace",
@@ -242,7 +258,7 @@ export const replaceAssociationDocument = defineCommand<
       .limit(1)
       .executeTakeFirst();
     if (!latest) throw new CommandRefused(this.name, "There is no such document.");
-    const fields = versionFields(this.name, latest.section, input);
+    const fields = await versionFields(this.name, context, latest.section, input);
     const kept = await keepVersionFiles(this.name, context, input);
 
     const version = latest.version + 1;
@@ -520,7 +536,7 @@ export const addDirectorCertificate = defineCommand<
     if (!CERTIFICATE_KINDS.some((kind) => kind.kind === input.certificateKind)) {
       throw new CommandRefused(this.name, "Choose the kind of certificate.");
     }
-    const fields = versionFields(this.name, "director_certifications", input);
+    const fields = await versionFields(this.name, context, "director_certifications", input);
     const { today } = await associationCalendar(tx, associationId, now);
     if (fields.documentDate > today) throw new CommandRefused(this.name, "The certificate's completion date can't be after today.");
     const kept = await keepVersionFiles(this.name, context, input);
@@ -663,15 +679,136 @@ export const tickCopyOrNotice = defineCommand<
   },
 });
 
-/** A version's checked fields: its title, its own date and, for an insurance policy, its expiry. */
+/** The most a saved draft of the retention rules may hold, in characters, as the database allows. */
+const MAX_DRAFT_LENGTH = 50_000;
+
+export const saveRetentionRulesDraft = defineCommand<{ associationId: string; body: string }, { draftId: string }>({
+  name: "retention_rules.save_draft",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId }, input) {
+    const body = input.body.replace(/\r\n/g, "\n").trim();
+    if (rulesParagraphs(body).length === 0) throw new CommandRefused(this.name, "Write the retention rules before saving the draft.");
+    if (body.length > MAX_DRAFT_LENGTH) {
+      throw new CommandRefused(this.name, `The draft is too long: at most ${MAX_DRAFT_LENGTH.toLocaleString("en-US")} characters.`);
+    }
+    const latest = await latestRetentionRulesDraft(tx);
+    if (latest?.body === body) throw new CommandRefused(this.name, "The draft hasn't changed since it was last saved.");
+
+    const draftId = randomUUID();
+    await tx
+      .insertInto("retentionRulesDraft")
+      .values({ id: draftId, associationId, body, savedAt: now, savedById: actor.id, savedByName: actor.name })
+      .execute();
+    return { output: { draftId }, audit: { draftId, paragraphs: rulesParagraphs(body).length, characters: body.length } };
+  },
+});
+
+export const adoptRetentionRulesDraft = defineCommand<
+  {
+    associationId: string;
+    /** The saved draft the Board adopted: the latest one. */
+    draftId: string;
+    /** YYYY-MM-DD: the day the Board adopted it. */
+    adoptedOn: string;
+    /** The typed director confirming the Board adopted it (D-010). */
+    adoptionDirector: string;
+  },
+  { documentId: string; documentVersionId: string; version: number }
+>({
+  name: "retention_rules.adopt_draft",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const { tx, now, associationId, keepMade } = context;
+    const draft = await latestRetentionRulesDraft(tx);
+    if (!draft) throw new CommandRefused(this.name, "Save the draft before recording the Board's adoption of it.");
+    if (draft.id !== input.draftId) {
+      throw new CommandRefused(this.name, "The draft was saved again since you opened it. Check the latest draft, then record its adoption.");
+    }
+    const adoptionDirector = await adoptionFields(this.name, context, "retention_rules", {
+      documentDate: input.adoptedOn,
+      adoptionDirector: input.adoptionDirector,
+    });
+    const { legalName } = await tx
+      .selectFrom("association")
+      .select("legalName")
+      .where("id", "=", associationId)
+      .executeTakeFirstOrThrow();
+
+    // The posted copy, made from the draft as the Board adopted it, with the day it did.
+    const bytes = writePdf({
+      title: RETENTION_RULES_TITLE,
+      paragraphs: [...rulesParagraphs(draft.body), adoptionLine(legalName, input.adoptedOn)],
+      producer: "Mercurius HOA",
+    });
+    const postedFile = await keepMade({ bytes, type: "pdf", fileName: `Records retention rules ${input.adoptedOn}.pdf` });
+    const kept: KeptFiles = { postedFile, originalFile: null, accessibility: checkPdfAccessibility(bytes) };
+    const fields: VersionFields = {
+      title: RETENTION_RULES_TITLE,
+      documentDate: input.adoptedOn,
+      expiresOn: null,
+      adoptionDirector,
+      retentionRulesDraftId: draft.id,
+    };
+
+    // The section's one document: new rules are a new version of it.
+    const existing = await retentionRulesDocument(tx);
+    const documentId = existing?.id ?? randomUUID();
+    const version = (existing?.version ?? 0) + 1;
+    if (!existing) {
+      await tx
+        .insertInto("associationDocument")
+        .values({ id: documentId, associationId, section: "retention_rules", createdAt: now })
+        .execute();
+    }
+    const documentVersionId = await insertVersion(context, documentId, version, fields, kept);
+
+    return {
+      output: { documentId, documentVersionId, version },
+      audit: {
+        documentId,
+        documentVersionId,
+        version,
+        section: "retention_rules",
+        replacedTitle: existing?.title,
+        ...versionAudit(fields, kept),
+      },
+    };
+  },
+});
+
+/** The latest saved draft of the retention rules, or undefined. */
+async function latestRetentionRulesDraft(tx: Tx) {
+  return tx
+    .selectFrom("retentionRulesDraft")
+    .select(["id", "body"])
+    .orderBy("sequence", "desc")
+    .limit(1)
+    .executeTakeFirst();
+}
+
+/**
+ * A version's checked fields: its title, its own date and, for an insurance
+ * policy, its expiry; for the retention rules, the director confirming the
+ * Board's adoption and the draft the app made it from, if it did.
+ */
 interface VersionFields {
   title: string;
   documentDate: string;
   expiresOn: string | null;
+  adoptionDirector: string | null;
+  retentionRulesDraftId: string | null;
 }
 
-function versionFields(command: string, section: UploadSection, input: PolicyVersionInput): VersionFields {
+async function versionFields(
+  command: string,
+  context: CommandContext,
+  section: UploadSection,
+  input: SectionVersionInput,
+): Promise<VersionFields> {
   const title = requiredText(command, "The document's title", input.title);
+  const adoptionDirector = await adoptionFields(command, context, section, input);
   if (!isCalendarDate(input.documentDate)) {
     throw new CommandRefused(command, "Enter the document's date: when it took effect, was adopted or was recorded.");
   }
@@ -684,7 +821,39 @@ function versionFields(command: string, section: UploadSection, input: PolicyVer
     throw new CommandRefused(command, "The policy can't expire before its document date.");
   }
   if (!input.postedCopy.uploadId) throw new CommandRefused(command, "Choose the posted copy: a PDF.");
-  return { title, documentDate: input.documentDate, expiresOn };
+  return { title, documentDate: input.documentDate, expiresOn, adoptionDirector, retentionRulesDraftId: null };
+}
+
+/**
+ * The retention rules' adoption (D-090): the day the Board adopted them, as the
+ * document date, and the typed director confirming it. Nothing else records one.
+ */
+async function adoptionFields(
+  command: string,
+  { tx, now, associationId }: Pick<CommandContext, "tx" | "now" | "associationId">,
+  section: UploadSection,
+  input: { documentDate: string; adoptionDirector?: string | null },
+): Promise<string | null> {
+  if (section !== "retention_rules") {
+    if (input.adoptionDirector?.trim()) throw new CommandRefused(command, "Only the retention rules record the Board's adoption.");
+    return null;
+  }
+  if (!isCalendarDate(input.documentDate)) throw new CommandRefused(command, "Enter the date the Board adopted the retention rules.");
+  const { today } = await associationCalendar(tx, associationId, now);
+  if (input.documentDate > today) throw new CommandRefused(command, "The date the Board adopted the retention rules can't be after today.");
+  return requiredText(command, "The director confirming the Board adopted them", input.adoptionDirector ?? "");
+}
+
+/** The retention rules document, if there is one: its id, and its latest version and title. */
+async function retentionRulesDocument(tx: Tx) {
+  return tx
+    .selectFrom("associationDocument")
+    .innerJoin("associationDocumentVersion", "associationDocumentVersion.documentId", "associationDocument.id")
+    .select(["associationDocument.id", "associationDocumentVersion.version", "associationDocumentVersion.title"])
+    .where("associationDocument.section", "=", "retention_rules")
+    .orderBy("associationDocumentVersion.version", "desc")
+    .limit(1)
+    .executeTakeFirst();
 }
 
 interface KeptFiles {
@@ -724,6 +893,8 @@ async function insertVersion(
       title: fields.title,
       documentDate: fields.documentDate,
       expiresOn: fields.expiresOn,
+      adoptionDirector: fields.adoptionDirector,
+      retentionRulesDraftId: fields.retentionRulesDraftId,
       postedFileId: postedFile.id,
       originalFileId: originalFile?.id ?? null,
       postedHasTextLayer: accessibility.hasTextLayer,
@@ -741,6 +912,8 @@ function versionAudit(fields: VersionFields, { postedFile, originalFile, accessi
     title: fields.title,
     documentDate: fields.documentDate,
     expiresOn: fields.expiresOn ?? undefined,
+    adoptionDirector: fields.adoptionDirector ?? undefined,
+    retentionRulesDraftId: fields.retentionRulesDraftId ?? undefined,
     postedCopy: fileAudit(postedFile),
     original: originalFile ? fileAudit(originalFile) : undefined,
     postedHasTextLayer: accessibility.hasTextLayer,

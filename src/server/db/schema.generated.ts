@@ -216,6 +216,7 @@ export interface AssociationDocumentVersion {
   addedAt: Timestamp;
   addedById: string;
   addedByName: string;
+  adoptionDirector: string | null;
   associationId: string;
   documentDate: string;
   documentId: string;
@@ -225,6 +226,7 @@ export interface AssociationDocumentVersion {
   postedFileId: string;
   postedHasTextLayer: boolean;
   postedIsTagged: boolean;
+  retentionRulesDraftId: string | null;
   title: string;
   version: number;
 }
@@ -616,6 +618,16 @@ export interface PeopleVerification {
   value: string;
 }
 
+export interface RetentionRulesDraft {
+  associationId: string;
+  body: string;
+  id: string;
+  savedAt: Timestamp;
+  savedById: string;
+  savedByName: string;
+  sequence: Generated<Int8>;
+}
+
 export interface RosterHolding {
   associationId: string;
   endedAt: Timestamp | null;
@@ -735,6 +747,7 @@ export interface DB {
   "people.twoFactor": PeopleTwoFactor;
   "people.user": PeopleUser;
   "people.verification": PeopleVerification;
+  retentionRulesDraft: RetentionRulesDraft;
   rosterHolding: RosterHolding;
   rosterOwner: RosterOwner;
   rosterParcel: RosterParcel;

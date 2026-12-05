@@ -16,6 +16,7 @@ import {
   type BidRequestDetail,
 } from "@/server/bid-requests/queries";
 import { peopleServices } from "@/server/people/runtime";
+import { bidDisposal, describeDisposal } from "@/server/retention/disposal-dates";
 import { requireManagerOf } from "../../../../session";
 import { AttachScopeDocumentForm } from "../bid-forms";
 import { CancelBidRequestForm, CloseBiddingForm, PublishBidListForm, ReopenBiddingForm } from "../closing-forms";
@@ -30,7 +31,8 @@ export const metadata: Metadata = { title: "Bid Request" };
  * prompt to close once the due date has passed, and closing, reopening and
  * cancelling; the Bid List once bidding closes; its details and the answer to
  * "competitive Bids required?" with the 10% figure; its scope documents and Scope
- * Lines; and its Candidates with their source, outcome and Bid. Only an Open Bid
+ * Lines; and its Candidates with their source, outcome and Bid, and the Bids'
+ * earliest disposal date, for information only (D-089). Only an Open Bid
  * Request can be changed.
  */
 export default async function BidRequestPage({ params }: Props) {
@@ -160,6 +162,13 @@ export default async function BidRequestPage({ params }: Props) {
           candidates={request.candidates}
           open={open}
         />
+        {request.candidates.length > 0 && (
+          <p className="mb-6 max-w-prose text-muted-foreground">
+            Each Bid is an Official Record, kept at least 1 year from the close of bidding (§ 720.303(4)(a)9). Earliest
+            disposal: {describeDisposal(bidDisposal(open ? null : request.closedOn), request.today)}. For information only: nothing is
+            deleted.
+          </p>
+        )}
         {open && (
           <>
             <h3 id="add-candidate" className="mb-3 text-xl font-semibold">

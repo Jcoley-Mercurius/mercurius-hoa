@@ -30,12 +30,14 @@ import {
   addCertificateAction,
   addDirectorAction,
   addDocumentAction,
+  adoptRetentionDraftAction,
   beginDocumentUploadAction,
   confirmNoneAction,
   directorLeftAction,
   publishDocumentAction,
   removeDocumentAction,
   replaceDocumentAction,
+  saveRetentionDraftAction,
   tickDutyAction,
 } from "./actions";
 
@@ -45,7 +47,9 @@ import {
  * Owner Area, and confirming "None as of" for an empty section (D-085, D-087,
  * D-088, D-094, D-100). Budgets and financial reports are uploaded for a fiscal
  * year (D-098); director certificates are added from a director's entry
- * (D-093); copy-or-notice duties are ticked done (D-097).
+ * (D-093); copy-or-notice duties are ticked done (D-097). The retention rules
+ * record the Board's adoption, whether uploaded or made from the app's draft
+ * (D-090).
  */
 
 const MEGABYTES = MAX_FILE_BYTES / (1024 * 1024);
@@ -62,15 +66,43 @@ function withDocumentFiles(
   );
 }
 
+/** The Board's adoption of the retention rules (D-090): the day it adopted them and the typed director. */
+function AdoptionFields({ state, dateName }: { state: FormState; dateName: string }) {
+  return (
+    <>
+      <Field
+        label="Adopted by the Board on"
+        hint="The day the Board adopted these rules. Owners see it."
+        name={dateName}
+        type="date"
+        className="max-w-xs [&_input]:w-56"
+        defaultValue={typed(state, dateName, null)}
+        required
+      />
+      <Field
+        label="Director confirming the adoption"
+        hint="Typed, not a director login: the director who confirms the Board adopted these rules. Recorded here; owners never see it."
+        name="adoptionDirector"
+        autoComplete="off"
+        className="[&_input]:max-w-md"
+        defaultValue={typed(state, "adoptionDirector", null)}
+        required
+      />
+    </>
+  );
+}
+
 /**
  * What every version of a document carries: its title, its own date, an
- * insurance policy's expiry, the posted copy and the optional original.
+ * insurance policy's expiry, the retention rules' adoption, the posted copy and
+ * the optional original.
  */
 function VersionFields({
   state,
   title,
   titleHint,
   expiry,
+  adoption = false,
   dateLabel = "Document date",
   dateHint = "When the document took effect, was adopted or was recorded. Owners see it.",
   controlledTitle,
@@ -80,6 +112,8 @@ function VersionFields({
   titleHint: string;
   /** "always": the upload form, where the section is chosen; "policy": an insurance policy; "never". */
   expiry: "always" | "policy" | "never";
+  /** The retention rules: the document date is the Board's adoption, with the director confirming it. */
+  adoption?: boolean;
   dateLabel?: string;
   dateHint?: string;
   /** A title that follows another choice until it is typed in: controlled by the form. */
@@ -98,16 +132,20 @@ function VersionFields({
           : { defaultValue: typed(state, "title", title) })}
         required
       />
-      <Field
-        label={dateLabel}
-        hint={dateHint}
-        name="documentDate"
-        type="date"
-        className="max-w-xs [&_input]:w-56"
-        defaultValue={typed(state, "documentDate", null)}
-        required
-      />
-      {expiry !== "never" && (
+      {adoption ? (
+        <AdoptionFields state={state} dateName="documentDate" />
+      ) : (
+        <Field
+          label={dateLabel}
+          hint={dateHint}
+          name="documentDate"
+          type="date"
+          className="max-w-xs [&_input]:w-56"
+          defaultValue={typed(state, "documentDate", null)}
+          required
+        />
+      )}
+      {expiry !== "never" && !adoption && (
         <Field
           label={expiry === "always" ? "Expiry date (insurance policies only)" : "Expiry date"}
           hint={
@@ -209,6 +247,7 @@ export function UploadDocumentForm({
           state={state}
           titleHint="As owners will see it, such as “Declaration of Covenants, Conditions and Restrictions”."
           expiry="always"
+          adoption={chosen === "retention_rules"}
         />
       </div>
       <p className="mb-6 max-w-prose">Uploading doesn&apos;t publish. You&apos;ll publish it on the next screen.</p>
@@ -223,11 +262,14 @@ export function ReplaceDocumentForm({
   documentId,
   title,
   policy,
+  adoption,
 }: {
   associationId: string;
   documentId: string;
   title: string;
   policy: boolean;
+  /** The retention rules: each new version records the Board's adoption (D-090). */
+  adoption: boolean;
 }) {
   const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
     withDocumentFiles(associationId, form, (both) => replaceDocumentAction(associationId, documentId, previous, both)),
@@ -241,6 +283,7 @@ export function ReplaceDocumentForm({
           title={title}
           titleHint="As owners will see it. Change it if the new version is titled differently, such as a restated document."
           expiry={policy ? "policy" : "never"}
+          adoption={adoption}
         />
       </div>
       <p className="mb-6 max-w-prose">
@@ -517,6 +560,45 @@ export function TickDutyForm({
       </div>
       <SubmitButton className="mb-3 px-4 py-2 text-base">Tick done</SubmitButton>
       <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** Edits and saves the retention rules draft (D-090): plain text, paragraphs separated by a blank line. */
+export function RetentionDraftForm({ associationId, body }: { associationId: string; body: string }) {
+  const [state, action] = useRoundedAction(saveRetentionDraftAction.bind(null, associationId));
+  return (
+    <form action={action} aria-labelledby="draft-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <TextAreaField
+          label="Draft rules"
+          hint="Plain text. Leave a blank line between paragraphs. The app adds the title and, once the Board adopts it, the date it did."
+          name="body"
+          defaultValue={typed(state, "body", body)}
+          rows={24}
+          required
+        />
+      </div>
+      <SubmitButton>Save draft</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** Records the Board's adoption of the saved draft; the app makes the rules from it (D-090). */
+export function AdoptRetentionDraftForm({ associationId, draftId }: { associationId: string; draftId: string }) {
+  const [state, action] = useRoundedAction(adoptRetentionDraftAction.bind(null, associationId, draftId));
+  return (
+    <form action={action} aria-labelledby="adopt-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <AdoptionFields state={state} dateName="adoptedOn" />
+      </div>
+      <p className="mb-6 max-w-prose">
+        Recording the adoption doesn&apos;t publish. You&apos;ll publish the rules on the next screen.
+      </p>
+      <SubmitButton>Record the adoption</SubmitButton>
     </form>
   );
 }

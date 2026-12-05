@@ -1,7 +1,7 @@
 import type { Clock } from "@/server/clock/clock";
 import type { Database, Tx } from "@/server/db/database";
 import type { Json } from "@/server/db/schema.generated";
-import type { FileStore, KeepRequest, StoredFile } from "@/server/files/file-store";
+import type { FileStore, KeepRequest, MadeFile, StoredFile } from "@/server/files/file-store";
 import { deliverEmails, recordEmail, type EmailToSend, type PendingEmail } from "@/server/mail/outbox";
 import type { MailTransport } from "@/server/mail/transport";
 
@@ -38,6 +38,8 @@ export interface CommandContext {
    * records it in this transaction. Throws FileRefused if it can't be kept.
    */
   keepUpload(request: Omit<KeepRequest, "associationId" | "now">): Promise<StoredFile>;
+  /** Keeps a file the app made for this Association, recorded in this transaction. */
+  keepMade(file: Omit<MadeFile, "associationId" | "now">): Promise<StoredFile>;
 }
 
 export interface CommandResult<Output> {
@@ -117,9 +119,13 @@ export function createCommandRunner({
         if (!files) throw new Error(`${command.name} keeps a file, but this command runner has no file store.`);
         return files.keep(tx, { ...request, associationId, now });
       };
+      const keepMade = async (file: Omit<MadeFile, "associationId" | "now">) => {
+        if (!files) throw new Error(`${command.name} keeps a file, but this command runner has no file store.`);
+        return files.keepMade(tx, { ...file, associationId, now });
+      };
 
       const { output, audit } = await command.execute(
-        { tx, actor, now, associationId, sendEmail, keepUpload },
+        { tx, actor, now, associationId, sendEmail, keepUpload, keepMade },
         input,
       );
       await tx

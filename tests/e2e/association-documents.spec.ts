@@ -39,6 +39,12 @@ import { acceptAndEnrol, expect, expectAxeClean } from "./workspace";
  * a director whose entry shows the 90-day date, then her education
  * certificate. The owner sees "Fiscal year" and "Proposed" budgets and the
  * certificate with its completion date. axe runs on the duty, director and documents screens.
+ *
+ * Ticket 20: the Manager starts the records retention rules from the app's
+ * draft, edits and saves it, and records the Board's adoption with its date and
+ * a director; the app makes the rules, which show their earliest disposal date
+ * and are published. The owner sees them with the day the Board adopted them.
+ * axe runs on the draft screen and the rules' document screen.
  */
 
 test.describe.configure({ timeout: 300_000 });
@@ -333,6 +339,67 @@ test("a Manager posts this year's budget and next year's proposed one, ticks the
   await expect(certifications.getByRole("link", { name: "Tasha Brooks: director education certificate" })).toBeVisible();
   await expect(certifications).toContainText(`Completed ${formatCalendarDate(day(-2))}`);
   await expect(owner.locator("body")).not.toContainText(/Copies or notice|Ruth Alvarez|Sam Egret/);
+  await expectAxeClean(owner);
+});
+
+test("a Manager drafts the records retention rules from the app's draft, records the Board's adoption and publishes them", async ({
+  page,
+  browser,
+}) => {
+  const { associationId, subdomain, manager, adaId } = await launchedAssociation(page);
+
+  // ---- The app's draft, a starting point ----
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Association documents" }).click();
+  const section = page.getByRole("region", { name: /^Records retention rules/ });
+  await section.getByRole("link", { name: "Start from the app's draft" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Records retention rules" })).toBeVisible();
+  await expect(page.getByText("A starting point, not legal advice")).toBeVisible();
+  const adoption = page.getByRole("region", { name: "Record the Board's adoption" });
+  await expect(adoption).toContainText("Save the draft first.");
+  const draft = page.getByRole("form", { name: "Draft" });
+  await expect(draft.getByLabel("Draft rules")).toHaveValue(/for at least 7 years after it stops being current/);
+  await expectAxeClean(page);
+
+  // ---- Edited and saved ----
+  const edited = `${await draft.getByLabel("Draft rules").inputValue()}\n\n8. Pool records. Pool inspection reports are kept for 10 years.`;
+  await draft.getByLabel("Draft rules").fill(edited);
+  await draft.getByRole("button", { name: "Save draft" }).click();
+  await expect(draft.getByRole("status")).toContainText("Draft saved.");
+  await expect(page.getByText(/^Saved .+ by Sam Egret\./)).toBeVisible();
+
+  // ---- The Board's adoption: its date and a director are required ----
+  const adopt = page.getByRole("form", { name: "Record the Board's adoption" });
+  await adopt.getByLabel("Adopted by the Board on").fill(day(-1));
+  await adopt.getByRole("button", { name: "Record the adoption" }).click();
+  await expect(adopt.getByRole("alert")).toContainText("The director confirming the Board adopted them is required.");
+  await adopt.getByLabel("Director confirming the adoption").fill("Ruth Alvarez");
+  await adopt.getByRole("button", { name: "Record the adoption" }).click();
+
+  // ---- The rules, made by the app, with their disposal date ----
+  await expect(page.getByRole("heading", { level: 1, name: "Records retention rules" })).toBeVisible();
+  await expect(page.getByRole("status").first()).toContainText("It isn't in the Owner Area until you publish it");
+  await expect(page.getByText("Ruth Alvarez. The app made the posted copy from the saved draft.")).toBeVisible();
+  await expect(page.getByText("7 years after it stops being current. For information only: nothing is deleted.")).toBeVisible();
+  await expect(page.getByText(/accessibility warning/i)).toHaveCount(0);
+  await expectAxeClean(page);
+  const publish = page.getByRole("form", { name: "Publish to the Owner Area" });
+  for (const box of await publish.getByRole("checkbox").all()) await box.check();
+  await publish.getByLabel("Authorising director").fill("Ruth Alvarez");
+  await publish.getByRole("button", { name: "Publish to the Owner Area" }).click();
+  await expect(publish).toHaveCount(0);
+
+  await page.goto(address("app", `/associations/${associationId}/documents`));
+  await expect(
+    page.getByRole("table", { name: "Each required section and its status" }).getByRole("row", { name: /Records retention rules/ }),
+  ).toContainText("Posted");
+
+  // ---- Ada sees the rules, adopted by the Board ----
+  const owner = await signedInOwner(await (await browser.newContext()).newPage(), { associationId, subdomain, manager, adaId });
+  await owner.goto(address(subdomain, "/owner-area/documents"));
+  const rules = owner.getByRole("region", { name: /^Records retention rules/ });
+  await expect(rules.getByRole("link", { name: "Records retention rules" })).toBeVisible();
+  await expect(rules).toContainText(`Adopted by the Board ${formatCalendarDate(day(-1))}.`);
+  await expect(owner.locator("body")).not.toContainText(/Ruth Alvarez|Sam Egret|disposal/);
   await expectAxeClean(owner);
 });
 
