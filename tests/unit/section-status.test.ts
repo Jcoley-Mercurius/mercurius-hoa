@@ -245,3 +245,56 @@ describe("director certificates (D-093, D-094; § 720.3033(1)(a))", () => {
     expect(certifications([pending], "2026-11-16", 0)).toEqual({ kind: "missing" });
   });
 });
+
+/**
+ * Ticket 22: a Contract flagged j or k counts in that section once its document
+ * is Published, and is a gap until then (D-096); j and k's "None as of" is
+ * confirmed again every 12 months (D-094).
+ */
+describe("flagged Contracts and the j/k re-confirmation (D-094, D-096)", () => {
+  const flagged = (published: boolean) => ({
+    party: "Keane Paving LLC",
+    subject: "Driveway apron repairs",
+    startsOn: "2026-10-01",
+    published,
+  });
+
+  it("is posted by a flagged Contract whose document is Published", () => {
+    expect(
+      sectionStatus("director_officer_contracts", { postedCount: 0, noneAsOf: null, flaggedContracts: [flagged(true)] }, TODAY),
+    ).toEqual({ kind: "posted" });
+  });
+
+  it("is missing, naming it, when a flagged Contract's document isn't Published, even with a standing None as of", () => {
+    expect(
+      sectionStatus("conflict_documents", { postedCount: 0, noneAsOf: "2026-06-01", flaggedContracts: [flagged(false)] }, TODAY),
+    ).toEqual({
+      kind: "missing",
+      reason: "Keane Paving LLC's contract (Driveway apron repairs) is flagged here, and its document isn't published",
+    });
+  });
+
+  it("is out of date when something is posted but a flagged Contract's document isn't", () => {
+    expect(
+      sectionStatus("director_officer_contracts", { postedCount: 1, noneAsOf: null, flaggedContracts: [flagged(false)] }, TODAY),
+    ).toEqual({
+      kind: "out_of_date",
+      reason: "Keane Paving LLC's contract (Driveway apron repairs) is flagged here, and its document isn't published",
+    });
+  });
+
+  it.each([
+    ["2025-12-04", { kind: "none_as_of", date: "2025-12-04" }],
+    [
+      "2025-12-03",
+      { kind: "out_of_date", reason: "“None as of December 3, 2025” is more than 12 months old: confirm it again" },
+    ],
+  ])("j's None as of %s stands for 12 months, through the same date a year later", (noneAsOf, status) => {
+    expect(sectionStatus("director_officer_contracts", { postedCount: 0, noneAsOf }, TODAY)).toEqual(status);
+    expect(sectionStatus("conflict_documents", { postedCount: 0, noneAsOf }, TODAY)).toEqual(status);
+  });
+
+  it("doesn't ask the rules' None as of to be confirmed again", () => {
+    expect(sectionStatus("rules", { postedCount: 0, noneAsOf: "2020-01-01" }, TODAY)).toEqual({ kind: "none_as_of", date: "2020-01-01" });
+  });
+});

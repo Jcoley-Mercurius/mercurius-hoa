@@ -6,6 +6,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { listAssociationDocuments } from "@/server/association-documents/queries";
 import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
 import { ownerAssociationDocuments, type OwnerDocument } from "@/server/owner-area/association-documents";
+import { ownerContracts } from "@/server/owner-area/contracts";
+import { listContracts } from "@/server/contracts/queries";
 import { getBidComparison, getBidRequest, getCandidateBids, listBidRequests } from "@/server/bid-requests/queries";
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
@@ -91,7 +93,7 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       (e) => !e.command.startsWith("notice.") && !e.command.startsWith("bid_request.") && !e.command.startsWith("owner_area.") &&
         !e.command.startsWith("access_request.") && !e.command.startsWith("association_document.") &&
         !e.command.startsWith("director_entry.") && !e.command.startsWith("copy_or_notice.") &&
-        !e.command.startsWith("retention_rules."),
+        !e.command.startsWith("retention_rules.") && !e.command.startsWith("contract."),
     );
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
@@ -284,18 +286,19 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       "Debris removal",
     ]);
     expect(landscape?.candidates.map((c) => [c.businessName, c.source, c.outcome, c.notConsidered])).toEqual([
+      // Gulfline first: the re-bid of its Contract marks it Incumbent (D-049, D-051).
+      ["Gulfline Grounds LLC", "incumbent", "bid_received", null],
       ["Caloosa Turf & Tree Co.", "manager", "awaiting", null],
       ["Big Cypress Grounds", "manager", "awaiting", null],
-      ["Gulfline Grounds LLC", "incumbent", "bid_received", null],
     ]);
+    expect(landscape?.rebidOf).toMatchObject({ party: "Gulfline Grounds LLC", subject: "Common-area landscape maintenance" });
     // Every fictional address is at example.com (D-151).
     expect(landscape?.candidates.every((c) => c.email?.endsWith(".example.com"))).toBe(true);
 
     const audit = (await listAuditEntries(database, associationId)).filter((e) => e.command.startsWith("bid_request."));
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
-      ["bid_request.open", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
+      ["bid_request.rebid", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
       ["bid_request.attach_scope_document", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
-      ["bid_request.add_candidate", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
       ["bid_request.add_candidate", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
       ["bid_request.add_candidate", DANA_WHITFIELD.name, "2026-10-17T18:00:00.000Z"],
       // R−12: Wednesday 4 November 2026, 2:00 pm EST.
@@ -537,6 +540,50 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       kind: "out_of_date",
       reason: "Commercial general liability policy expired December 6, 2026",
     });
+  });
+
+  it("enters the five D-154 Contracts at R−100 and publishes two documents at launch, never showing owners a value (D-086)", async () => {
+    const subdomain = uniqueSubdomain("heronreach");
+    const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
+
+    const { contracts } = await listContracts(database, associationId, R);
+    expect(
+      contracts.map((c) => [c.party, c.subject, c.startsOn, c.endsOn, c.firstYearValueCents, c.thirtyDayCancellation, c.publication !== null]),
+    ).toEqual([
+      ["Bayline Community Management", "Management agreement", "2023-11-16", null, null, false, true],
+      ["Coastal Clear Pools", "Pool and spa service", "2026-07-25", "2027-07-24", 14_400_00, true, false],
+      ["Estero Aquatic Management", "Lake and wetland maintenance", "2026-02-25", "2027-02-24", 9_600_00, true, false],
+      ["Gulfline Grounds LLC", "Common-area landscape maintenance", "2026-01-16", "2027-01-15", 58_800_00, true, true],
+      ["SecureLine Access", "Gate access monitoring", "2024-11-16", null, null, true, false],
+    ]);
+    // None flagged j or k, so neither section is a gap; their “None as of R−100” is within 12 months.
+    expect(contracts.every((c) => c.flaggedSections.length === 0 && !c.documentNeeded)).toBe(true);
+    const { checklist } = await listAssociationDocuments(database, associationId, R);
+    expect(checklist.filter((i) => i.section === "director_officer_contracts" || i.section === "conflict_documents").map((i) => i.status.kind)).toEqual([
+      "none_as_of",
+      "none_as_of",
+    ]);
+
+    const shown = await ownerContracts(database, associationId, R);
+    expect(shown.map((c) => [c.party, c.document !== null])).toEqual([
+      ["Bayline Community Management", true],
+      ["Coastal Clear Pools", false],
+      ["Estero Aquatic Management", false],
+      ["Gulfline Grounds LLC", true],
+      ["SecureLine Access", false],
+    ]);
+    expect(JSON.stringify(shown)).not.toMatch(/5880000|960000|1440000|[Vv]alue/);
+
+    const audit = (await listAuditEntries(database, associationId)).filter((e) => e.command.startsWith("contract."));
+    expect(audit.map((e) => [e.command, e.occurredAt.toISOString()])).toEqual([
+      ...Array.from({ length: 5 }, () => ["contract.enter", "2026-08-08T18:00:00.000Z"]),
+      ["contract.publish", "2026-08-18T18:00:00.000Z"],
+      ["contract.publish", "2026-08-18T18:00:00.000Z"],
+    ]);
+    expect(audit.filter((e) => e.command === "contract.publish").map((e) => (e.detail as { authorisingDirector: string }).authorisingDirector)).toEqual([
+      MARJORIE_KEANE,
+      MARJORIE_KEANE,
+    ]);
   });
 
   it("makes Dana Whitfield the Manager actor, who can't sign in", async () => {

@@ -1,0 +1,53 @@
+import type { UploadSection } from "@/lib/association-documents";
+
+/**
+ * Contracts (D-047, D-049, D-086, D-096): the j and k flags and the sections
+ * they list a Contract in, and the warning a renewal without a 30-day
+ * cancellation right records. Pure, and shared by the Workspace, the Owner Area
+ * and the commands.
+ */
+
+/** A Contract's j and k flags (D-096). */
+export interface ContractFlags {
+  directorOfficerInterest: boolean;
+  conflictOfInterest: boolean;
+}
+
+export const CONTRACT_FLAGS = [
+  {
+    flag: "directorOfficerInterest",
+    section: "director_officer_contracts",
+    label: "Director or officer interest (j)",
+    hint: "A director or officer has a financial interest in the other party (§ 720.303(4)(b)1.j).",
+  },
+  {
+    flag: "conflictOfInterest",
+    section: "conflict_documents",
+    label: "Conflict of interest (k)",
+    hint: "The Contract is a document about a conflict of interest (§ 720.303(4)(b)1.k).",
+  },
+] as const satisfies readonly {
+  flag: keyof ContractFlags;
+  section: UploadSection;
+  label: string;
+  hint: string;
+}[];
+
+/** The j and k sections a Contract is listed in as well as the executory-contracts list. */
+export function flaggedSections(flags: ContractFlags): UploadSection[] {
+  return CONTRACT_FLAGS.filter(({ flag }) => flags[flag]).map(({ section }) => section);
+}
+
+/** Whether a Contract is flagged for a section: j or k. */
+export function isFlaggedFor(flags: ContractFlags, section: UploadSection): boolean {
+  return CONTRACT_FLAGS.some((entry) => entry.section === section && flags[entry.flag]);
+}
+
+/**
+ * Recorded with a renewal that has no 30-day cancellation right (D-049). It
+ * never stops the renewal: whether competitive Bids are needed stays the
+ * Manager's and the Board's call (§ 720.3055(2)(a)2).
+ */
+export const RENEWAL_WITHOUT_CANCELLATION_WARNING =
+  "This renewal doesn't let the Board cancel on 30 days' notice, so competitive Bids may be needed before " +
+  "renewing (§ 720.3055(2)(a)2). The renewal is recorded with this warning.";

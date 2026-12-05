@@ -11,6 +11,7 @@ import { localDate } from "@/server/clock/calendar";
 import type { Database } from "@/server/db/database";
 import type { FileStore, StoredFile } from "@/server/files/file-store";
 import { ownerBidLists } from "./bid-lists";
+import { flaggedFor, ownerContracts, type OwnerContract } from "./contracts";
 import { arrangeFiscalYears, type FiscalYearEntry } from "./fiscal-years";
 
 /**
@@ -22,7 +23,8 @@ import { arrangeFiscalYears, type FiscalYearEntry } from "./fiscal-years";
  * yet posted". Amendments are listed under their base document, in date order.
  * An insurance policy past its expiry stays, marked "Expired <date>", until a
  * renewal replaces it. Contracts and bids (e) is generated: here it points to
- * the Bid Lists.
+ * the executory-contracts list and the Bid Lists. A Contract flagged j or k is
+ * listed in that section too, with its document when Published (D-096).
  *
  * Budgets and financial reports go by fiscal year (D-098): the leading year
  * first, then "Earlier years" back to 7 years, with a proposed budget as
@@ -72,6 +74,10 @@ export interface OwnerDocumentSection {
   noneAsOf: string | null;
   /** Contracts and bids only: how many Bid Lists the Owner Area shows today. */
   bidListCount?: number;
+  /** Contracts and bids only: how many Contracts the executory-contracts list shows today. */
+  contractCount?: number;
+  /** j and k only: the Contracts flagged for the section on the executory-contracts list today (D-096). */
+  contracts?: OwnerContract[];
 }
 
 export async function ownerAssociationDocuments(
@@ -80,6 +86,7 @@ export async function ownerAssociationDocuments(
   now: Date,
 ): Promise<OwnerDocumentSection[]> {
   const bidListCount = (await ownerBidLists(database, associationId, now)).length;
+  const contracts = await ownerContracts(database, associationId, now);
   return database.inAssociation(associationId, async (tx) => {
     const { timeZone, today, calendar } = await associationCalendar(tx, associationId, now);
     const posted = await postedDocuments(tx);
@@ -146,14 +153,24 @@ export async function ownerAssociationDocuments(
     };
 
     return SECTIONS.map((info): OwnerDocumentSection => {
-      if (info.section === "contracts_and_bids") return { info, documents: [], noneAsOf: null, bidListCount };
+      if (info.section === "contracts_and_bids") {
+        return { info, documents: [], noneAsOf: null, bidListCount, contractCount: contracts.length };
+      }
       const shown = hasFiscalYear(info.section)
         ? byFiscalYear(info.section)
         : info.section === "director_certifications"
           ? byDirector()
           : { documents: documentsIn(info.section) };
-      const empty = shown.documents.length === 0;
-      return { info, ...shown, noneAsOf: empty && info.noneAllowed ? (none.get(info.section) ?? null) : null };
+      const flagged = info.section === "director_officer_contracts" || info.section === "conflict_documents"
+        ? flaggedFor(contracts, info.section)
+        : undefined;
+      const empty = shown.documents.length === 0 && !flagged?.length;
+      return {
+        info,
+        ...shown,
+        contracts: flagged,
+        noneAsOf: empty && info.noneAllowed ? (none.get(info.section) ?? null) : null,
+      };
     });
   });
 }

@@ -16,10 +16,13 @@ import {
  * - Posted: at least one document counting for the section is in the Owner
  *   Area. For the articles, bylaws and declaration (a–c) that is a base
  *   document: amendments alone don't count. For budgets it is an adopted
- *   budget: a proposed one doesn't count.
+ *   budget: a proposed one doesn't count. For j and k, a Contract flagged for
+ *   the section whose document is Published counts too (D-096).
  * - None as of <date>: nothing is posted, and the Manager confirmed there is
  *   nothing to post (rules, j and k only) since anything was last posted there.
- * - Missing: nothing is posted and nothing is confirmed.
+ * - Missing: nothing is posted and nothing is confirmed; or, for j and k, a
+ *   flagged Contract on the executory-contracts list has no Published document,
+ *   naming it.
  * - Out of date: a date-driven rule says what is posted no longer covers the
  *   section, naming why:
  *   - Insurance: a posted policy is past its expiry date.
@@ -30,7 +33,9 @@ import {
  *   - Director certifications: a serving director with no posted education
  *     certificate is past the 90-day date, or a director's latest posted
  *     certificate is more than 4 years old (§ 720.3033(1)(a)).
- *   A later ticket adds the 12-month re-confirmation of j and k.
+ *   - j and k: a flagged Contract's document isn't Published while something
+ *     else is (D-096); or "None as of" was confirmed more than 12 months ago
+ *     and hasn't been confirmed again (D-094).
  *
  * Contracts and bids (e) is generated, so it is never missing; Other documents
  * are voluntary. Neither is on the checklist.
@@ -39,7 +44,7 @@ import {
 export type SectionStatus =
   | { kind: "posted" }
   | { kind: "none_as_of"; date: string }
-  | { kind: "missing" }
+  | { kind: "missing"; reason?: string }
   | { kind: "out_of_date"; reason: string };
 
 /** A section on the checklist: every statutory upload section. */
@@ -73,6 +78,16 @@ export interface ServingDirector {
   certifiedOn: string | null;
 }
 
+/** A Contract flagged j or k that is on the executory-contracts list today (D-096). */
+export interface FlaggedContract {
+  party: string;
+  subject: string;
+  /** YYYY-MM-DD. */
+  startsOn: string;
+  /** Its current signed file's document is in the Owner Area. */
+  published: boolean;
+}
+
 export interface SectionFacts {
   /**
    * How many of the section's documents counting for it are in the Owner Area
@@ -91,6 +106,18 @@ export interface SectionFacts {
   fiscalYears?: { posted: readonly number[]; calendar: FiscalCalendar };
   /** Director certifications only: each serving director. */
   directors?: readonly ServingDirector[];
+  /** j and k only: each Contract flagged for the section that is on the executory-contracts list today. */
+  flaggedContracts?: readonly FlaggedContract[];
+}
+
+/** The sections whose "None as of" is confirmed again every 12 months (D-094): j and k. */
+export function reconfirmsNone(section: ChecklistSection): boolean {
+  return section === "director_officer_contracts" || section === "conflict_documents";
+}
+
+/** The last day a j or k "None as of" stands: 12 months after it was confirmed (D-094). */
+export function noneStandsUntil(noneAsOf: string): string {
+  return addCalendarYears(noneAsOf, 1);
 }
 
 /**
@@ -125,13 +152,28 @@ export function renewalDueOn(certifiedOn: string): string {
 
 /** Where a section stands today (YYYY-MM-DD, on the Association's calendar). */
 export function sectionStatus(section: ChecklistSection, facts: SectionFacts, today: string): SectionStatus {
-  if (facts.postedCount > 0) {
+  const flagged = facts.flaggedContracts ?? [];
+  const unpublished = flagged.filter((contract) => !contract.published);
+  if (facts.postedCount + flagged.length - unpublished.length > 0) {
     const reasons = outOfDateReasons(section, facts, today);
     return reasons.length > 0 ? { kind: "out_of_date", reason: reasons.join("; ") } : { kind: "posted" };
   }
+  if (unpublished.length > 0) return { kind: "missing", reason: unpublished.map(unpublishedReason).join("; ") };
   const noneAllowed = SECTIONS.find((info) => info.section === section)?.noneAllowed ?? false;
-  if (noneAllowed && facts.noneAsOf !== null) return { kind: "none_as_of", date: facts.noneAsOf };
+  if (noneAllowed && facts.noneAsOf !== null) {
+    if (reconfirmsNone(section) && noneStandsUntil(facts.noneAsOf) < today) {
+      return {
+        kind: "out_of_date",
+        reason: `“None as of ${formatCalendarDate(facts.noneAsOf)}” is more than 12 months old: confirm it again`,
+      };
+    }
+    return { kind: "none_as_of", date: facts.noneAsOf };
+  }
   return { kind: "missing" };
+}
+
+function unpublishedReason(contract: FlaggedContract): string {
+  return `${contract.party}'s contract (${contract.subject}) is flagged here, and its document isn't published`;
 }
 
 /** Why what is posted no longer covers the section, earliest first; empty when it does. */
@@ -160,6 +202,10 @@ function outOfDateReasons(section: ChecklistSection, facts: SectionFacts, today:
         reason(due, `No financial report posted for fiscal year ${year}, due ${formatCalendarDate(due)}`);
       }
     }
+  }
+
+  for (const contract of facts.flaggedContracts ?? []) {
+    if (!contract.published) reason(contract.startsOn, unpublishedReason(contract));
   }
 
   for (const director of facts.directors ?? []) {

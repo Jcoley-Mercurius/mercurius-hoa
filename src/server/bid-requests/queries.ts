@@ -13,6 +13,7 @@ import type {
   ScopeLineMark,
   WorkersCompCover,
 } from "@/server/db/schema.generated";
+import { rebidOf } from "@/server/contracts/queries";
 import { localDate } from "@/server/clock/calendar";
 import { bidListAwaitsPublish } from "./bid-list";
 import { annualEquivalentCents, biddingPastDue, isLate, possibleDuplicates } from "./bid-maths";
@@ -154,6 +155,8 @@ export interface BidRequestDetail extends BidRequestSummary {
   bidLists: BidListView[];
   /** The latest Bid List version is ready, not yet published (D-046). */
   bidListAwaitsPublish: boolean;
+  /** The Contract this Bid Request re-bids, if it was opened as a re-bid (D-049). */
+  rebidOf: { contractId: string; party: string; subject: string } | null;
 }
 
 /** Every Bid Request, newest first. */
@@ -244,6 +247,7 @@ export async function getBidRequest(
       history: await historyOf(tx, bidRequestId),
       bidLists,
       bidListAwaitsPublish: bidListAwaitsPublish(request.state, bidLists[0]),
+      rebidOf: await rebidOf(tx, bidRequestId),
     };
   });
 }

@@ -13,10 +13,14 @@
  *   7 years before the current one (D-098): through the last day of the seventh
  *   fiscal year after its own. A product choice, matching the 7 years the
  *   official records are kept (§ 720.303(4)).
+ * - A Contract is on the executory-contracts list from its start date through
+ *   its end date, or for as long as it has no fixed end date (D-047, D-086;
+ *   § 720.303(4)(b)1.e, "current executory contracts"). It is not shown before
+ *   it starts.
  *
  * Replaced documents show only their current version, and a director's
  * certificates leave when the director stops serving (D-087, D-093); the
- * document queries apply those. A later ticket adds Contracts.
+ * document queries apply those.
  */
 
 import { fiscalYearEndsOn } from "@/server/associations/fiscal-year";
@@ -39,6 +43,13 @@ export type PostedItem =
       fiscalYear: number;
       /** The Association's fiscal-year start month, 1–12 (D-069). */
       fiscalYearStartMonth: number;
+    }
+  | {
+      kind: "contract";
+      /** YYYY-MM-DD. */
+      startsOn: string;
+      /** YYYY-MM-DD, or null for no fixed end date. */
+      endsOn: string | null;
     };
 
 /** How many fiscal years before the current one a budget or financial report is still shown (D-098). */
@@ -50,8 +61,11 @@ const NOTICE_MONTHS_AFTER_MEETING = 12;
 /** How long a Bid List stays after bidding closed (D-046). */
 const BID_LIST_MONTHS_AFTER_CLOSE = 12;
 
-/** The last day an item is shown, YYYY-MM-DD. It is gone from the day after. */
-export function lastDayShown(item: PostedItem): string {
+/**
+ * The last day an item is shown, YYYY-MM-DD. It is gone from the day after. Null
+ * for a Contract with no fixed end date: it stays until an end is recorded.
+ */
+export function lastDayShown(item: PostedItem): string | null {
   switch (item.kind) {
     case "notice":
       return item.withdrawn ? item.meetingDate : addCalendarMonths(item.meetingDate, NOTICE_MONTHS_AFTER_MEETING);
@@ -59,12 +73,16 @@ export function lastDayShown(item: PostedItem): string {
       return addCalendarMonths(item.closedOn, BID_LIST_MONTHS_AFTER_CLOSE);
     case "fiscal_year_document":
       return fiscalYearEndsOn(item.fiscalYear + EARLIER_FISCAL_YEARS_SHOWN, item.fiscalYearStartMonth);
+    case "contract":
+      return item.endsOn;
   }
 }
 
 /** Whether an item is shown on a given day, YYYY-MM-DD. */
 export function isShown(item: PostedItem, today: string): boolean {
-  return today <= lastDayShown(item);
+  if (item.kind === "contract" && today < item.startsOn) return false;
+  const last = lastDayShown(item);
+  return last === null || today <= last;
 }
 
 /** Months later on the calendar; a day the later month lacks becomes its last day (29 February → 28 February). */

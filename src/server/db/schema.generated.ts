@@ -35,6 +35,8 @@ export type ClosedSessionSubject = "attorney_litigation" | "personnel";
 
 export type CompetitiveBidsAnswer = "no" | "unsure" | "yes";
 
+export type ContractChange = "corrected" | "entered" | "renewed";
+
 export type DirectorCertificateKind = "continuing_education" | "education";
 
 export type GeneralLiabilityCover = "not_provided" | "on_file";
@@ -308,6 +310,7 @@ export interface BidRequest {
   desiredStartOn: string | null;
   id: string;
   incumbentContractEndsOn: string | null;
+  rebidOfContractId: string | null;
   scope: string;
   state: Generated<BidRequestState>;
   title: string;
@@ -374,6 +377,52 @@ export interface Candidate {
   phone: string | null;
   sequence: Generated<Int8>;
   source: CandidateSource;
+}
+
+export interface Contract {
+  associationId: string;
+  createdAt: Timestamp;
+  id: string;
+}
+
+export interface ContractPublication {
+  associationId: string;
+  authorisingDirector: string;
+  contractId: string;
+  id: string;
+  postedFileId: string;
+  postedHasTextLayer: boolean;
+  postedIsTagged: boolean;
+  publishedAt: Timestamp;
+  publisherId: string;
+  publisherName: string;
+  redactionConfirmed: string[];
+  signedFileId: string;
+}
+
+export interface ContractVersion {
+  associationId: string;
+  authorisingDirector: string | null;
+  change: ContractChange;
+  conflictOfInterest: boolean;
+  contractId: string;
+  directorOfficerInterest: boolean;
+  endsOn: string | null;
+  firstYearValueCents: Int8 | null;
+  id: string;
+  party: string;
+  recordedAt: Timestamp;
+  recordedById: string;
+  recordedByName: string;
+  signedFileId: string;
+  signedHasTextLayer: boolean;
+  signedIsTagged: boolean;
+  signedOn: string;
+  startsOn: string;
+  subject: string;
+  thirtyDayCancellation: boolean;
+  version: number;
+  warning: string | null;
 }
 
 export interface CopyOrNoticeDone {
@@ -739,6 +788,9 @@ export interface DB {
   bidScopeLineMark: BidScopeLineMark;
   bidVersion: BidVersion;
   candidate: Candidate;
+  contract: Contract;
+  contractPublication: ContractPublication;
+  contractVersion: ContractVersion;
   copyOrNoticeDone: CopyOrNoticeDone;
   directorDeparture: DirectorDeparture;
   directorEntry: DirectorEntry;

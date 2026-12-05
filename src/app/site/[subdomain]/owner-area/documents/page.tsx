@@ -9,6 +9,7 @@ import {
   type OwnerDocumentSection,
   type OwnerFiscalYear,
 } from "@/server/owner-area/association-documents";
+import type { OwnerContract } from "@/server/owner-area/contracts";
 import { ownerAreaServices } from "@/server/people/runtime";
 import { publicSite } from "../../load";
 import { NoAccess, OwnerAreaFrame } from "../../owner-area-frame";
@@ -26,7 +27,8 @@ type Props = { params: Promise<{ subdomain: string }> };
  * insurance policy is marked "Expired <date>". Budgets and financial reports go
  * by fiscal year, the leading year first and then "Earlier years" back 7 years,
  * with a proposed budget as "Proposed <year>" (D-098). Director certifications
- * go by director (D-093).
+ * go by director (D-093). Contracts and bids (e) leads to the current contracts
+ * and the Bid Lists; a Contract flagged j or k is listed in that section too (D-096).
  * An empty section says "None as of <date>" or "Not yet posted". Never who
  * published or authorised a document.
  */
@@ -53,7 +55,7 @@ export default async function AssociationDocumentsPage({ params }: Props) {
 }
 
 function DocumentSection({
-  section: { info, documents, noneAsOf, bidListCount, fiscalYears, directors },
+  section: { info, documents, noneAsOf, bidListCount, contractCount, contracts, fiscalYears, directors },
 }: {
   section: OwnerDocumentSection;
 }) {
@@ -65,14 +67,22 @@ function DocumentSection({
         {info.citation && <span className="ml-2 text-base font-normal text-muted-foreground">{info.citation}</span>}
       </h2>
       {info.generated ? (
-        bidListCount ? (
+        <>
           <p className="mt-3 max-w-prose">
-            <Link href="/owner-area/bid-lists">Bid Lists</Link>: the Bids received for the Association&apos;s contracts,
-            for 12 months after bidding closed.
+            <Link href="/owner-area/contracts">Current contracts</Link>:{" "}
+            {contractCount
+              ? `${contractCount} current ${contractCount === 1 ? "contract" : "contracts"} under which the Association or its Parcel Owners have an obligation.`
+              : "none listed."}
           </p>
-        ) : (
-          <p className="mt-3">Not yet posted.</p>
-        )
+          {bidListCount ? (
+            <p className="mt-3 max-w-prose">
+              <Link href="/owner-area/bid-lists">Bid Lists</Link>: the Bids received for the Association&apos;s contracts,
+              for 12 months after bidding closed.
+            </p>
+          ) : null}
+        </>
+      ) : contracts && contracts.length > 0 && documents.length === 0 ? (
+        <FlaggedContracts contracts={contracts} />
       ) : documents.length > 0 && fiscalYears ? (
         <FiscalYears headingId={headingId} what={info.section === "budgets" ? "budget" : "financial report"} {...fiscalYears} />
       ) : documents.length > 0 && directors ? (
@@ -119,7 +129,37 @@ function DocumentSection({
       ) : (
         <p className="mt-3">{noneAsOf ? `None as of ${formatCalendarDate(noneAsOf)}.` : "Not yet posted."}</p>
       )}
+      {contracts && contracts.length > 0 && documents.length > 0 && <FlaggedContracts contracts={contracts} />}
     </section>
+  );
+}
+
+/** The Contracts flagged for j or k (D-096), each with its document when Published. */
+function FlaggedContracts({ contracts }: { contracts: OwnerContract[] }) {
+  return (
+    <ul className="mt-3 space-y-4">
+      {contracts.map((contract) => (
+        <li key={contract.contractId}>
+          <p className="font-semibold">
+            {contract.party}: {contract.subject}
+          </p>
+          {contract.document ? (
+            <p>
+              <a href={`/owner-area/contracts/${contract.document.publicationId}`}>
+                Contract<span className="sr-only"> with {contract.party}</span>
+              </a>{" "}
+              (PDF, {formatFileSize(contract.document.sizeBytes)}). Posted {formatCalendarDate(contract.document.postedOn)}.
+            </p>
+          ) : (
+            <p>The contract document is not yet posted.</p>
+          )}
+          <p className="text-muted-foreground">
+            From {formatCalendarDate(contract.startsOn)}
+            {contract.endsOn ? ` to ${formatCalendarDate(contract.endsOn)}` : ", no fixed end date"}.
+          </p>
+        </li>
+      ))}
+    </ul>
   );
 }
 
