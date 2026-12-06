@@ -216,16 +216,64 @@ const PAST_BOARD_MEETING_AGENDA = [
   { title: "Adjournment" },
 ];
 
+/** A document the seed attaches to an Agenda Item, written as a fictional PDF. */
+interface SeedAgendaDocument {
+  title: string;
+  paragraphs: string[];
+}
+
+/** An Agenda Item as the seed drafts it: plain business unless it says otherwise. */
+interface SeedAgendaItem {
+  title: string;
+  description?: string;
+  kind?: "bid_request";
+  bidRequestId?: string;
+  /** Attached with the Board Meeting default: the Board Packet only (D-080). */
+  documents?: SeedAgendaDocument[];
+}
+
 /**
- * The draft Board Meeting's agenda at R+7 (D-155), as plain items. The landscape
- * Bid Request item goes fourth when ticket 23 adds Bid Request items; the draft
- * minutes and financial statement go in the Board Packet only.
+ * The draft Board Meeting's agenda at R+7 (D-155). Item 4 is the landscape Bid
+ * Request, under its default title (D-076). The draft minutes of the past Board
+ * Meeting and the monthly financial statement go in the Board Packet only, the
+ * Board Meeting default (D-080).
  */
-function nextBoardMeetingAgenda(pastMeetingDate: string) {
+function nextBoardMeetingAgenda(
+  pastMeetingDate: string,
+  statementMonth: string,
+  landscapeBidRequestId: string,
+): SeedAgendaItem[] {
+  const pastMeeting = formatCalendarDate(pastMeetingDate);
   return [
     { title: "Call to order" },
-    { title: `Approval of the minutes of the ${formatCalendarDate(pastMeetingDate)} Board Meeting` },
-    { title: "Monthly financial statement" },
+    {
+      title: `Approval of the minutes of the ${pastMeeting} Board Meeting`,
+      documents: [
+        {
+          title: `Draft minutes of the ${pastMeeting} Board Meeting`,
+          paragraphs: [
+            `Minutes of the Board of Directors meeting held ${pastMeeting} at the Heron Reach Clubhouse, Card Room.`,
+            "Present: a quorum of the Board. The Community Association Manager attended.",
+            "The minutes of the previous Board Meeting were approved as presented.",
+            "The Board reviewed the monthly financial statement and the property and liability insurance renewal quotes.",
+            "Draft for the Board's approval. Not yet adopted.",
+          ],
+        },
+      ],
+    },
+    {
+      title: "Monthly financial statement",
+      documents: [
+        {
+          title: `Financial statement for ${statementMonth}`,
+          paragraphs: [
+            `Balance sheet and statement of revenues and expenses for ${statementMonth}, operating and reserve funds.`,
+            "Prepared by the management company for the Board's review. Unaudited.",
+          ],
+        },
+      ],
+    },
+    { title: "", kind: "bid_request", bidRequestId: landscapeBidRequestId },
     {
       title: "Lake and wetland maintenance contract: renewal discussion",
       description: "Whether to renew the Estero Aquatic contract or re-bid the work before it ends.",
@@ -233,6 +281,14 @@ function nextBoardMeetingAgenda(pastMeetingDate: string) {
     { title: "Owner comments" },
     { title: "Adjournment" },
   ];
+}
+
+/** The calendar month before the one `date` is in, as "October 2026". */
+function previousMonthName(date: string): string {
+  const [year, month] = date.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(
+    new Date(Date.UTC(year!, month! - 2, 1)),
+  );
 }
 
 /**
@@ -591,7 +647,7 @@ export async function seedHeronReach({
   }
 
   await advance(HERON_REACH_TIMELINE.pastBoardMeetingPublished);
-  const past = await draftBoardMeeting(run, associationId, pastMeetingDate, PAST_BOARD_MEETING_AGENDA);
+  const past = await draftBoardMeeting(run, associationId, pastMeetingDate, PAST_BOARD_MEETING_AGENDA, files);
   await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: past });
   await advance(HERON_REACH_TIMELINE.pastBoardMeetingCorrected);
   await run(editNotice, DANA_WHITFIELD, {
@@ -682,7 +738,8 @@ export async function seedHeronReach({
     run,
     associationId,
     calendarDay(HERON_REACH_TIMELINE.nextBoardMeeting),
-    nextBoardMeetingAgenda(pastMeetingDate),
+    nextBoardMeetingAgenda(pastMeetingDate, previousMonthName(calendarDay(0)), bidRequestId),
+    files,
   );
 
   await advance(HERON_REACH_TIMELINE.ownerAccessRequest);
@@ -893,19 +950,32 @@ async function publishSeedDocument(run: ReturnType<typeof createCommandRunner>, 
   });
 }
 
-/** Dana drafts a Board Meeting Notice, with Marjorie Keane as its authorising director. */
+/**
+ * Dana drafts a Board Meeting Notice, with Marjorie Keane as its authorising
+ * director. An item's documents are attached as fictional PDFs, with the
+ * default placement (D-080).
+ */
 async function draftBoardMeeting(
   run: ReturnType<typeof createCommandRunner>,
   associationId: string,
   meetingDate: string,
-  agenda: { title: string; description?: string }[],
+  agenda: SeedAgendaItem[],
+  files: FileStore,
 ): Promise<string> {
   const { noticeId } = await run(createNotice, DANA_WHITFIELD, {
     associationId,
     meetingType: "board_meeting",
     details: { meetingDate, ...HERON_REACH_BOARD_MEETINGS, authorisingDirector: MARJORIE_KEANE },
   });
-  for (const item of agenda) await run(addAgendaItem, DANA_WHITFIELD, { associationId, noticeId, ...item });
+  for (const { documents = [], ...item } of agenda) {
+    const uploads = [];
+    for (const document of documents) {
+      const upload = await files.beginUpload(associationId);
+      await putUpload(upload.url, fictionalPdf(document), "application/pdf");
+      uploads.push({ uploadId: upload.uploadId, title: document.title });
+    }
+    await run(addAgendaItem, DANA_WHITFIELD, { associationId, noticeId, ...item, documents: uploads });
+  }
   return noticeId;
 }
 

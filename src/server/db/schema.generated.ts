@@ -11,7 +11,7 @@ export type AccessRequestOutcome = "granted" | "held" | "refused";
 
 export type AccessRequestRefusal = "details_dont_match" | "duplicate" | "not_on_roster" | "other" | "tenant_or_resident";
 
-export type AgendaItemKind = "business" | "closed_session" | "manager_conflict";
+export type AgendaItemKind = "bid_request" | "business" | "closed_session" | "governing_document_amendment" | "manager_conflict";
 
 export type AssessmentKind = "regular" | "special";
 
@@ -111,6 +111,7 @@ export interface AgendaItem {
   assessment: AssessmentKind | null;
   assessmentNature: string | null;
   associationId: string;
+  bidRequestId: string | null;
   closedSessionSubject: ClosedSessionSubject | null;
   conflictDisclosure: string | null;
   createdAt: Timestamp;
@@ -128,10 +129,35 @@ export interface AgendaItemDocument {
   agendaItemId: string;
   associationId: string;
   attachedAt: Timestamp;
-  fileId: string;
   id: string;
+  inBoardPacket: boolean;
+  posted: boolean;
   removedAt: Timestamp | null;
+}
+
+export interface AgendaItemDocumentPublication {
+  associationId: string;
+  authorisingDirector: string;
+  documentId: string;
+  documentVersionId: string;
+  late: boolean;
+  publishedAt: Timestamp;
+  publisherId: string;
+  publisherName: string;
+  redactionConfirmed: string[];
+  websiteDeadline: Timestamp | null;
+}
+
+export interface AgendaItemDocumentVersion {
+  addedAt: Timestamp;
+  associationId: string;
+  documentId: string;
+  fileId: string;
+  hasTextLayer: boolean;
+  id: string;
+  isTagged: boolean;
   title: string;
+  version: number;
 }
 
 export interface Association {
@@ -548,6 +574,7 @@ export interface NoticeVersionAgendaItem {
   assessment: AssessmentKind | null;
   assessmentNature: string | null;
   associationId: string;
+  bidRequestId: string | null;
   closedSessionSubject: ClosedSessionSubject | null;
   conflictDisclosure: string | null;
   description: string | null;
@@ -770,6 +797,8 @@ export interface DB {
   accessRequestDecision: AccessRequestDecision;
   agendaItem: AgendaItem;
   agendaItemDocument: AgendaItemDocument;
+  agendaItemDocumentPublication: AgendaItemDocumentPublication;
+  agendaItemDocumentVersion: AgendaItemDocumentVersion;
   association: Association;
   associationBudget: AssociationBudget;
   associationDocument: AssociationDocument;

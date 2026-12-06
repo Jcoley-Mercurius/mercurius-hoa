@@ -49,7 +49,11 @@ test("a Manager flags agenda items, notices a closed session and publishes an em
   const deadline = page.getByRole("region", { name: "Calculated deadline (working reading)" });
   const agenda = page.getByRole("region", { name: "Agenda" });
   const addItem = agenda.getByRole("form", { name: "Add an item" });
-  const items = agenda.getByRole("list", { name: "Agenda Items" }).getByRole("listitem").filter({ has: page.locator("details") });
+  // The agenda's own items, not the document rows nested in them.
+  const items = agenda
+    .getByRole("list", { name: "Agenda Items" })
+    .locator(":scope > li")
+    .filter({ has: page.locator("details") });
   await expect(deadline).toContainText("48 hours before the meeting starts");
 
   // ---- A special assessment: the deadline becomes 14 days ----
@@ -116,7 +120,9 @@ test("a Manager flags agenda items, notices a closed session and publishes an em
   await expect(closed.getByRole("list", { name: `Documents: ${closedTitle}` })).toContainText(
     "Counsel's privileged memorandum",
   );
-  await expect(closed).toContainText("Documents on a closed-session item are never posted");
+  // A closed-session document goes in the Board Packet only, and can't be posted (L-24).
+  await expect(closed).toContainText("In the Board Packet. Never posted: closed session.");
+  await expect(closed.locator("summary", { hasText: "Post to the Owner Area" })).toHaveCount(0);
   await expectAxeClean(page);
 
   // ---- Publish, on time for 14 days ----

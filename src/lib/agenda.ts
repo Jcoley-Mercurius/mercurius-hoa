@@ -32,6 +32,11 @@ export const PETITION_SPEAKING_RIGHT =
   "Placed on the agenda by petition of the members. Each member may speak on this item for at least 3 minutes " +
   "after signing the sign-up sheet or making a written request to speak before the meeting.";
 
+/** A Bid Request item's default title, which the Manager may edit (D-076). */
+export function bidRequestItemTitle(bidRequestTitle: string): string {
+  return `Consider Bids for ${bidRequestTitle} and make a Selection`;
+}
+
 /** The statements an item carries, in the order the Notice prints them. */
 export function agendaStatements(item: AgendaItemMarks): AgendaStatement[] {
   const statements: AgendaStatement[] = [];

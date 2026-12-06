@@ -26,7 +26,7 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice;
       )}
       {corrected && <p className="mt-2 font-semibold">Corrected {formatInstant(notice.publishedAt, timeZone)}</p>}
 
-      <VersionBody version={notice} level={4} />
+      <VersionBody version={notice} noticeId={notice.noticeId} level={4} />
 
       {notice.related.length > 0 && (
         <>
@@ -61,7 +61,7 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice;
                 <p className="mt-1">
                   {meetingName(version)}: {meetingWhen(version)}
                 </p>
-                <VersionBody version={version} level={5} />
+                <VersionBody version={version} noticeId={notice.noticeId} level={5} />
               </li>
             ))}
           </ol>
@@ -71,8 +71,11 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice;
   );
 }
 
-/** What one version says: place, joining details, agenda and other information. */
-function VersionBody({ version, level }: { version: PublicNoticeVersion; level: 4 | 5 }) {
+/**
+ * What one version says: place, joining details, agenda and other information.
+ * An item with documents posted says so, linking into the Owner Area.
+ */
+function VersionBody({ version, noticeId, level }: { version: PublicNoticeVersion; noticeId: string; level: 4 | 5 }) {
   const Heading = level === 4 ? "h4" : "h5";
   const headingClass = level === 4 ? "mt-5 text-lg font-semibold" : "mt-4 font-semibold";
   return (
@@ -95,6 +98,15 @@ function VersionBody({ version, level }: { version: PublicNoticeVersion; level: 
             <span className="font-semibold">{item.title}</span>
             {item.description && <p className="whitespace-pre-line">{item.description}</p>}
             <AgendaStatements item={item} />
+            {item.documentsPosted && (
+              // The documents are in the Owner Area, behind a login (D-014).
+              <p className="mt-1">
+                <strong>Documents:</strong>{" "}
+                <a href={`/owner-area/meetings#meeting-${noticeId}`}>
+                  sign in to view<span className="sr-only"> the documents for “{item.title}”</span>
+                </a>
+              </p>
+            )}
           </li>
         ))}
       </ol>

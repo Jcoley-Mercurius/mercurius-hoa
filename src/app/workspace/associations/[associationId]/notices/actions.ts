@@ -13,9 +13,12 @@ import {
   editAgendaItem,
   editNotice,
   moveAgendaItem,
+  publishAgendaDocument,
   publishNotice,
   removeAgendaDocument,
   removeAgendaItem,
+  replaceAgendaDocument,
+  setAgendaDocumentPlacement,
   setRelatedNotice,
   withdrawNotice,
   type AgendaItemDetails,
@@ -50,7 +53,16 @@ function agendaItemDetails(form: FormData): AgendaItemDetails {
     parcelUseRuleChange: form.get("parcelUseRuleChange") === "on",
     petitionReceivedOn: form.get("ownerPetition") === "on" ? text(form, "petitionReceivedOn") : null,
     conflictDisclosure: text(form, "conflictDisclosure"),
+    bidRequestId: text(form, "bidRequestId") || null,
   };
+}
+
+/**
+ * Where a document goes, from its form's two boxes (D-080). A box the item's
+ * rule fixes is shown disabled, so it isn't sent; the command ignores it.
+ */
+function placementChoice(form: FormData) {
+  return { posted: form.get("posted") === "on", inBoardPacket: form.get("inBoardPacket") === "on" };
 }
 
 /** What was typed, without the upload the browser made for it. */
@@ -194,12 +206,97 @@ export async function attachAgendaDocumentAction(
         agendaItemId,
         uploadId: text(form, "documentUploadId"),
         title: text(form, "documentTitle"),
+        ...placementChoice(form),
       }),
     typedItem(form),
   );
   if (refused) return refused;
   refresh();
   return { problem: null, saved: "Document attached." };
+}
+
+/** A new version of a document: a new PDF, and a new title if one is typed. */
+export async function replaceAgendaDocumentAction(
+  associationId: string,
+  noticeId: string,
+  agendaItemId: string,
+  documentId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let version = 0;
+  const refused = await attempt(async () => {
+    ({ version } = await peopleServices().run(replaceAgendaDocument, actor, {
+      associationId,
+      noticeId,
+      agendaItemId,
+      documentId,
+      uploadId: text(form, "documentUploadId"),
+      title: text(form, "documentTitle"),
+    }));
+  }, typedItem(form));
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: `Version ${version} added.` };
+}
+
+export async function setAgendaDocumentPlacementAction(
+  associationId: string,
+  noticeId: string,
+  agendaItemId: string,
+  documentId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () =>
+      peopleServices().run(setAgendaDocumentPlacement, actor, {
+        associationId,
+        noticeId,
+        agendaItemId,
+        documentId,
+        ...placementChoice(form),
+      }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Saved." };
+}
+
+/** Posts a document's latest version to the Owner Area, after the (5)(g) confirmation (D-080, D-088). */
+export async function publishAgendaDocumentAction(
+  associationId: string,
+  noticeId: string,
+  agendaItemId: string,
+  documentId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const ticked = form.getAll("redactionConfirmed").map(String);
+  const refused = await attempt(
+    () =>
+      peopleServices().run(publishAgendaDocument, actor, {
+        associationId,
+        noticeId,
+        agendaItemId,
+        documentId,
+        authorisingDirector: text(form, "authorisingDirector"),
+        redactionConfirmed: ticked,
+        acknowledgeLate: form.get("acknowledgeLate") === "on",
+      }),
+    // Every ticked item, one per line, to tick again after a problem.
+    { ...typedValues(form), redactionConfirmed: ticked.join("\n") },
+  );
+  // Either way the page shows the document as it now stands, late since it was opened included.
+  refresh();
+  if (refused) return refused;
+  // The Notices Page now says the item has documents (D-014).
+  updateTag(publicNoticesTag(associationId));
+  return { problem: null, saved: "Posted to the Owner Area." };
 }
 
 export async function removeAgendaDocumentAction(
@@ -214,6 +311,8 @@ export async function removeAgendaDocumentAction(
   );
   if (refused) return refused;
   refresh();
+  // A posted document leaves the Owner Area, and the Notices Page may no longer point to it.
+  updateTag(publicNoticesTag(associationId));
   return { problem: null, saved: "Document removed." };
 }
 

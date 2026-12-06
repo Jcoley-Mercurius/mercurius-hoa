@@ -5,9 +5,16 @@ import { notFound } from "next/navigation";
 import { AgendaStatements } from "@/components/agenda-statements";
 import { formatInstant } from "@/lib/format";
 import { listParts, MEETING_TYPE_NAMES, meetingName, meetingWhen } from "@/lib/meetings";
+import { listBidRequests } from "@/server/bid-requests/queries";
 import { localInstant } from "@/server/clock/calendar";
 import type { FourteenDayRule } from "@/server/notices/deadline";
-import { getNotice, listNotices, workingDeadline, type NoticeContent } from "@/server/notices/queries";
+import {
+  getNotice,
+  listNotices,
+  postedDocumentDeadline,
+  workingDeadline,
+  type NoticeContent,
+} from "@/server/notices/queries";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../session";
 import { AgendaEditor, DiscardChangesForm, MeetingForm, PublishForm, RelatedNoticeForm, WithdrawForm } from "../forms";
@@ -19,15 +26,17 @@ export const metadata: Metadata = { title: "Board Meeting Notice" };
 /**
  * One Notice (D-075 to D-078, D-081): its calculated deadline, and then by state:
  * a draft's details, agenda and Publish; a published Notice's versions, the
- * correction being prepared and Withdraw; a withdrawn Notice's reason.
+ * correction being prepared and Withdraw; a withdrawn Notice's reason. Each
+ * Agenda Item's documents show where they go and are posted from here (D-080).
  */
 export default async function NoticePage({ params }: Props) {
   const { associationId, noticeId } = await params;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
-  const [notice, notices] = await Promise.all([
+  const [notice, notices, bidRequests] = await Promise.all([
     getNotice(database, associationId, noticeId),
     listNotices(database, associationId),
+    listBidRequests(database, associationId),
   ]);
   if (!notice) notFound();
 
@@ -49,6 +58,8 @@ export default async function NoticePage({ params }: Props) {
   const relatedOptions = notices
     .filter((other) => other.id !== noticeId)
     .map((other) => ({ value: other.id, label: noticeLabel(other.id)! }));
+  // A posted document's deadline if it were Published now (D-080).
+  const documentDeadline = postedDocumentDeadline(notice, now);
   const meetingStarted =
     current !== null && localInstant(current.meetingDate, current.startTime, timeZone).getTime() <= now.getTime();
 
@@ -213,9 +224,20 @@ export default async function NoticePage({ params }: Props) {
           </Section>
           <Section id="agenda" title="Agenda">
             <AgendaEditor
-              associationId={associationId}
-              noticeId={noticeId}
-              meetingDate={notice.meetingDate}
+              context={{
+                associationId,
+                noticeId,
+                meetingType: notice.meetingType,
+                meetingDate: notice.meetingDate,
+                timeZone,
+                bidRequests: bidRequests.map(({ id, title, state }) => ({ id, title, state })),
+                publishedItemIds: current?.agenda.map((item) => item.id) ?? null,
+                siteLive: notice.siteStatus === "live",
+                authorisingDirector: notice.authorisingDirector,
+                documentDeadline: documentDeadline.websiteDeadline
+                  ? { at: at(documentDeadline.websiteDeadline), late: documentDeadline.late }
+                  : null,
+              }}
               items={notice.agenda}
             />
           </Section>

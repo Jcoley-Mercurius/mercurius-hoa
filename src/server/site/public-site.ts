@@ -5,6 +5,7 @@ import type { Database, Tx } from "@/server/db/database";
 import type { MeetingKind, MeetingType } from "@/server/db/schema.generated";
 import type { FileStore, StoredFile } from "@/server/files/file-store";
 import { publishedVersions, withdrawals, type VersionRow } from "@/server/notices/content";
+import { postedMeetingDocuments } from "@/server/owner-area/meeting-documents";
 import { isShown } from "@/server/owner-area/visibility";
 
 /** What the Public Site shows of an Association (D-066, D-072). */
@@ -104,6 +105,12 @@ export interface PublicAgendaItem extends AgendaItemMarks {
   position: number;
   title: string;
   description: string | null;
+  /**
+   * Whether the item has documents posted to the Owner Area today. The page says
+   * so, behind a login (D-014, D-080); nothing about the documents themselves.
+   * Only the current version carries it.
+   */
+  documentsPosted: boolean;
 }
 
 /**
@@ -140,7 +147,10 @@ export interface PublicNotice extends PublicNoticeVersion {
   relatedNoticeId: string | null;
 }
 
-/** The cache tag of an Association's Notices Page data, purged on Publish and Withdraw (D-119). */
+/**
+ * The cache tag of an Association's Notices Page data, purged on Publish and
+ * Withdraw (D-119), and when a meeting document is posted or removed.
+ */
 export function publicNoticesTag(associationId: string): string {
   return `public-notices:${associationId}`;
 }
@@ -151,8 +161,14 @@ export async function loadPublicNotices(database: Database, associationId: strin
     if ((await siteStatus(tx, associationId)) !== "live") return [];
     const versions = await publishedVersions(tx, associationId);
     const withdrawn = await withdrawals(tx, associationId);
+    // Which Notices are shown is worked out when the page is read (arrangeNotices),
+    // and their documents go with them, so this takes every published Notice's.
+    const posted = await postedMeetingDocuments(tx, associationId, null);
     return [...versions].map(([noticeId, rows]) => {
-      const [current, ...previous] = rows.map(publicVersion).reverse();
+      const withDocuments = new Set((posted.get(noticeId) ?? []).map((document) => document.agendaItemId));
+      const [current, ...previous] = rows.map((row, index) =>
+        publicVersion(row, index === rows.length - 1 ? withDocuments : new Set()),
+      ).reverse();
       const withdrawal = withdrawn.get(noticeId);
       return {
         noticeId,
@@ -167,7 +183,7 @@ export async function loadPublicNotices(database: Database, associationId: strin
 }
 
 /** Only what the Notices Page shows of a version: nothing of who published or authorised it. */
-function publicVersion({ version, publishedAt, content }: VersionRow): PublicNoticeVersion {
+function publicVersion({ version, publishedAt, content }: VersionRow, withDocuments: Set<string>): PublicNoticeVersion {
   return {
     version,
     meetingType: content.meetingType,
@@ -189,6 +205,7 @@ function publicVersion({ version, publishedAt, content }: VersionRow): PublicNot
       parcelUseRuleChange: item.parcelUseRuleChange,
       ownerPetition: item.petitionReceivedOn !== null,
       conflictDisclosure: item.conflictDisclosure,
+      documentsPosted: withDocuments.has(item.id),
     })),
   };
 }
