@@ -120,7 +120,9 @@ test("a Manager flags agenda items, notices a closed session and publishes an em
   await expect(closed.getByRole("list", { name: `Documents: ${closedTitle}` })).toContainText(
     "Counsel's privileged memorandum",
   );
-  await expect(closed).toContainText("Documents on a closed-session item are never posted");
+  // A closed-session document goes in the Board Packet only, and can't be posted (L-24).
+  await expect(closed).toContainText("In the Board Packet. Never posted: closed session.");
+  await expect(closed.locator("summary", { hasText: "Post to the Owner Area" })).toHaveCount(0);
   await expectAxeClean(page);
 
   // ---- Publish, on time for 14 days ----
