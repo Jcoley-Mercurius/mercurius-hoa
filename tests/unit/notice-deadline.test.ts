@@ -5,15 +5,19 @@ import {
   noticeDeadline,
   petitionPlaceBy,
   type AgendaFlags,
-  type NoticeDeadlineInput,
+  type BoardMeetingKind,
+  type MembersMeetingKind,
   type NoticeSettings,
 } from "@/server/notices/deadline";
 
 /**
  * The Board Meeting deadline: 48 hours (§ 720.303(2)(c)1), or 14 days when an
  * Agenda Item is flagged (2)(c)2 or (2)(d), or none in an emergency (D-076,
- * D-078). Counted back from the start time by clock time in the Association's
- * time zone (L-23, D-077).
+ * D-078). The Members' Meeting deadlines: 14 days on the website with the
+ * bylaws' delivery deadline (L-12), or 48 hours for an adjourned meeting with a
+ * note under 14 days (L-13), or none once its adjournment announced it (D-077).
+ * Counted back from the start time by clock time in the Association's time zone
+ * (L-23, D-077).
  */
 
 const EASTERN = "America/New_York";
@@ -27,7 +31,7 @@ function deadline(
   time: string,
   timeZone: string,
   publishAt = new Date("2000-01-01T00:00:00Z"),
-  options: Partial<Pick<NoticeDeadlineInput, "meetingKind" | "agenda">> = {},
+  options: { meetingKind?: BoardMeetingKind; agenda?: AgendaFlags[] } = {},
 ) {
   return noticeDeadline({
     meetingType: "board_meeting",
@@ -203,12 +207,112 @@ describe("an emergency Board Meeting (D-078)", () => {
       websiteDeadline: null,
       late: false,
       setBy: [],
+      deliveryDeadline: null,
+      mayNeedFourteenDays: false,
+      none: "emergency",
     });
   });
 
   it("is never late, even published after it starts", () => {
     const afterStart = new Date("2026-12-15T00:00:00Z");
     expect(deadline("2026-12-14", "18:30", EASTERN, afterStart, { meetingKind: "emergency" }).late).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Members' Meetings (D-077; § 720.303(4)(b)1.l, § 720.306(5), (7))
+// ---------------------------------------------------------------------------
+
+function membersDeadline(
+  meetingKind: MembersMeetingKind,
+  publishAt: string,
+  options: { noticeDays?: number; announced?: boolean; date?: string; time?: string } = {},
+) {
+  return noticeDeadline({
+    meetingType: "members_meeting",
+    meetingKind,
+    announcedBeforeAdjournment: options.announced ?? false,
+    startsAt: localInstant(options.date ?? "2026-12-14", options.time ?? "19:00", EASTERN),
+    timeZone: EASTERN,
+    settings: { ...SETTINGS, membersMeetingNoticeDays: options.noticeDays ?? 14 },
+    publishAt: new Date(publishAt),
+  });
+}
+
+describe("a Members' Meeting's deadlines", () => {
+  // Monday 14 December 2026 at 7:00 pm EST (00:00Z on the 15th). 14 days before
+  // is Monday 30 November at 7:00 pm; 48 hours before is Saturday the 12th.
+  const FOURTEEN_DAYS = "2026-12-01T00:00:00.000Z";
+  const FORTY_EIGHT_HOURS = "2026-12-13T00:00:00.000Z";
+  const iso = (date: Date | null) => date?.toISOString() ?? null;
+
+  it.each([
+    // kind, bylaws' period, publish time, period, website deadline, late, delivery deadline, 14-day note
+    ["annual, published 3 weeks ahead", "annual", 14, "2026-11-23T15:00:00Z", "14 days", FOURTEEN_DAYS, false, FOURTEEN_DAYS, false],
+    ["annual, exactly 14 days ahead", "annual", 14, "2026-12-01T00:00:00Z", "14 days", FOURTEEN_DAYS, false, FOURTEEN_DAYS, false],
+    ["annual, a second late", "annual", 14, "2026-12-01T00:00:01Z", "14 days", FOURTEEN_DAYS, true, FOURTEEN_DAYS, false],
+    ["special, published 3 weeks ahead", "special", 14, "2026-11-23T15:00:00Z", "14 days", FOURTEEN_DAYS, false, FOURTEEN_DAYS, false],
+    ["special, published 10 days ahead", "special", 14, "2026-12-04T15:00:00Z", "14 days", FOURTEEN_DAYS, true, FOURTEEN_DAYS, false],
+    // L-12: the bylaws' period moves the delivery deadline, never the website's.
+    ["annual, bylaws of 30 days", "annual", 30, "2026-11-23T15:00:00Z", "14 days", FOURTEEN_DAYS, false, "2026-11-15T00:00:00.000Z", false],
+    ["annual, bylaws of 10 days", "annual", 10, "2026-11-23T15:00:00Z", "14 days", FOURTEEN_DAYS, false, "2026-12-05T00:00:00.000Z", false],
+    ["special, bylaws of 60 days", "special", 60, "2026-12-04T15:00:00Z", "14 days", FOURTEEN_DAYS, true, "2026-10-15T23:00:00.000Z", false],
+    // § 720.306(7) → § 720.303(2): 48 hours, with L-13's note under 14 days. The bylaws' period plays no part.
+    ["adjourned, published 3 weeks ahead", "adjourned", 14, "2026-11-23T15:00:00Z", "48 hours", FORTY_EIGHT_HOURS, false, null, false],
+    ["adjourned, exactly 14 days ahead", "adjourned", 30, "2026-12-01T00:00:00Z", "48 hours", FORTY_EIGHT_HOURS, false, null, false],
+    ["adjourned, published 10 days ahead", "adjourned", 14, "2026-12-04T15:00:00Z", "48 hours", FORTY_EIGHT_HOURS, false, null, true],
+    ["adjourned, exactly 48 hours ahead", "adjourned", 14, "2026-12-13T00:00:00Z", "48 hours", FORTY_EIGHT_HOURS, false, null, true],
+    ["adjourned, the day before", "adjourned", 14, "2026-12-13T15:00:00Z", "48 hours", FORTY_EIGHT_HOURS, true, null, true],
+  ] satisfies [string, MembersMeetingKind, number, string, string, string, boolean, string | null, boolean][])(
+    "%s",
+    (_label, kind, noticeDays, publishAt, period, website, late, delivery, mayNeedFourteenDays) => {
+      const result = membersDeadline(kind, publishAt, { noticeDays });
+      expect({
+        period: result.period,
+        websiteDeadline: iso(result.websiteDeadline),
+        late: result.late,
+        deliveryDeadline: iso(result.deliveryDeadline),
+        mayNeedFourteenDays: result.mayNeedFourteenDays,
+        setBy: result.setBy,
+      }).toEqual({ period, websiteDeadline: website, late, deliveryDeadline: delivery, mayNeedFourteenDays, setBy: [] });
+    },
+  );
+
+  it.each([
+    ["three weeks ahead", "2026-11-23T15:00:00Z"],
+    ["the day before", "2026-12-13T15:00:00Z"],
+    ["after it started", "2026-12-15T01:00:00Z"],
+  ])("an adjourned meeting announced before adjournment has no deadline, published %s", (_label, publishAt) => {
+    expect(membersDeadline("adjourned", publishAt, { announced: true })).toEqual({
+      period: null,
+      websiteDeadline: null,
+      late: false,
+      setBy: [],
+      deliveryDeadline: null,
+      mayNeedFourteenDays: false,
+      none: "announced_before_adjournment",
+    });
+  });
+
+  it("ignores an announcement for an annual or special meeting, which always needs its Notice", () => {
+    for (const kind of ["annual", "special"] as const) {
+      const result = membersDeadline(kind, "2026-12-04T15:00:00Z", { announced: true });
+      expect(result).toMatchObject({ period: "14 days", late: true });
+    }
+  });
+
+  it.each([
+    // The autumn change falls inside both periods: the same clock time comes an hour first.
+    ["just after clocks go back", "2026-11-10", "19:00", "2026-10-27T23:00:00.000Z", "2026-10-11T23:00:00.000Z"],
+    // The spring change: the elapsed hours come an hour first.
+    ["just after clocks go forward", "2026-03-20", "19:00", "2026-03-06T23:00:00.000Z", "2026-02-18T23:00:00.000Z"],
+  ])("counts by clock time %s, never short of the full period", (_label, date, time, website, delivery) => {
+    const result = membersDeadline("annual", "2026-01-01T00:00:00Z", { date, time, noticeDays: 30 });
+    expect(iso(result.websiteDeadline)).toBe(website);
+    expect(iso(result.deliveryDeadline)).toBe(delivery);
+    const start = localInstant(date, time, EASTERN).getTime();
+    expect(start - result.websiteDeadline!.getTime()).toBeGreaterThanOrEqual(14 * 24 * 60 * 60 * 1000);
+    expect(start - result.deliveryDeadline!.getTime()).toBeGreaterThanOrEqual(30 * 24 * 60 * 60 * 1000);
   });
 });
 

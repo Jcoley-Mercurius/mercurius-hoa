@@ -8,12 +8,23 @@ export const MEETING_TYPE_NAMES = {
   members_meeting: "Members' Meeting",
 } as const satisfies Record<"board_meeting" | "members_meeting", string>;
 
+/** A Members' Meeting's kind, as its name begins (D-075). */
+export const MEMBERS_MEETING_KIND_NAMES = {
+  annual: "Annual",
+  special: "Special",
+  adjourned: "Adjourned",
+} as const;
+
 /**
  * "Board Meeting", or "Board Meeting (Emergency meeting)": an emergency is
- * labelled as one on the Notices Page, never with its reason (D-078).
+ * labelled as one on the Notices Page, never with its reason (D-078). A
+ * Members' Meeting is named with its kind: "Annual Members' Meeting".
  */
 export function meetingName(meeting: { meetingType: "board_meeting" | "members_meeting"; meetingKind: string }): string {
   const name = MEETING_TYPE_NAMES[meeting.meetingType];
+  if (meeting.meetingType === "members_meeting" && Object.hasOwn(MEMBERS_MEETING_KIND_NAMES, meeting.meetingKind)) {
+    return `${MEMBERS_MEETING_KIND_NAMES[meeting.meetingKind as keyof typeof MEMBERS_MEETING_KIND_NAMES]} ${name}`;
+  }
   return meeting.meetingKind === "emergency" ? `${name} (Emergency meeting)` : name;
 }
 
@@ -25,6 +36,9 @@ export function meetingWhen(meeting: { meetingDate: string; startTime: string })
 /** The parts of a Notice a correction can change, as the Workspace names them (D-081). */
 export const NOTICE_PART_NAMES = {
   meetingKind: "kind of meeting",
+  purposes: "purposes",
+  adjournedFrom: "adjourned meeting",
+  announcedBeforeAdjournment: "announcement before adjournment",
   meetingDate: "date",
   startTime: "start time",
   place: "place",

@@ -126,6 +126,12 @@ export interface PublicNoticeVersion {
   place: string;
   remoteJoining: string | null;
   otherInformation: string | null;
+  /** A special Members' Meeting's purposes (§ 720.306(4)). */
+  purposes: string | null;
+  /** The Notice of the meeting an adjourned Members' Meeting continues. */
+  adjournedFromNoticeId: string | null;
+  /** The new date, time and place were announced before the meeting adjourned (§ 720.306(7)). */
+  announcedBeforeAdjournment: boolean;
   publishedAt: Date;
   agenda: PublicAgendaItem[];
 }
@@ -193,6 +199,9 @@ function publicVersion({ version, publishedAt, content }: VersionRow, withDocume
     place: content.place,
     remoteJoining: content.remoteJoining,
     otherInformation: content.otherInformation,
+    purposes: content.purposes,
+    adjournedFromNoticeId: content.adjournedFromNoticeId,
+    announcedBeforeAdjournment: content.announcedBeforeAdjournment,
     publishedAt,
     agenda: content.agenda.map((item) => ({
       position: item.position,
@@ -214,13 +223,19 @@ function publicVersion({ version, publishedAt, content }: VersionRow, withDocume
 export interface RelatedNotice {
   noticeId: string;
   meetingType: MeetingType;
+  meetingKind: MeetingKind;
   meetingDate: string;
   startTime: string;
 }
 
-/** A Notice the Notices Page shows today, with its related Notices both ways (D-075). */
+/**
+ * A Notice the Notices Page shows today, with its related Notices both ways
+ * (D-075). An adjourned meeting and the meeting it continues are related too.
+ */
 export interface ShownNotice extends PublicNotice {
   related: RelatedNotice[];
+  /** The meeting an adjourned Members' Meeting continues, while it is shown (D-077). */
+  adjournedFrom: RelatedNotice | null;
 }
 
 export interface ArrangedNotices {
@@ -246,16 +261,28 @@ export function arrangeNotices(notices: PublicNotice[], now: Date, timeZone: str
   );
 
   // A link shows on both Notices, as long as both are on the page.
-  const shown: ShownNotice[] = shownNotices.map((notice) => ({
-    ...notice,
-    related: shownNotices
-      .filter(
-        (other) =>
-          other.noticeId !== notice.noticeId &&
-          (other.noticeId === notice.relatedNoticeId || other.relatedNoticeId === notice.noticeId),
-      )
-      .map(({ noticeId, meetingType, meetingDate, startTime }) => ({ noticeId, meetingType, meetingDate, startTime })),
-  }));
+  const links = (notice: PublicNotice) => [notice.relatedNoticeId, notice.adjournedFromNoticeId];
+  const asRelated = ({ noticeId, meetingType, meetingKind, meetingDate, startTime }: PublicNotice): RelatedNotice => ({
+    noticeId,
+    meetingType,
+    meetingKind,
+    meetingDate,
+    startTime,
+  });
+  const shown: ShownNotice[] = shownNotices.map((notice) => {
+    const adjournedFrom = shownNotices.find((other) => other.noticeId === notice.adjournedFromNoticeId);
+    return {
+      ...notice,
+      related: shownNotices
+        .filter(
+          (other) =>
+            other.noticeId !== notice.noticeId &&
+            (links(notice).includes(other.noticeId) || links(other).includes(notice.noticeId)),
+        )
+        .map(asRelated),
+      adjournedFrom: adjournedFrom ? asRelated(adjournedFrom) : null,
+    };
+  });
 
   const startsAt = (notice: PublicNotice) => localInstant(notice.meetingDate, notice.startTime, timeZone).getTime();
   const upcoming = shown.filter((notice) => notice.meetingDate >= today).sort((a, b) => startsAt(a) - startsAt(b));

@@ -64,7 +64,7 @@ test("a Manager drafts and publishes Board Meeting Notices, on time and late", a
   await expect(page.getByText("No Notices yet.")).toBeVisible();
   await expectAxeClean(page);
 
-  const start = page.getByRole("region", { name: "New Board Meeting Notice" });
+  const start = page.getByRole("region", { name: "New Notice" });
   await start.getByLabel("Date").fill(nextWeek.meetingDate);
   await start.getByLabel("Start time").fill(nextWeek.startTime);
   await start.getByLabel("Place").fill("Egret Point Clubhouse, 12 Egret Point Drive");

@@ -17,9 +17,8 @@ import {
   type WithdrawalRow,
 } from "./content";
 import {
+  deadlineOf,
   meetingDocumentDeadline,
-  noticeDeadline,
-  type BoardMeetingKind,
   type DocumentDeadline,
   type NoticeDeadline,
   type NoticeSettings,
@@ -83,6 +82,14 @@ export interface NoticeDetail extends NoticeSummary {
   /** The working copy's reason for an emergency (D-078). */
   emergencyReason: string | null;
   relatedNoticeId: string | null;
+  /** A special Members' Meeting's purposes (§ 720.306(4)), as the working copy has them. */
+  purposes: string | null;
+  /** The Notice of the meeting an adjourned Members' Meeting continues. */
+  adjournedFromNoticeId: string | null;
+  /** An adjourned meeting's new date, time and place were announced before adjournment (§ 720.306(7)). */
+  announcedBeforeAdjournment: boolean;
+  /** A Members' Meeting's signed notice affidavits, oldest first (L-15). Never Published (D-092). */
+  affidavits: NoticeAffidavit[];
   /** The working copy's agenda, each item with its documents and, for a Bid Request item, its Bid Request (D-076). */
   agenda: NoticeAgendaItem[];
   /** Every published version, oldest first. */
@@ -90,7 +97,21 @@ export interface NoticeDetail extends NoticeSummary {
   /** The Association's facts the deadline is worked out from. */
   timeZone: string;
   settings: NoticeSettings;
+  /**
+   * Whether the bylaws set their own Members' Meeting notice rule. When they
+   * don't, § 720.306(5)'s affidavit applies, and the Workspace asks for it (L-15).
+   */
+  membersMeetingBylawsOwnRule: boolean;
   siteStatus: SiteStatus;
+}
+
+/** One upload of a Members' Meeting's signed notice affidavit (D-079, L-15). */
+export interface NoticeAffidavit {
+  version: number;
+  fileId: string;
+  fileName: string | null;
+  uploadedAt: Date;
+  uploader: { id: string; name: string };
 }
 
 /**
@@ -164,9 +185,23 @@ export async function getNotice(
 
     const association = await tx
       .selectFrom("association")
-      .select(["timeZone", "membersMeetingNoticeDays", "boardMeetingBylawsOwnRule"])
+      .select(["timeZone", "membersMeetingNoticeDays", "boardMeetingBylawsOwnRule", "membersMeetingBylawsOwnRule"])
       .where("id", "=", associationId)
       .executeTakeFirstOrThrow();
+    const affidavits = await tx
+      .selectFrom("noticeAffidavit")
+      .innerJoin("storedFile", "storedFile.id", "noticeAffidavit.fileId")
+      .select([
+        "noticeAffidavit.version",
+        "noticeAffidavit.fileId",
+        "storedFile.fileName",
+        "noticeAffidavit.uploadedAt",
+        "noticeAffidavit.uploaderId",
+        "noticeAffidavit.uploaderName",
+      ])
+      .where("noticeAffidavit.noticeId", "=", noticeId)
+      .orderBy("noticeAffidavit.version")
+      .execute();
 
     return {
       ...summary(working, versions, withdrawal),
@@ -175,6 +210,16 @@ export async function getNotice(
       authorisingDirector: working.authorisingDirector,
       emergencyReason: working.emergencyReason,
       relatedNoticeId: working.relatedNoticeId,
+      purposes: working.purposes,
+      adjournedFromNoticeId: working.adjournedFromNoticeId,
+      announcedBeforeAdjournment: working.announcedBeforeAdjournment,
+      affidavits: affidavits.map((row) => ({
+        version: row.version,
+        fileId: row.fileId,
+        fileName: row.fileName,
+        uploadedAt: row.uploadedAt,
+        uploader: { id: row.uploaderId, name: row.uploaderName },
+      })),
       agenda: working.agenda.map((item) => {
         const rule = placementRule(working.meetingType, item.kind);
         return {
@@ -197,6 +242,7 @@ export async function getNotice(
         membersMeetingNoticeDays: association.membersMeetingNoticeDays,
         boardMeetingBylawsOwnRule: association.boardMeetingBylawsOwnRule,
       },
+      membersMeetingBylawsOwnRule: association.membersMeetingBylawsOwnRule,
       siteStatus: await siteStatus(tx, associationId),
     };
   });
@@ -243,13 +289,13 @@ function publicationRecord(row: VersionRow): PublishedVersion {
 
 /**
  * The deadline the working copy would be checked against if published at
- * `publishAt`: 48 hours, 14 days when a flag needs it, or none in an emergency.
+ * `publishAt` (D-077): for a Board Meeting 48 hours, 14 days when a flag needs
+ * it, or none in an emergency; for a Members' Meeting 14 days with the bylaws'
+ * delivery deadline, or 48 hours for an adjourned one, or none once its
+ * adjournment announced the new meeting.
  */
 export function workingDeadline(notice: NoticeDetail, publishAt: Date): NoticeDeadline {
-  return noticeDeadline({
-    meetingType: "board_meeting",
-    meetingKind: notice.meetingKind as BoardMeetingKind,
-    agenda: notice.agenda,
+  return deadlineOf(notice, {
     startsAt: localInstant(notice.meetingDate, notice.startTime, notice.timeZone),
     timeZone: notice.timeZone,
     settings: notice.settings,

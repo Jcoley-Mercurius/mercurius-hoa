@@ -39,7 +39,7 @@ test("a Manager flags agenda items, notices a closed session and publishes an em
   // ---- A draft three weeks out ----
   const inThreeWeeks = { meetingDate: day(21), startTime: "18:30" };
   await page.goto(address("app", `/associations/${associationId}/notices`));
-  const start = page.getByRole("region", { name: "New Board Meeting Notice" });
+  const start = page.getByRole("region", { name: "New Notice" });
   await start.getByLabel("Date").fill(inThreeWeeks.meetingDate);
   await start.getByLabel("Start time").fill(inThreeWeeks.startTime);
   await start.getByLabel("Place").fill("Egret Point Clubhouse, 12 Egret Point Drive");

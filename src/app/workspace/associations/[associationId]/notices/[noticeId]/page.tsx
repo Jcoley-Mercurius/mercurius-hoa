@@ -17,17 +17,27 @@ import {
 } from "@/server/notices/queries";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../session";
-import { AgendaEditor, DiscardChangesForm, MeetingForm, PublishForm, RelatedNoticeForm, WithdrawForm } from "../forms";
+import {
+  AffidavitForm,
+  AgendaEditor,
+  DiscardChangesForm,
+  MeetingForm,
+  PublishForm,
+  RelatedNoticeForm,
+  WithdrawForm,
+} from "../forms";
 
 type Props = { params: Promise<{ associationId: string; noticeId: string }> };
 
-export const metadata: Metadata = { title: "Board Meeting Notice" };
+export const metadata: Metadata = { title: "Notice" };
 
 /**
- * One Notice (D-075 to D-078, D-081): its calculated deadline, and then by state:
- * a draft's details, agenda and Publish; a published Notice's versions, the
+ * One Notice (D-075 to D-081): its calculated deadlines, and then by state: a
+ * draft's details, agenda and Publish; a published Notice's versions, the
  * correction being prepared and Withdraw; a withdrawn Notice's reason. Each
  * Agenda Item's documents show where they go and are posted from here (D-080).
+ * A Members' Meeting also has its delivery deadline (L-12) and the slot for its
+ * signed notice affidavit (L-15).
  */
 export default async function NoticePage({ params }: Props) {
   const { associationId, noticeId } = await params;
@@ -47,7 +57,9 @@ export default async function NoticePage({ params }: Props) {
   const title = `${MEETING_TYPE_NAMES[notice.meetingType]} Notice`;
 
   // The working copy's deadline: the one a Publish or correction would be checked against now.
-  const { period, websiteDeadline, late, setBy } = workingDeadline(notice, now);
+  const deadline = workingDeadline(notice, now);
+  const { period, websiteDeadline, late, setBy } = deadline;
+  const members = notice.meetingType === "members_meeting";
   const correcting = published !== null && withdrawal === null && unpublishedChanges.length > 0;
   const shownDeadline = published && !correcting ? published.websiteDeadline : websiteDeadline;
 
@@ -58,6 +70,10 @@ export default async function NoticePage({ params }: Props) {
   const relatedOptions = notices
     .filter((other) => other.id !== noticeId)
     .map((other) => ({ value: other.id, label: noticeLabel(other.id)! }));
+  // The Members' Meetings an adjourned one may continue (D-077).
+  const originals = relatedOptions.filter(
+    (option) => notices.find((other) => other.id === option.value)?.meetingType === "members_meeting",
+  );
   // A posted document's deadline if it were Published now (D-080).
   const documentDeadline = postedDocumentDeadline(notice, now);
   const meetingStarted =
@@ -71,7 +87,10 @@ export default async function NoticePage({ params }: Props) {
         </Link>
       </p>
       <h1 className="mt-4 text-3xl font-semibold">{title}</h1>
-      <p className="mt-2 text-xl">{meetingWhen(current ?? notice)}</p>
+      <p className="mt-2 text-xl">
+        {members && `${meetingName(current ?? notice)}: `}
+        {meetingWhen(current ?? notice)}
+      </p>
       <ul aria-label="Status" className="mt-4 flex flex-wrap gap-3">
         {notice.meetingKind === "emergency" && <Badge>Emergency meeting</Badge>}
         {!published && <Badge>Draft: not on the Public Site</Badge>}
@@ -98,8 +117,8 @@ export default async function NoticePage({ params }: Props) {
         </Section>
       )}
 
-      <Section id="deadline" title="Calculated deadline (working reading)">
-        {period === null ? (
+      <Section id="deadline" title={members && deadline.deliveryDeadline ? "Calculated deadlines (working reading)" : "Calculated deadline (working reading)"}>
+        {period === null && deadline.none === "emergency" ? (
           <>
             <p className="text-xl font-semibold">No deadline: emergency meeting</p>
             <p className="mt-2 max-w-prose">
@@ -112,6 +131,53 @@ export default async function NoticePage({ params }: Props) {
                 <dt className="font-semibold">Reason</dt>
                 <dd className="whitespace-pre-line">{notice.emergencyReason}</dd>
               </dl>
+            )}
+          </>
+        ) : period === null ? (
+          <>
+            <p className="text-xl font-semibold">No deadline: announced before adjournment</p>
+            <p className="mt-2 max-w-prose">
+              The new date, time and place were announced before the meeting adjourned, so no further notice is needed
+              (§ 720.306(7)). Publishing this Notice is optional, and it has no deadline or late warning. Confirm this
+              against your bylaws.
+            </p>
+          </>
+        ) : members ? (
+          <>
+            <dl className="grid max-w-3xl grid-cols-[auto_1fr] gap-x-6 gap-y-3">
+              <dt className="font-semibold">On the website</dt>
+              <dd>
+                {shownDeadline && <span className="text-xl font-semibold">{at(shownDeadline)}</span>}
+                <span className="mt-1 block max-w-prose">
+                  {notice.meetingKind === "adjourned"
+                    ? "48 hours before the adjourned meeting starts: § 720.306(7) points an adjourned meeting's notice to the Board Meeting rules (§ 720.303(2))."
+                    : "14 days before the meeting starts (§ 720.303(4)(b)1.l)."}
+                </span>
+              </dd>
+              {deadline.deliveryDeadline && (
+                <>
+                  <dt className="font-semibold">Delivered to owners</dt>
+                  <dd>
+                    <span className="text-xl font-semibold">{at(deadline.deliveryDeadline)}</span>
+                    <span className="mt-1 block max-w-prose">
+                      {notice.settings.membersMeetingNoticeDays} days before the meeting starts, the notice period on
+                      the Association record (§ 720.306(5), L-12). Give actual notice by mail, delivery or e-mail to
+                      owners who consented in writing. Publishing here doesn&apos;t do that (L-14).
+                    </span>
+                  </dd>
+                </>
+              )}
+            </dl>
+            <p className="mt-4 max-w-prose">
+              Both are counted by clock time in the Association&apos;s time zone. The app works them out as a working
+              reading; confirm them against your bylaws&apos; notice period.
+              {correcting && " A correction is checked against the meeting as corrected, at the time it is published."}
+            </p>
+            {deadline.mayNeedFourteenDays && (!published || correcting) && (
+              <p className="mt-4 max-w-prose rounded-md border-2 border-border p-4">
+                <strong>Note:</strong> publishing now is under 14 days before the meeting. The 14 days of §
+                720.303(4)(b)1.l may also apply to an adjourned meeting; that question is unresolved (L-13).
+              </p>
             )}
           </>
         ) : (
@@ -143,6 +209,43 @@ export default async function NoticePage({ params }: Props) {
           </p>
         )}
       </Section>
+
+      {notice.meetingKind === "annual" && (
+        <p className="mt-6 max-w-prose rounded-md border-2 border-border p-4">
+          This Notice is the meeting notice only. Election notices and ballots aren&apos;t handled in Mercurius HOA.
+        </p>
+      )}
+
+      {members && (
+        <Section id="affidavit" title="Notice affidavit">
+          <p className="max-w-prose">
+            {notice.membersMeetingBylawsOwnRule
+              ? "The Association record says the bylaws set their own Members' Meeting notice rule, so § 720.306(5)'s affidavit may not apply (L-15). You can keep one here if it does."
+              : "The bylaws don't set their own Members' Meeting notice rule, so evidence of the 14-day notice is an affidavit signed by the person who gave it, filed among the official records (§ 720.306(5), L-15). Upload it once it is signed."}{" "}
+            It is an Official Record kept here in the Workspace, and it is never published.
+          </p>
+          {notice.affidavits.length === 0 ? (
+            <p className="mt-4 max-w-prose font-semibold">
+              {notice.membersMeetingBylawsOwnRule ? "No affidavit kept." : "No affidavit uploaded yet."}
+            </p>
+          ) : (
+            <ul aria-label="Affidavits" className="mt-4 space-y-2">
+              {notice.affidavits.toReversed().map((affidavit, index) => (
+                <li key={affidavit.version}>
+                  <a href={`/associations/${associationId}/files/${affidavit.fileId}`} className="font-semibold">
+                    {affidavit.fileName ?? "Signed affidavit"}
+                  </a>{" "}
+                  (version {affidavit.version}
+                  {index === 0 ? ", current" : ""}): uploaded {at(affidavit.uploadedAt)} by {affidavit.uploader.name}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-6">
+            <AffidavitForm associationId={associationId} noticeId={noticeId} replacing={notice.affidavits.length > 0} />
+          </div>
+        </Section>
+      )}
 
       {published && current && (
         <>
@@ -179,7 +282,11 @@ export default async function NoticePage({ params }: Props) {
           </Section>
 
           <Section id="current" title={`As published (version ${published.version})`}>
-            <PublishedContent content={current} relatedLabel={noticeLabel(current.relatedNoticeId) ?? null} />
+            <PublishedContent
+              content={current}
+              relatedLabel={noticeLabel(current.relatedNoticeId) ?? null}
+              adjournedFromLabel={noticeLabel(current.adjournedFromNoticeId) ?? null}
+            />
           </Section>
         </>
       )}
@@ -210,6 +317,8 @@ export default async function NoticePage({ params }: Props) {
             <MeetingForm
               associationId={associationId}
               noticeId={noticeId}
+              meetingType={notice.meetingType}
+              originals={originals}
               meeting={{
                 meetingDate: notice.meetingDate,
                 startTime: notice.startTime,
@@ -219,6 +328,9 @@ export default async function NoticePage({ params }: Props) {
                 authorisingDirector: notice.authorisingDirector,
                 meetingKind: notice.meetingKind,
                 emergencyReason: notice.emergencyReason,
+                purposes: notice.purposes,
+                adjournedFromNoticeId: notice.adjournedFromNoticeId,
+                announcedBeforeAdjournment: notice.announcedBeforeAdjournment,
               }}
             />
           </Section>
@@ -301,7 +413,15 @@ export default async function NoticePage({ params }: Props) {
 }
 
 /** What the current version says, read-only. */
-function PublishedContent({ content, relatedLabel }: { content: NoticeContent; relatedLabel: string | null }) {
+function PublishedContent({
+  content,
+  relatedLabel,
+  adjournedFromLabel,
+}: {
+  content: NoticeContent;
+  relatedLabel: string | null;
+  adjournedFromLabel: string | null;
+}) {
   return (
     <>
       <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-6 gap-y-2">
@@ -309,8 +429,23 @@ function PublishedContent({ content, relatedLabel }: { content: NoticeContent; r
         <dd>
           {meetingName(content)}: {meetingWhen(content)}
         </dd>
+        {adjournedFromLabel && (
+          <>
+            <dt className="font-semibold">Adjourned from</dt>
+            <dd>
+              {adjournedFromLabel}
+              {content.announcedBeforeAdjournment && " (the new meeting was announced before adjournment)"}
+            </dd>
+          </>
+        )}
         <dt className="font-semibold">Place</dt>
         <dd className="whitespace-pre-line">{content.place}</dd>
+        {content.purposes && (
+          <>
+            <dt className="font-semibold">Purposes</dt>
+            <dd className="whitespace-pre-line">{content.purposes}</dd>
+          </>
+        )}
         {content.remoteJoining && (
           <>
             <dt className="font-semibold">Joining remotely</dt>

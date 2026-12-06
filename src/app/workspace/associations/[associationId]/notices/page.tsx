@@ -13,7 +13,7 @@ type Props = { params: Promise<{ associationId: string }> };
 
 export const metadata: Metadata = { title: "Notices" };
 
-/** Every Notice, drafts and published, with a form to start a Board Meeting Notice (D-075). */
+/** Every Notice, drafts and published, with a form to start a Board Meeting or Members' Meeting Notice (D-075). */
 export default async function NoticesPage({ params }: Props) {
   const { associationId } = await params;
   await requireManagerOf(associationId);
@@ -87,12 +87,17 @@ export default async function NoticesPage({ params }: Props) {
 
       <section aria-labelledby="new-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="new-heading" className="mb-4 text-2xl font-semibold">
-          New Board Meeting Notice
+          New Notice
         </h2>
         <p className="mb-6 max-w-prose">
-          Start with the meeting&apos;s date, time and place. You add the agenda and the rest on the next screen.
+          Start with the meeting, its date, time and place. You add the agenda and the rest on the next screen.
         </p>
-        <NewNoticeForm associationId={associationId} />
+        <NewNoticeForm
+          associationId={associationId}
+          originals={notices
+            .filter((notice) => notice.meetingType === "members_meeting")
+            .map((notice) => ({ value: notice.id, label: `${meetingName(notice)}: ${meetingWhen(notice)}` }))}
+        />
       </section>
     </main>
   );

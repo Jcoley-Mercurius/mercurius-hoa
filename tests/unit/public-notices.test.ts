@@ -26,6 +26,9 @@ function notice(
     place: "Clubhouse",
     remoteJoining: null,
     otherInformation: null,
+    purposes: null,
+    adjournedFromNoticeId: null,
+    announcedBeforeAdjournment: false,
     publishedAt: new Date("2026-10-01T12:00:00Z"),
     firstPublishedAt: new Date("2026-10-01T12:00:00Z"),
     previousVersions: [],
@@ -104,5 +107,27 @@ describe("arrangeNotices", () => {
       ["annual", ["organisational"]],
       ["organisational", ["annual"]],
     ]);
+  });
+
+  it("links an adjourned Members' Meeting and the meeting it continues, both ways (D-077)", () => {
+    const members = { meetingType: "members_meeting", meetingKind: "annual" } as const;
+    const notices = [
+      notice("annual", "2026-11-30", "19:00", members),
+      notice("adjourned", "2026-12-07", "19:00", {
+        ...members,
+        meetingKind: "adjourned",
+        adjournedFromNoticeId: "annual",
+      }),
+    ];
+    const { upcoming } = arrangeNotices(notices, new Date("2026-11-23T17:00:00Z"), EASTERN);
+    expect(upcoming.map((n) => [n.noticeId, ids(n.related), n.adjournedFrom?.noticeId ?? null])).toEqual([
+      ["annual", ["adjourned"], null],
+      ["adjourned", ["annual"], "annual"],
+    ]);
+    expect(upcoming[1]!.adjournedFrom).toMatchObject({ meetingKind: "annual", meetingDate: "2026-11-30" });
+
+    // Once the original has left the page, the adjourned one no longer points to it.
+    const later = arrangeNotices(notices, new Date("2027-12-01T17:00:00Z"), EASTERN);
+    expect(later.past.map((n) => [n.noticeId, n.adjournedFrom])).toEqual([["adjourned", null]]);
   });
 });

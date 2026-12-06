@@ -20,6 +20,7 @@ import {
   addAgendaItemAction,
   arrangeAgendaItemAction,
   attachAgendaDocumentAction,
+  beginAffidavitUploadAction,
   beginAgendaDocumentUploadAction,
   createNoticeAction,
   discardNoticeChangesAction,
@@ -31,12 +32,14 @@ import {
   saveMeetingAction,
   setAgendaDocumentPlacementAction,
   setRelatedNoticeAction,
+  uploadNoticeAffidavitAction,
   withdrawNoticeAction,
 } from "./actions";
 
 /**
- * The Board Meeting Notice forms (D-075, D-081). Every input is uncontrolled:
- * after a problem each takes back what was typed, otherwise the saved value.
+ * The Board Meeting and Members' Meeting Notice forms (D-075, D-081). Every
+ * input is uncontrolled: after a problem each takes back what was typed,
+ * otherwise the saved value.
  */
 
 function DateAndTime({ state, meetingDate, startTime }: { state: FormState; meetingDate?: string; startTime?: string }) {
@@ -65,25 +68,71 @@ function DateAndTime({ state, meetingDate, startTime }: { state: FormState; meet
 
 const PLACE_HINT = "The room and address, such as Heron Reach Clubhouse, 4410 Egret Run.";
 
+/** A Notice another one can point to: the original of an adjourned meeting (D-077). */
+export interface NoticeChoice {
+  value: string;
+  label: string;
+}
+
+/** What goes with each kind of meeting as the forms show it. */
+interface KindValues {
+  meetingKind?: string;
+  emergencyReason?: string | null;
+  purposes?: string | null;
+  adjournedFromNoticeId?: string | null;
+  announcedBeforeAdjournment?: boolean;
+}
+
+const KIND_CHOICES = {
+  board_meeting: [
+    { value: "regular", label: "Regular" },
+    { value: "emergency", label: "Emergency" },
+  ],
+  members_meeting: [
+    { value: "", label: "Choose the kind of meeting" },
+    { value: "annual", label: "Annual" },
+    { value: "special", label: "Special" },
+    { value: "adjourned", label: "Adjourned (continuing an earlier meeting)" },
+  ],
+} as const satisfies Record<MeetingType, readonly { value: string; label: string }[]>;
+
 /**
- * Regular or emergency, and an emergency's reason (D-078). The reason shows only
- * for an emergency, and is never on the Notices Page.
+ * The kind of meeting and what goes with it. A Board Meeting is regular or an
+ * emergency, with the emergency's reason (D-078). A Members' Meeting is annual,
+ * special with its purposes (§ 720.306(4)), or adjourned, naming the original
+ * meeting's Notice and whether the new meeting was announced (D-077). Fields for
+ * another kind aren't shown, so they aren't sent.
  */
-function MeetingKindFields({ state, meetingKind, emergencyReason }: { state: FormState; meetingKind?: string; emergencyReason?: string | null }) {
-  const [kind, setKind] = useState(typed(state, "meetingKind", meetingKind ?? "regular"));
+function MeetingKindFields({
+  state,
+  meetingType,
+  values = {},
+  originals,
+}: {
+  state: FormState;
+  meetingType: MeetingType;
+  values?: KindValues;
+  /** The Members' Meeting Notices an adjourned meeting may continue. */
+  originals: NoticeChoice[];
+}) {
+  const [kind, setKind] = useState(
+    typed(state, "meetingKind", values.meetingKind ?? (meetingType === "board_meeting" ? "regular" : "")),
+  );
+  const announced = state.values ? state.values.announcedBeforeAdjournment === "on" : (values.announcedBeforeAdjournment ?? false);
   return (
     <>
       <SelectField
         label="Kind of meeting"
-        hint="An emergency meeting has no notice deadline. The Notices Page labels it “Emergency meeting”."
+        hint={
+          meetingType === "board_meeting"
+            ? "An emergency meeting has no notice deadline. The Notices Page labels it “Emergency meeting”."
+            : "A special meeting's notice states its purposes. An adjourned meeting continues one that was adjourned to a new date, time or place."
+        }
         name="meetingKind"
-        className="[&_select]:w-56"
+        className="[&_select]:w-xl"
         defaultValue={kind}
         onChange={(event) => setKind(event.target.value)}
-        options={[
-          { value: "regular", label: "Regular" },
-          { value: "emergency", label: "Emergency" },
-        ]}
+        options={[...KIND_CHOICES[meetingType]]}
       />
       {kind === "emergency" && (
         <TextAreaField
@@ -91,20 +140,75 @@ function MeetingKindFields({ state, meetingKind, emergencyReason }: { state: For
           hint="Why the Board can't wait for the usual notice. It is kept here in the Workspace and never shown on the website."
           name="emergencyReason"
           rows={2}
-          defaultValue={typed(state, "emergencyReason", emergencyReason)}
+          defaultValue={typed(state, "emergencyReason", values.emergencyReason)}
           required
         />
+      )}
+      {kind === "special" && (
+        <TextAreaField
+          label="Purposes of the special meeting"
+          hint="The notice of a special meeting must state the purpose or purposes for which it is called (§ 720.306(4)). Printed on the Notice. Needed to publish it."
+          name="purposes"
+          rows={3}
+          defaultValue={typed(state, "purposes", values.purposes)}
+          required
+        />
+      )}
+      {kind === "adjourned" && (
+        <>
+          {originals.length === 0 ? (
+            <p className="mb-5 max-w-prose rounded-md border-2 border-border p-4">
+              There is no other Members&apos; Meeting Notice yet. Enter the original meeting&apos;s Notice first, so this
+              one can link to it.
+            </p>
+          ) : (
+            <SelectField
+              label="The meeting that was adjourned"
+              hint="The Notice of the original meeting. The Notices Page links the two. Needed to publish it."
+              name="adjournedFromNoticeId"
+              className="[&_select]:w-xl"
+              defaultValue={typed(state, "adjournedFromNoticeId", values.adjournedFromNoticeId)}
+              options={[{ value: "", label: "Choose the original meeting's Notice" }, ...originals]}
+            />
+          )}
+          <CheckboxField
+            label="The new date, time and place were announced before the meeting adjourned"
+            hint="Then no further notice is needed (§ 720.306(7)): you can still publish this Notice, and it has no deadline."
+            name="announcedBeforeAdjournment"
+            defaultChecked={announced}
+          />
+        </>
       )}
     </>
   );
 }
 
-export function NewNoticeForm({ associationId }: { associationId: string }) {
+/**
+ * Starts a draft: a Board Meeting or a Members' Meeting, with its kind, date,
+ * time and place. The meeting type can't change afterwards.
+ */
+export function NewNoticeForm({ associationId, originals }: { associationId: string; originals: NoticeChoice[] }) {
   const [state, action] = useRoundedAction(createNoticeAction.bind(null, associationId));
+  const [meetingType, setMeetingType] = useState<MeetingType>(
+    typed(state, "meetingType", "board_meeting") === "members_meeting" ? "members_meeting" : "board_meeting",
+  );
   return (
     <form action={action} noValidate>
       <FormProblem message={state.problem} />
-      <MeetingKindFields key={state.round} state={state} />
+      <SelectField
+        label="Meeting"
+        hint="Each meeting has its own Notice. The type can't be changed once the draft is started."
+        name="meetingType"
+        className="[&_select]:w-56"
+        defaultValue={meetingType}
+        onChange={(event) => setMeetingType(event.target.value === "members_meeting" ? "members_meeting" : "board_meeting")}
+        options={[
+          { value: "board_meeting", label: "Board Meeting" },
+          { value: "members_meeting", label: "Members' Meeting" },
+        ]}
+      />
+      {/* Changing the type starts its kind afresh. */}
+      <MeetingKindFields key={`${state.round}-${meetingType}`} state={state} meetingType={meetingType} originals={originals} />
       <DateAndTime state={state} />
       <TextAreaField label="Place" hint={PLACE_HINT} name="place" rows={2} defaultValue={typed(state, "place", null)} required />
       <SubmitButton>Start a draft</SubmitButton>
@@ -115,26 +219,29 @@ export function NewNoticeForm({ associationId }: { associationId: string }) {
 export function MeetingForm({
   associationId,
   noticeId,
+  meetingType,
+  originals,
   meeting,
 }: {
   associationId: string;
   noticeId: string;
-  meeting: {
+  meetingType: MeetingType;
+  /** The other Members' Meeting Notices, for an adjourned meeting's original. */
+  originals: NoticeChoice[];
+  meeting: KindValues & {
     meetingDate: string;
     startTime: string;
     place: string;
     remoteJoining: string | null;
     otherInformation: string | null;
     authorisingDirector: string | null;
-    meetingKind: string;
-    emergencyReason: string | null;
   };
 }) {
   const [state, action] = useRoundedAction(saveMeetingAction.bind(null, associationId, noticeId));
   return (
     <form action={action} noValidate>
       <FormProblem message={state.problem} />
-      <MeetingKindFields key={state.round} state={state} meetingKind={meeting.meetingKind} emergencyReason={meeting.emergencyReason} />
+      <MeetingKindFields key={state.round} state={state} meetingType={meetingType} values={meeting} originals={originals} />
       <DateAndTime state={state} meetingDate={meeting.meetingDate} startTime={meeting.startTime} />
       <TextAreaField
         label="Place"
@@ -227,7 +334,7 @@ export function AgendaEditor({ context, items }: { context: AgendaContext; items
 }
 
 const ITEM_TITLE_HINT =
-  "Specifically identify the business the Board will consider, such as “Pool resurfacing contract with Bayside Pools” rather than “New business”.";
+  "Specifically identify the business the meeting will consider, such as “Pool resurfacing contract with Bayside Pools” rather than “New business”.";
 
 const DOCUMENT_HINT = `A PDF of at most ${MAX_FILE_BYTES / (1024 * 1024)} MB.`;
 
@@ -399,6 +506,7 @@ function ItemFields({
           required
         />
       )}
+      {context.meetingType === "board_meeting" && (
       <fieldset className="mb-5 max-w-2xl rounded-md border-2 border-border p-4">
         <legend className="px-1 font-semibold">Flags</legend>
         <p className="mb-4 text-muted-foreground">
@@ -452,6 +560,7 @@ function ItemFields({
           />
         )}
       </fieldset>
+      )}
     </>
   );
 }
@@ -1047,6 +1156,42 @@ export function WithdrawForm({ associationId, noticeId }: { associationId: strin
         required
       />
       <SubmitButton>Withdraw Notice</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/**
+ * Uploads the signed notice affidavit (§ 720.306(5), L-15): an Official Record
+ * kept here, never Published (D-092). Another upload becomes the next version.
+ */
+export function AffidavitForm({ associationId, noticeId, replacing }: { associationId: string; noticeId: string; replacing: boolean }) {
+  const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
+    withUploadedFile(
+      form,
+      {
+        fileField: "affidavitFile",
+        uploadField: "affidavitUploadId",
+        what: "The affidavit",
+        begin: () => beginAffidavitUploadAction(associationId),
+      },
+      (prepared) => uploadNoticeAffidavitAction(associationId, noticeId, previous, prepared),
+    ),
+  );
+  return (
+    <form action={action} aria-label="Upload the signed affidavit" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field
+          label={replacing ? "Signed affidavit: a new version" : "Signed affidavit"}
+          hint={`${DOCUMENT_HINT} Kept here in the Workspace only. It is never posted to the Owner Area or the Notices Page.`}
+          name="affidavitFile"
+          type="file"
+          accept="application/pdf"
+          required
+        />
+      </div>
+      <SubmitButton>{replacing ? "Upload new version" : "Upload affidavit"}</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
   );

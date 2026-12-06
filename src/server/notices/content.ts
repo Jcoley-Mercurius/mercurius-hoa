@@ -66,12 +66,21 @@ export interface NoticeContent {
   remoteJoining: string | null;
   otherInformation: string | null;
   relatedNoticeId: string | null;
+  /** A special Members' Meeting's purposes (§ 720.306(4)); null for every other meeting. */
+  purposes: string | null;
+  /** The Notice of the meeting an adjourned Members' Meeting continues; null for every other meeting. */
+  adjournedFromNoticeId: string | null;
+  /** An adjourned meeting's new date, time and place were announced before adjournment (§ 720.306(7)). */
+  announcedBeforeAdjournment: boolean;
   agenda: AgendaEntry[];
 }
 
 /** A part of a Notice a correction can change, in the order the Workspace lists them. */
 export type NoticePart =
   | "meetingKind"
+  | "purposes"
+  | "adjournedFrom"
+  | "announcedBeforeAdjournment"
   | "meetingDate"
   | "startTime"
   | "place"
@@ -82,6 +91,9 @@ export type NoticePart =
 
 const FIELDS = [
   ["meetingKind", "meetingKind"],
+  ["purposes", "purposes"],
+  ["adjournedFrom", "adjournedFromNoticeId"],
+  ["announcedBeforeAdjournment", "announcedBeforeAdjournment"],
   ["meetingDate", "meetingDate"],
   ["startTime", "startTime"],
   ["place", "place"],
@@ -122,6 +134,9 @@ export async function workingContent(
       "authorisingDirector",
       "emergencyReason",
       "relatedNoticeId",
+      "purposes",
+      "adjournedFromNoticeId",
+      "announcedBeforeAdjournment",
     ])
     .where("id", "=", noticeId)
     .executeTakeFirst();
@@ -186,6 +201,9 @@ export async function publishedVersions(
       "remoteJoining",
       "otherInformation",
       "relatedNoticeId",
+      "purposes",
+      "adjournedFromNoticeId",
+      "announcedBeforeAdjournment",
     ])
     .where("associationId", "=", associationId)
     .orderBy("noticeId")
@@ -207,8 +225,19 @@ export async function publishedVersions(
 
   const versions = new Map<string, VersionRow[]>();
   for (const row of rows) {
-    const { meetingType, meetingKind, meetingDate, startTime, place, remoteJoining, otherInformation, relatedNoticeId } =
-      row;
+    const {
+      meetingType,
+      meetingKind,
+      meetingDate,
+      startTime,
+      place,
+      remoteJoining,
+      otherInformation,
+      relatedNoticeId,
+      purposes,
+      adjournedFromNoticeId,
+      announcedBeforeAdjournment,
+    } = row;
     const version: VersionRow = {
       id: row.id,
       noticeId: row.noticeId,
@@ -229,6 +258,9 @@ export async function publishedVersions(
         remoteJoining,
         otherInformation,
         relatedNoticeId,
+        purposes,
+        adjournedFromNoticeId,
+        announcedBeforeAdjournment,
         agenda: items
           .filter((item) => item.noticeVersionId === row.id)
           .map((item) => ({ id: item.agendaItemId, position: item.position, ...agendaItemFields(item) })),

@@ -5,6 +5,7 @@ import type { AgendaItemKind, MeetingType } from "@/server/db/schema.generated";
 import { documentDeadline } from "@/server/notices/deadline";
 import {
   documentRequired,
+  flagsProblem,
   kindProblem,
   placement,
   placementProblem,
@@ -89,6 +90,18 @@ describe("which items a meeting carries", () => {
   it("takes a Bid Request item at either", () => {
     expect(kindProblem("board_meeting", "bid_request")).toBeNull();
     expect(kindProblem("members_meeting", "bid_request")).toBeNull();
+  });
+
+  it.each([
+    ["no flag", { assessment: null, parcelUseRuleChange: false, petitionReceivedOn: null }, false],
+    ["an assessment", { assessment: "regular", parcelUseRuleChange: false, petitionReceivedOn: null }, true],
+    ["a parcel-use rule change", { assessment: null, parcelUseRuleChange: true, petitionReceivedOn: null }, true],
+    ["an owner petition", { assessment: null, parcelUseRuleChange: false, petitionReceivedOn: "2026-11-02" }, true],
+  ] as const)("takes %s at a Board Meeting, and only no flag at a Members' Meeting", (_label, flags, refused) => {
+    expect(flagsProblem("board_meeting", flags)).toBeNull();
+    const problem = flagsProblem("members_meeting", flags);
+    if (refused) expect(problem).toMatch(/Board Meeting's agenda \(§ 720.303\(2\)\(c\)2, \(2\)\(d\)\)/);
+    else expect(problem).toBeNull();
   });
 
   it("requires documents on conflict and amendment items only", () => {

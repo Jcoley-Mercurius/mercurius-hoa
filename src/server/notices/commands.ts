@@ -26,9 +26,10 @@ import {
   type AgendaEntry,
   type AgendaItemFields,
 } from "./content";
-import { meetingDocumentDeadline, noticeDeadline, type BoardMeetingKind } from "./deadline";
+import { deadlineOf, meetingDocumentDeadline, type BoardMeetingKind, type MembersMeetingKind } from "./deadline";
 import {
   documentRequired,
+  flagsProblem,
   isChosen,
   kindProblem,
   placement,
@@ -38,8 +39,8 @@ import {
 } from "./document-placement";
 
 /**
- * Drafting, publishing, correcting and withdrawing a Board Meeting Notice (D-010,
- * D-011, D-025, D-075, D-077, D-081).
+ * Drafting, publishing, correcting and withdrawing a Board Meeting or Members'
+ * Meeting Notice (D-010, D-011, D-025, D-075, D-077, D-081).
  *
  * A Notice's working copy edits freely. Publish writes an insert-only version
  * carrying who published it, when, the typed authorising director and the late
@@ -52,7 +53,14 @@ import {
  * Agenda Items carry the D-076 flags and kinds; the strictest flag sets the
  * deadline. An emergency needs a reason, kept in the Workspace, and has no
  * deadline (D-078). A Bid Request item stands for an Open or Bidding closed Bid
- * Request. Members' Meetings come with a later ticket.
+ * Request.
+ *
+ * A Members' Meeting is annual, special or adjourned. A special one is published
+ * only with its purposes (§ 720.306(4)); an adjourned one names the Notice of the
+ * meeting it continues, and if its new date, time and place were announced
+ * before adjournment its Notice is optional and has no deadline (§ 720.306(7),
+ * D-077). Its signed notice affidavit is kept in the Workspace and never
+ * Published (L-15, D-092).
  *
  * Each document on an Agenda Item goes to the Board Packet, the Owner Area or
  * both, as D-080 allows for its meeting and item. It has its own versions, and
@@ -72,10 +80,19 @@ export interface MeetingDetails {
   otherInformation?: string | null;
   /** Typed, not a director login (D-010). Publish requires it. */
   authorisingDirector?: string | null;
-  /** Regular unless the Board meets in an emergency (D-078). */
-  meetingKind?: BoardMeetingKind;
+  /**
+   * A Board Meeting is regular unless the Board meets in an emergency (D-078). A
+   * Members' Meeting is annual, special or adjourned, and must say which.
+   */
+  meetingKind?: BoardMeetingKind | MembersMeetingKind;
   /** Why it is an emergency: required for one, kept in the Workspace and never on the Notices Page. */
   emergencyReason?: string | null;
+  /** A special Members' Meeting's purposes (§ 720.306(4)): required to publish it, ignored for any other meeting. */
+  purposes?: string | null;
+  /** The Notice of the meeting an adjourned Members' Meeting continues: required to publish one. */
+  adjournedFromNoticeId?: string | null;
+  /** An adjourned meeting's new date, time and place were announced before adjournment (§ 720.306(7)). */
+  announcedBeforeAdjournment?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -83,15 +100,18 @@ export interface MeetingDetails {
 // ---------------------------------------------------------------------------
 
 export const createNotice = defineCommand<
-  { associationId: string; meetingType: "board_meeting"; details: MeetingDetails },
+  { associationId: string; meetingType: MeetingType; details: MeetingDetails },
   { noticeId: string }
 >({
   name: "notice.create",
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx, now, associationId }, input) {
-    const details = meetingDetails(this.name, input.details);
+    if (input.meetingType !== "board_meeting" && input.meetingType !== "members_meeting") {
+      throw new CommandRefused(this.name, "A Notice is for a Board Meeting or a Members' Meeting.");
+    }
     const noticeId = randomUUID();
+    const details = await meetingDetails(this.name, tx, { id: noticeId, meetingType: input.meetingType }, input.details);
     await tx
       .insertInto("notice")
       .values({ id: noticeId, associationId, createdAt: now, meetingType: input.meetingType, ...details })
@@ -109,7 +129,7 @@ export const editNotice = defineCommand<
   associationId: (input) => input.associationId,
   async execute({ tx }, { noticeId, changes }) {
     const current = await workingNotice(tx, this.name, noticeId);
-    const next = meetingDetails(this.name, { ...current, ...changes });
+    const next = await meetingDetails(this.name, tx, current, { ...current, ...changes });
 
     const changed: Record<string, Json> = {};
     for (const [field, value] of Object.entries(next) as [keyof typeof next, Json][]) {
@@ -122,7 +142,19 @@ export const editNotice = defineCommand<
   },
 });
 
-function meetingDetails(command: string, details: MeetingDetails) {
+/**
+ * The meeting as the Manager gave it, checked for its type and kind. Details that
+ * belong to another kind are cleared, so changing the kind never leaves an
+ * emergency's reason, a special meeting's purposes or an adjourned meeting's link
+ * behind. A special meeting's purposes and an adjourned meeting's original
+ * Notice may wait for Publish; drafts edit freely (D-075).
+ */
+async function meetingDetails(
+  command: string,
+  tx: Tx,
+  notice: { id: string; meetingType: MeetingType },
+  details: MeetingDetails,
+) {
   const meetingDate = details.meetingDate.trim();
   if (!meetingDate) throw new CommandRefused(command, "The meeting's date is required.");
   if (!isCalendarDate(meetingDate)) {
@@ -133,17 +165,25 @@ function meetingDetails(command: string, details: MeetingDetails) {
   if (!isClockTime(startTime)) {
     throw new CommandRefused(command, "The start time must be a time such as 18:30.");
   }
-  const meetingKind = details.meetingKind ?? "regular";
-  if (meetingKind !== "regular" && meetingKind !== "emergency") {
+  const meetingKind = notice.meetingType === "board_meeting" ? (details.meetingKind ?? "regular") : details.meetingKind;
+  if (notice.meetingType === "board_meeting" && meetingKind !== "regular" && meetingKind !== "emergency") {
     throw new CommandRefused(command, "A Board Meeting is either regular or an emergency.");
+  }
+  if (notice.meetingType === "members_meeting" && !MEMBERS_MEETING_KINDS.includes(meetingKind as MembersMeetingKind)) {
+    throw new CommandRefused(command, "Say whether the Members' Meeting is annual, special or adjourned.");
   }
   const emergencyReason = meetingKind === "emergency" ? optionalText(details.emergencyReason) : null;
   if (meetingKind === "emergency" && !emergencyReason) {
     throw new CommandRefused(command, "Give the reason for meeting in an emergency. It stays in the Workspace.");
   }
+  const adjournedFromNoticeId = meetingKind === "adjourned" ? optionalText(details.adjournedFromNoticeId) : null;
+  if (adjournedFromNoticeId) await checkAdjournedFrom(command, tx, notice.id, adjournedFromNoticeId);
   return {
-    meetingKind,
+    meetingKind: meetingKind!,
     emergencyReason,
+    purposes: meetingKind === "special" ? optionalText(details.purposes) : null,
+    adjournedFromNoticeId,
+    announcedBeforeAdjournment: meetingKind === "adjourned" && (details.announcedBeforeAdjournment ?? false),
     meetingDate,
     startTime,
     place: requiredText(command, "The place", details.place),
@@ -151,6 +191,20 @@ function meetingDetails(command: string, details: MeetingDetails) {
     otherInformation: optionalText(details.otherInformation),
     authorisingDirector: optionalText(details.authorisingDirector),
   };
+}
+
+const MEMBERS_MEETING_KINDS: readonly MembersMeetingKind[] = ["annual", "special", "adjourned"];
+
+/** An adjourned meeting continues another Members' Meeting of the same Association (D-077). */
+async function checkAdjournedFrom(command: string, tx: Tx, noticeId: string, adjournedFromNoticeId: string) {
+  if (adjournedFromNoticeId === noticeId) throw new CommandRefused(command, "A meeting can't be adjourned from itself.");
+  const original = isId(adjournedFromNoticeId)
+    ? await tx.selectFrom("notice").select("meetingType").where("id", "=", adjournedFromNoticeId).executeTakeFirst()
+    : undefined;
+  if (!original) throw new CommandRefused(command, "There is no such Notice for the adjourned meeting.");
+  if (original.meetingType !== "members_meeting") {
+    throw new CommandRefused(command, "An adjourned Members' Meeting continues a Members' Meeting. Choose that meeting's Notice.");
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -317,7 +371,7 @@ async function itemFields(
   }
   const title = bidRequest && !input.title.trim() ? bidRequestItemTitle(bidRequest.title) : input.title;
   const fields = agendaItemDetails(command, { ...input, title }, bidRequest?.id ?? null);
-  const problem = kindProblem(notice.meetingType, fields.kind);
+  const problem = kindProblem(notice.meetingType, fields.kind) ?? flagsProblem(notice.meetingType, fields);
   if (problem) throw new CommandRefused(command, problem);
   return fields;
 }
@@ -835,6 +889,85 @@ export const setRelatedNotice = defineCommand<
 });
 
 // ---------------------------------------------------------------------------
+// The notice affidavit (D-079, D-092, L-15)
+// ---------------------------------------------------------------------------
+
+/** The signed affidavit is kept as a PDF, like a scanned signature page. */
+const AFFIDAVIT_TYPES = ["pdf"] as const;
+
+/**
+ * Keeps the signed affidavit of a Members' Meeting's notice (§ 720.306(5)): an
+ * Official Record in the Workspace, never Published (D-092). Uploading another
+ * makes it the next version; every earlier one is kept. It is evidence of the
+ * notice given, not part of what the Notice says, so it never versions the
+ * Notice, and a withdrawn Notice's affidavit can still be kept.
+ */
+export const uploadNoticeAffidavit = defineCommand<
+  { associationId: string; noticeId: string; uploadId: string; fileName?: string | null },
+  { affidavitId: string; version: number; fileId: string }
+>({
+  name: "notice.upload_affidavit",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId, keepUpload }, input) {
+    const notice = isId(input.noticeId)
+      ? await tx.selectFrom("notice").select(["id", "meetingType"]).where("id", "=", input.noticeId).executeTakeFirst()
+      : undefined;
+    if (!notice) throw new CommandRefused(this.name, "There is no such Notice.");
+    if (notice.meetingType !== "members_meeting") {
+      throw new CommandRefused(this.name, "Only a Members' Meeting Notice has an affidavit (§ 720.306(5)).");
+    }
+    if (!input.uploadId.trim()) throw new CommandRefused(this.name, "Choose the signed affidavit's PDF to upload.");
+    let file: StoredFile;
+    try {
+      file = await keepUpload({
+        uploadId: input.uploadId,
+        types: AFFIDAVIT_TYPES,
+        maxBytes: MAX_FILE_BYTES,
+        fileName: optionalText(input.fileName),
+      });
+    } catch (error) {
+      if (error instanceof FileRefused) throw new CommandRefused(this.name, `The affidavit: ${error.message}`);
+      throw error;
+    }
+    const latest = await tx
+      .selectFrom("noticeAffidavit")
+      .select("version")
+      .where("noticeId", "=", notice.id)
+      .orderBy("version", "desc")
+      .executeTakeFirst();
+    const version = (latest?.version ?? 0) + 1;
+    const affidavitId = randomUUID();
+    await tx
+      .insertInto("noticeAffidavit")
+      .values({
+        id: affidavitId,
+        associationId,
+        noticeId: notice.id,
+        version,
+        fileId: file.id,
+        uploadedAt: now,
+        uploaderId: actor.id,
+        uploaderName: actor.name,
+      })
+      .execute();
+    return {
+      output: { affidavitId, version, fileId: file.id },
+      audit: {
+        noticeId: notice.id,
+        affidavitId,
+        version,
+        fileId: file.id,
+        fileName: file.fileName ?? undefined,
+        contentType: file.contentType,
+        sizeBytes: file.sizeBytes,
+        sha256: file.sha256,
+      },
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
 // Publish and correct (D-010, D-011, D-025, D-075, D-077, D-081)
 // ---------------------------------------------------------------------------
 
@@ -873,6 +1006,15 @@ export const publishNotice = defineCommand<
     if (!notice.authorisingDirector) {
       throw new CommandRefused(this.name, "Type the authorising director's name before publishing.");
     }
+    if (notice.meetingKind === "special" && !notice.purposes) {
+      throw new CommandRefused(
+        this.name,
+        "State the purposes of the special meeting before publishing. The notice must include them (§ 720.306(4)).",
+      );
+    }
+    if (notice.meetingKind === "adjourned" && !notice.adjournedFromNoticeId) {
+      throw new CommandRefused(this.name, "Choose the Notice of the meeting that was adjourned before publishing.");
+    }
     if (notice.agenda.length === 0) {
       throw new CommandRefused(this.name, "Add at least one Agenda Item before publishing.");
     }
@@ -896,10 +1038,7 @@ export const publishNotice = defineCommand<
       .select(["timeZone", "membersMeetingNoticeDays", "boardMeetingBylawsOwnRule"])
       .where("id", "=", associationId)
       .executeTakeFirstOrThrow();
-    const { websiteDeadline, late } = noticeDeadline({
-      meetingType: notice.meetingType,
-      meetingKind: notice.meetingKind,
-      agenda: notice.agenda,
+    const { websiteDeadline, late } = deadlineOf(notice, {
       startsAt: localInstant(notice.meetingDate, notice.startTime, association.timeZone),
       timeZone: association.timeZone,
       settings: association,
@@ -937,6 +1076,9 @@ export const publishNotice = defineCommand<
         remoteJoining: notice.remoteJoining,
         otherInformation: notice.otherInformation,
         relatedNoticeId: notice.relatedNoticeId,
+        purposes: notice.purposes,
+        adjournedFromNoticeId: notice.adjournedFromNoticeId,
+        announcedBeforeAdjournment: notice.announcedBeforeAdjournment,
         websiteDeadline,
         late,
       })
@@ -1001,6 +1143,9 @@ export const discardNoticeChanges = defineCommand<{ associationId: string; notic
         remoteJoining: content.remoteJoining,
         otherInformation: content.otherInformation,
         relatedNoticeId: content.relatedNoticeId,
+        purposes: content.purposes,
+        adjournedFromNoticeId: content.adjournedFromNoticeId,
+        announcedBeforeAdjournment: content.announcedBeforeAdjournment,
         authorisingDirector: latest.authorisingDirector,
         emergencyReason: latest.emergencyReason,
       })
@@ -1082,15 +1227,13 @@ export const withdrawNotice = defineCommand<{ associationId: string; noticeId: s
 async function workingNotice(tx: Tx, command: string, noticeId: string) {
   const notice = await workingContent(tx, noticeId);
   if (!notice) throw new CommandRefused(command, "There is no such Notice.");
-  if (notice.meetingType !== "board_meeting") throw new CommandRefused(command, "Only Board Meeting Notices can be drafted yet.");
   const withdrawn = await tx
     .selectFrom("noticeWithdrawal")
     .select("noticeId")
     .where("noticeId", "=", noticeId)
     .executeTakeFirst();
   if (withdrawn) throw new CommandRefused(command, "This Notice has been withdrawn, so it can't be changed.");
-  // A Board Meeting's kind is regular or emergency; the table allows nothing else for one.
-  return { ...notice, meetingType: notice.meetingType, meetingKind: notice.meetingKind as BoardMeetingKind };
+  return notice;
 }
 
 /** An item on the working copy's agenda, with its Notice. */
