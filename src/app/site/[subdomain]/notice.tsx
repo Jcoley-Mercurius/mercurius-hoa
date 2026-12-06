@@ -1,6 +1,6 @@
 import { AgendaStatements } from "@/components/agenda-statements";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
-import { MEETING_TYPE_NAMES, meetingName, meetingWhen } from "@/lib/meetings";
+import { meetingName, meetingWhen } from "@/lib/meetings";
 import { localDate } from "@/server/clock/calendar";
 import type { PublicNoticeVersion, ShownNotice } from "@/server/site/public-site";
 
@@ -25,6 +25,15 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice;
         </p>
       )}
       {corrected && <p className="mt-2 font-semibold">Corrected {formatInstant(notice.publishedAt, timeZone)}</p>}
+      {notice.adjournedFrom && (
+        <p className="mt-3">
+          This meeting continues the{" "}
+          <a href={`#notice-${notice.adjournedFrom.noticeId}`}>
+            {meetingName(notice.adjournedFrom)} of {meetingWhen(notice.adjournedFrom)}
+          </a>
+          , which was adjourned.
+        </p>
+      )}
 
       <VersionBody version={notice} noticeId={notice.noticeId} level={4} />
 
@@ -35,7 +44,7 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice;
             {notice.related.map((related) => (
               <li key={related.noticeId}>
                 <a href={`#notice-${related.noticeId}`}>
-                  {MEETING_TYPE_NAMES[related.meetingType]}: {meetingWhen(related)}
+                  {meetingName(related)}: {meetingWhen(related)}
                 </a>
               </li>
             ))}
@@ -72,8 +81,9 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice;
 }
 
 /**
- * What one version says: place, joining details, agenda and other information.
- * An item with documents posted says so, linking into the Owner Area.
+ * What one version says: place, joining details, a special meeting's purposes,
+ * agenda and other information. An item with documents posted says so, linking
+ * into the Owner Area.
  */
 function VersionBody({ version, noticeId, level }: { version: PublicNoticeVersion; noticeId: string; level: 4 | 5 }) {
   const Heading = level === 4 ? "h4" : "h5";
@@ -90,6 +100,18 @@ function VersionBody({ version, noticeId, level }: { version: PublicNoticeVersio
           </>
         )}
       </dl>
+      {version.announcedBeforeAdjournment && (
+        <p className="mt-3">
+          The date, time and place of this adjourned meeting were announced before the meeting adjourned.
+        </p>
+      )}
+
+      {version.purposes && (
+        <>
+          <Heading className={headingClass}>Purposes of the special meeting</Heading>
+          <p className="mt-2 whitespace-pre-line">{version.purposes}</p>
+        </>
+      )}
 
       <Heading className={headingClass}>Agenda</Heading>
       <ol className="mt-2 list-decimal space-y-2 pl-6">

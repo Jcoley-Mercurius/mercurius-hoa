@@ -531,6 +531,8 @@ export interface ManagerRole {
 }
 
 export interface Notice {
+  adjournedFromNoticeId: string | null;
+  announcedBeforeAdjournment: Generated<boolean>;
   associationId: string;
   authorisingDirector: string | null;
   createdAt: Timestamp;
@@ -541,12 +543,26 @@ export interface Notice {
   meetingType: MeetingType;
   otherInformation: string | null;
   place: string;
+  purposes: string | null;
   relatedNoticeId: string | null;
   remoteJoining: string | null;
   startTime: string;
 }
 
+export interface NoticeAffidavit {
+  associationId: string;
+  fileId: string;
+  id: string;
+  noticeId: string;
+  uploadedAt: Timestamp;
+  uploaderId: string;
+  uploaderName: string;
+  version: number;
+}
+
 export interface NoticeVersion {
+  adjournedFromNoticeId: string | null;
+  announcedBeforeAdjournment: boolean;
   associationId: string;
   authorisingDirector: string;
   emergencyReason: string | null;
@@ -561,6 +577,7 @@ export interface NoticeVersion {
   publishedAt: Timestamp;
   publisherId: string;
   publisherName: string;
+  purposes: string | null;
   relatedNoticeId: string | null;
   remoteJoining: string | null;
   startTime: string;
@@ -829,6 +846,7 @@ export interface DB {
   managerInvitation: ManagerInvitation;
   managerRole: ManagerRole;
   notice: Notice;
+  noticeAffidavit: NoticeAffidavit;
   noticeVersion: NoticeVersion;
   noticeVersionAgendaItem: NoticeVersionAgendaItem;
   noticeWithdrawal: NoticeWithdrawal;

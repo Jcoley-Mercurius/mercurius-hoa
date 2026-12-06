@@ -111,6 +111,8 @@ describe("flags on Board Meeting Agenda Items (D-076)", () => {
       websiteDeadline: FOURTEEN_DAYS,
       late: false,
       setBy: ["special_assessment"],
+      deliveryDeadline: null,
+      mayNeedFourteenDays: false,
     });
 
     // A day after the 14-day deadline, though days before 48 hours: late.
@@ -367,6 +369,9 @@ describe("an emergency Board Meeting (D-078)", () => {
       websiteDeadline: null,
       late: false,
       setBy: [],
+      deliveryDeadline: null,
+      mayNeedFourteenDays: false,
+      none: "emergency",
     });
 
     // Two hours before it starts: no late warning to acknowledge.

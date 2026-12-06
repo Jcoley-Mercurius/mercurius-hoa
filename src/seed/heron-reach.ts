@@ -37,7 +37,13 @@ import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/serve
 import { addCandidate, rebidContract } from "@/server/bid-requests/commands";
 import { enterContract, publishContractDocument } from "@/server/contracts/commands";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
-import { addAgendaItem, createNotice, editNotice, publishNotice } from "@/server/notices/commands";
+import {
+  addAgendaItem,
+  createNotice,
+  editNotice,
+  publishNotice,
+  uploadNoticeAffidavit,
+} from "@/server/notices/commands";
 import { accessRequestStatement, submitAccessRequest } from "@/server/owner-area/access-requests";
 import { acceptOwnerInvitation, inviteOwner, viewOwnerInvitation } from "@/server/owner-area/invitations";
 import { suspendOwnerLogin } from "@/server/owner-area/logins";
@@ -86,8 +92,7 @@ import {
  * record and audit entry is real. Every date is relative to the reset moment R
  * in US Eastern time; the fiscal year is the calendar year.
  *
- * Later tickets extend it with the landscape Bid Request's Referrals and other Bids, and the past Members' Meeting
- * (D-153 to D-155).
+ * Later tickets extend it with the landscape Bid Request's Referrals and other Bids (D-153 to D-155).
  */
 
 export const HERON_REACH_TIME_ZONE = "America/New_York";
@@ -162,6 +167,11 @@ export const HERON_REACH_TIMELINE = {
   launched: -90,
   /** The first owner is invited and accepts; one more each day after, ending before R−40. */
   firstOwnerLogin: -89,
+  /** The day after launch, Dana publishes the annual Members' Meeting's Notice, 19 days ahead (D-155). */
+  pastAnnualMeetingPublished: -89,
+  /** Dana mails the notice and signs the affidavit of mailing, and uploads it the same day (L-15). */
+  pastAnnualMeetingAffidavit: -86,
+  pastAnnualMeeting: -70,
   /** The Board adopts the records retention rules from the app's draft; Dana records it and publishes them (D-090). */
   retentionRulesAdopted: -60,
   /** Dana posts the clubhouse rental form under Other documents. */
@@ -199,6 +209,42 @@ export const HERON_REACH_BOARD_MEETINGS = {
   startTime: "18:30",
   place: "Heron Reach Clubhouse, 4410 Egret Run",
 } as const;
+
+/** Where and when the members meet for the annual meeting. */
+export const HERON_REACH_ANNUAL_MEETING = {
+  startTime: "19:00",
+  place: "Heron Reach Clubhouse, 4410 Egret Run",
+} as const;
+
+/** The past annual Members' Meeting's agenda: a fictional, ordinary meeting with no documents. */
+export const PAST_ANNUAL_MEETING_AGENDA = [
+  { title: "Call to order and certification of a quorum" },
+  { title: "Proof of notice of the meeting" },
+  { title: "Approval of the minutes of the previous annual Members' Meeting" },
+  { title: "President's report" },
+  { title: "Treasurer's report" },
+  { title: "Announcement of the election results" },
+  { title: "Owner comments" },
+  { title: "Adjournment" },
+];
+
+/** The signed affidavit of mailing (§ 720.306(5)): fictional, and never Published (D-092). */
+export function annualMeetingAffidavit(mailedOn: string, meetingDate: string) {
+  const mailed = formatCalendarDate(mailedOn);
+  const meeting = formatCalendarDate(meetingDate);
+  return {
+    title: "Affidavit of mailing: notice of the annual meeting of members",
+    fileName: "Affidavit of mailing - annual meeting.pdf",
+    paragraphs: [
+      `Heron Reach Homeowners' Association, Inc. Annual meeting of members, ${meeting}.`,
+      `I, ${DANA_WHITFIELD.name}, Community Association Manager for the Association, state that on ${mailed} I mailed ` +
+        "notice of the annual meeting of members, with its agenda, to each parcel owner at the address on the " +
+        "Association's official records, at least 14 days before the meeting, under section 720.306(5), Florida Statutes.",
+      `Signed: ${DANA_WHITFIELD.name}, ${mailed}.`,
+      "Sworn to and subscribed before a notary public. Fictional: for demonstration only.",
+    ],
+  };
+}
 
 /** The past Board Meeting moved rooms after its Notice was published, so the Notice was corrected (D-155). */
 export const PAST_BOARD_MEETING_CORRECTED_PLACE = "Heron Reach Clubhouse, Card Room, 4410 Egret Run";
@@ -570,9 +616,42 @@ export async function seedHeronReach({
     await publishSeedDocument(run, associationId, documentId);
   };
 
+  // The past annual Members' Meeting (D-155): published the day after launch, 19
+  // days ahead, so on time, with its affidavit of mailing uploaded a few days later.
+  const annualMeetingDate = calendarDay(HERON_REACH_TIMELINE.pastAnnualMeeting);
+  let annualMeeting = "";
+  const publishAnnualMeeting = async () => {
+    ({ noticeId: annualMeeting } = await run(createNotice, DANA_WHITFIELD, {
+      associationId,
+      meetingType: "members_meeting",
+      details: {
+        meetingKind: "annual",
+        meetingDate: annualMeetingDate,
+        ...HERON_REACH_ANNUAL_MEETING,
+        authorisingDirector: MARJORIE_KEANE,
+      },
+    }));
+    for (const item of PAST_ANNUAL_MEETING_AGENDA) {
+      await run(addAgendaItem, DANA_WHITFIELD, { associationId, noticeId: annualMeeting, ...item });
+    }
+    await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: annualMeeting });
+  };
+  const uploadAnnualMeetingAffidavit = async () => {
+    const affidavit = annualMeetingAffidavit(calendarDay(HERON_REACH_TIMELINE.pastAnnualMeetingAffidavit), annualMeetingDate);
+    const upload = await files.beginUpload(associationId);
+    await putUpload(upload.url, fictionalPdf(affidavit), "application/pdf");
+    await run(uploadNoticeAffidavit, DANA_WHITFIELD, {
+      associationId,
+      noticeId: annualMeeting,
+      uploadId: upload.uploadId,
+      fileName: affidavit.fileName,
+    });
+  };
+
   // From here the story moves forward day by day. Each step first does what is
   // due by then, each on its own day, so time never runs backwards: a seed
-  // document posted, or the retention rules adopted.
+  // document posted, the retention rules adopted, or the annual meeting's Notice
+  // published and its affidavit uploaded.
   const due = [
     ...seedDocuments
       .filter((document) => document.posted > HERON_REACH_TIMELINE.launched)
@@ -581,6 +660,8 @@ export async function seedHeronReach({
         step: async () => publishSeedDocument(run, associationId, await uploadDocument(document)),
       })),
     { day: HERON_REACH_TIMELINE.retentionRulesAdopted, step: adoptRetentionRules },
+    { day: HERON_REACH_TIMELINE.pastAnnualMeetingPublished, step: publishAnnualMeeting },
+    { day: HERON_REACH_TIMELINE.pastAnnualMeetingAffidavit, step: uploadAnnualMeetingAffidavit },
   ].toSorted((a, b) => a.day - b.day);
   const postDue = async (through: number) => {
     while (due.length > 0 && due[0]!.day <= through) {

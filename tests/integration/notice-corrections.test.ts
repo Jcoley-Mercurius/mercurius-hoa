@@ -153,6 +153,9 @@ describe("a correction (D-011, D-081)", { timeout: 30_000 }, () => {
         ...MEETING,
         remoteJoining: null,
         otherInformation: null,
+        purposes: null,
+        adjournedFromNoticeId: null,
+        announcedBeforeAdjournment: false,
         publishedAt: ON_TIME,
         agenda: [
           { position: 1, title: "Call to order", description: null, ...PLAIN_ITEM },

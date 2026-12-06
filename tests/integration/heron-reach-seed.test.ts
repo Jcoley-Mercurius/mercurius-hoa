@@ -43,6 +43,7 @@ import {
   LANDSCAPE_SCOPE_DOCUMENT,
   MARJORIE_KEANE,
   MORGAN_REYES,
+  PAST_ANNUAL_MEETING_AGENDA,
   PAST_BOARD_MEETING_CORRECTED_PLACE,
   seedHeronReach,
 } from "@/seed/heron-reach";
@@ -198,6 +199,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       ["2026-11-23", "18:30", "Heron Reach Clubhouse, 4410 Egret Run", null],
       // R−35, held on Monday 12 October; published at R−40 and corrected at R−38, 2:00 pm EDT.
       ["2026-10-12", "18:30", "Heron Reach Clubhouse, Card Room, 4410 Egret Run", "2026-10-09T18:00:00.000Z"],
+      // R−70, the annual Members' Meeting on Monday 7 September; published at R−89.
+      ["2026-09-07", "19:00", "Heron Reach Clubhouse, 4410 Egret Run", "2026-08-19T18:00:00.000Z"],
     ]);
 
     const [draft, past] = notices;
@@ -229,6 +232,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       websiteDeadline: new Date("2026-11-21T23:30:00.000Z"),
       late: false,
       setBy: [],
+      deliveryDeadline: null,
+      mayNeedFourteenDays: false,
     });
 
     // Published at R−40, then corrected for a room change at R−38, both on time.
@@ -246,8 +251,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       [2, PAST_BOARD_MEETING_CORRECTED_PLACE, false],
     ]);
 
-    // On the Notices Page at R, the past meeting is under Past notices, corrected,
-    // with its earlier version; nothing is upcoming yet.
+    // On the Notices Page at R, the past meetings are under Past notices, the Board
+    // Meeting corrected with its earlier version; nothing is upcoming yet.
     const arranged = arrangeNotices(await loadPublicNotices(database, associationId), R, "America/New_York");
     expect(arranged.upcoming).toEqual([]);
     expect(
@@ -260,10 +265,63 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
         new Date("2026-10-09T18:00:00.000Z"),
         new Date("2026-10-07T18:00:00.000Z"),
       ],
+      [
+        "2026-09-07",
+        8,
+        "Heron Reach Clubhouse, 4410 Egret Run",
+        new Date("2026-08-19T18:00:00.000Z"),
+        new Date("2026-08-19T18:00:00.000Z"),
+      ],
     ]);
     expect(arranged.past[0]?.previousVersions.map((v) => [v.version, v.place, v.publishedAt])).toEqual([
       [1, "Heron Reach Clubhouse, 4410 Egret Run", new Date("2026-10-07T18:00:00.000Z")],
     ]);
+  });
+
+  it("publishes the annual Members' Meeting at R−89, held at R−70, with its affidavit uploaded (D-155, L-15)", async () => {
+    const subdomain = uniqueSubdomain("heronreach");
+    const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
+
+    const summary = (await listNotices(database, associationId)).find((n) => n.meetingType === "members_meeting")!;
+    const annual = (await getNotice(database, associationId, summary.id))!;
+    expect(annual).toMatchObject({
+      meetingKind: "annual",
+      meetingDate: "2026-09-07",
+      startTime: "19:00",
+      authorisingDirector: MARJORIE_KEANE,
+      purposes: null,
+      withdrawal: null,
+    });
+    expect(annual.agenda.map((item) => item.title)).toEqual(PAST_ANNUAL_MEETING_AGENDA.map((item) => item.title));
+    // Published at R−89, 2:00 pm EDT: 19 days ahead, on time against 14 days
+    // before 7:00 pm EDT on 7 September (24 August, 23:00Z).
+    expect(annual.versions).toHaveLength(1);
+    expect(annual.published).toMatchObject({
+      version: 1,
+      publishedAt: new Date("2026-08-19T18:00:00.000Z"),
+      publisher: { name: DANA_WHITFIELD.name },
+      authorisingDirector: MARJORIE_KEANE,
+      websiteDeadline: new Date("2026-08-24T23:00:00.000Z"),
+      late: false,
+    });
+    // The bylaws' 14 days put the delivery deadline at the website's.
+    expect(workingDeadline(annual, annual.published!.publishedAt).deliveryDeadline).toEqual(
+      new Date("2026-08-24T23:00:00.000Z"),
+    );
+
+    // The affidavit of mailing, uploaded at R−86 and kept in the Workspace only.
+    expect(annual.membersMeetingBylawsOwnRule).toBe(false);
+    expect(annual.affidavits.map((a) => [a.version, a.fileName, a.uploader.name, a.uploadedAt.toISOString()])).toEqual([
+      [1, "Affidavit of mailing - annual meeting.pdf", DANA_WHITFIELD.name, "2026-08-22T18:00:00.000Z"],
+    ]);
+    const files = createFileStore();
+    const stored = await database.inAssociation(associationId, (tx) => files.read(tx, annual.affidavits[0]!.fileId));
+    expect(stored?.file.contentType).toBe("application/pdf");
+
+    // On the Notices Page as the Annual Members' Meeting, with no affidavit anywhere.
+    const shown = (await loadPublicNotices(database, associationId)).find((n) => n.noticeId === annual.id)!;
+    expect(shown).toMatchObject({ meetingType: "members_meeting", meetingKind: "annual", meetingDate: "2026-09-07" });
+    expect(JSON.stringify(shown)).not.toContain(annual.affidavits[0]!.fileId);
   });
 
   it("has Dana open the landscape Bid Request at R−30 with its Scope Lines and her Candidates (D-155)", async () => {

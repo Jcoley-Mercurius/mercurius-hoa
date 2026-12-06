@@ -11,15 +11,22 @@ import { addDays } from "@/server/clock/calendar";
  *
  * A Board Meeting's period is 48 hours, or 14 days when any Agenda Item carries a
  * flag that needs it: the strictest flag wins, so the Manager never picks a
- * "14-day meeting" (D-076). An emergency has no deadline (D-078). Members'
- * Meetings and adjourned meetings arrive with their own ticket.
+ * "14-day meeting" (D-076). An emergency has no deadline (D-078).
+ *
+ * An annual or special Members' Meeting goes on the website 14 days ahead
+ * ((4)(b)1.l), and its actual notice is delivered by the bylaws' period, or 14
+ * days if they are silent: two deadlines (L-12). An adjourned one follows
+ * § 720.306(7)'s pointer to the Board Meeting rules: late under 48 hours, with a
+ * note under 14 days that (4)(b)1.l may also apply (L-13). Announced before
+ * adjournment, it needs no Notice, so it has no deadline (D-077).
  */
 
-/** Members' Meetings arrive with their own ticket. */
-export type NoticeMeetingType = "board_meeting";
+export type NoticeMeetingType = "board_meeting" | "members_meeting";
 
 /** Only a Board Meeting can be an emergency (D-078). */
 export type BoardMeetingKind = "regular" | "emergency";
+
+export type MembersMeetingKind = "annual" | "special" | "adjourned";
 
 /**
  * The flags on one Agenda Item that bear on the deadline (D-076). An owner
@@ -39,7 +46,7 @@ export type FourteenDayRule = "special_assessment" | "parcel_use_rule_change" | 
 
 /** The Association's notice settings (D-069, D-079). */
 export interface NoticeSettings {
-  /** The bylaws' Members' Meeting notice period, in days (L-12). */
+  /** The bylaws' Members' Meeting notice period, in days: the delivery deadline (L-12). */
   membersMeetingNoticeDays: number;
   /**
    * Whether the bylaws set their own Board Meeting notice rule. It changes the
@@ -49,11 +56,7 @@ export interface NoticeSettings {
   boardMeetingBylawsOwnRule: boolean;
 }
 
-export interface NoticeDeadlineInput {
-  meetingType: NoticeMeetingType;
-  meetingKind: BoardMeetingKind;
-  /** The flags of every Agenda Item on the Notice. */
-  agenda: readonly AgendaFlags[];
+export interface MeetingTiming {
   /** The instant the meeting starts. */
   startsAt: Date;
   /** The Association's time zone (D-069). */
@@ -63,6 +66,20 @@ export interface NoticeDeadlineInput {
   publishAt: Date;
 }
 
+export type NoticeDeadlineInput =
+  | (MeetingTiming & {
+      meetingType: "board_meeting";
+      meetingKind: BoardMeetingKind;
+      /** The flags of every Agenda Item on the Notice. */
+      agenda: readonly AgendaFlags[];
+    })
+  | (MeetingTiming & {
+      meetingType: "members_meeting";
+      meetingKind: MembersMeetingKind;
+      /** An adjourned meeting whose new date, time and place were announced before adjournment (§ 720.306(7)). */
+      announcedBeforeAdjournment: boolean;
+    });
+
 export type NoticeDeadline =
   | {
       period: "48 hours" | "14 days";
@@ -70,11 +87,30 @@ export type NoticeDeadline =
       websiteDeadline: Date;
       /** Whether publishing at `publishAt` misses it. Late is a warning, never a refusal (D-025). */
       late: boolean;
-      /** The rules that make it 14 days, each once; empty for 48 hours. */
+      /** The Board Meeting rules that make it 14 days, each once; empty otherwise. */
       setBy: FourteenDayRule[];
+      /**
+       * An annual or special Members' Meeting's delivery deadline: the bylaws'
+       * period before the meeting, for the actual notice given outside the app
+       * (L-12, L-14). Null for every other meeting.
+       */
+      deliveryDeadline: Date | null;
+      /**
+       * An adjourned Members' Meeting published under 14 days ahead: a note, not
+       * a warning, that (4)(b)1.l's 14 days may also apply (L-13, unresolved).
+       */
+      mayNeedFourteenDays: boolean;
     }
-  /** An emergency: no deadline and no late warning (D-078). */
-  | { period: null; websiteDeadline: null; late: false; setBy: [] };
+  | {
+      period: null;
+      websiteDeadline: null;
+      late: false;
+      setBy: [];
+      deliveryDeadline: null;
+      mayNeedFourteenDays: false;
+      /** Why there is none: an emergency (D-078), or an adjourned meeting announced before adjournment (D-077). */
+      none: "emergency" | "announced_before_adjournment";
+    };
 
 /** "Posted … at least 48 hours in advance of a meeting, except in an emergency" (§ 720.303(2)(c)1). */
 export const BOARD_MEETING_NOTICE_HOURS = 48;
@@ -82,11 +118,15 @@ export const BOARD_MEETING_NOTICE_HOURS = 48;
 /** "Not less than 14 days before the meeting" (§ 720.303(2)(c)2), also for a petition item ((2)(d)). */
 export const FLAGGED_NOTICE_DAYS = 14;
 
+/** A Members' Meeting's notice goes on the website "at least 14 days before the meeting" ((4)(b)1.l). */
+export const MEMBERS_MEETING_NOTICE_DAYS = 14;
+
 /** A petitioned item goes on an agenda "within 60 days of receipt" (§ 720.303(2)(d)). */
 export const PETITION_PLACE_BY_DAYS = 60;
 
 export function noticeDeadline(input: NoticeDeadlineInput): NoticeDeadline {
-  if (input.meetingKind === "emergency") return { period: null, websiteDeadline: null, late: false, setBy: [] };
+  if (input.meetingType === "members_meeting") return membersMeetingDeadline(input);
+  if (input.meetingKind === "emergency") return noDeadline("emergency");
 
   const setBy = fourteenDayRules(input.agenda);
   const hours = setBy.length > 0 ? FLAGGED_NOTICE_DAYS * 24 : BOARD_MEETING_NOTICE_HOURS;
@@ -94,10 +134,75 @@ export function noticeDeadline(input: NoticeDeadlineInput): NoticeDeadline {
   return {
     period: setBy.length > 0 ? "14 days" : "48 hours",
     websiteDeadline,
-    // Exactly at the deadline is exactly the full period ahead, which is on time.
-    late: input.publishAt.getTime() > websiteDeadline.getTime(),
+    late: isLate(input.publishAt, websiteDeadline),
     setBy,
+    deliveryDeadline: null,
+    mayNeedFourteenDays: false,
   };
+}
+
+/**
+ * The deadline for a Notice as it reads, its working copy or a published
+ * version, when published at the given moment.
+ */
+export function deadlineOf(
+  notice: {
+    meetingType: NoticeMeetingType;
+    meetingKind: string;
+    agenda: readonly AgendaFlags[];
+    announcedBeforeAdjournment: boolean;
+  },
+  timing: MeetingTiming,
+): NoticeDeadline {
+  if (notice.meetingType === "members_meeting") {
+    return noticeDeadline({
+      ...timing,
+      meetingType: "members_meeting",
+      meetingKind: notice.meetingKind as MembersMeetingKind,
+      announcedBeforeAdjournment: notice.announcedBeforeAdjournment,
+    });
+  }
+  return noticeDeadline({
+    ...timing,
+    meetingType: "board_meeting",
+    meetingKind: notice.meetingKind === "emergency" ? "emergency" : "regular",
+    agenda: notice.agenda,
+  });
+}
+
+function membersMeetingDeadline(input: Extract<NoticeDeadlineInput, { meetingType: "members_meeting" }>): NoticeDeadline {
+  const { startsAt, timeZone, publishAt } = input;
+  if (input.meetingKind === "adjourned") {
+    if (input.announcedBeforeAdjournment) return noDeadline("announced_before_adjournment");
+    const websiteDeadline = hoursBefore(startsAt, BOARD_MEETING_NOTICE_HOURS, timeZone);
+    const fourteenDays = hoursBefore(startsAt, MEMBERS_MEETING_NOTICE_DAYS * 24, timeZone);
+    return {
+      period: "48 hours",
+      websiteDeadline,
+      late: isLate(publishAt, websiteDeadline),
+      setBy: [],
+      deliveryDeadline: null,
+      mayNeedFourteenDays: isLate(publishAt, fourteenDays),
+    };
+  }
+  const websiteDeadline = hoursBefore(startsAt, MEMBERS_MEETING_NOTICE_DAYS * 24, timeZone);
+  return {
+    period: "14 days",
+    websiteDeadline,
+    late: isLate(publishAt, websiteDeadline),
+    setBy: [],
+    deliveryDeadline: hoursBefore(startsAt, input.settings.membersMeetingNoticeDays * 24, timeZone),
+    mayNeedFourteenDays: false,
+  };
+}
+
+function noDeadline(none: "emergency" | "announced_before_adjournment"): NoticeDeadline {
+  return { period: null, websiteDeadline: null, late: false, setBy: [], deliveryDeadline: null, mayNeedFourteenDays: false, none };
+}
+
+/** Exactly at the deadline is exactly the full period ahead, which is on time. */
+function isLate(publishAt: Date, deadline: Date): boolean {
+  return publishAt.getTime() > deadline.getTime();
 }
 
 /**
@@ -124,7 +229,7 @@ export const MEMBERS_MEETING_DOCUMENT_DAYS = 7;
  * Meeting's Notice, or a Members' Meeting's start.
  */
 export type DocumentDeadlineInput =
-  | NoticeDeadlineInput
+  | Extract<NoticeDeadlineInput, { meetingType: "board_meeting" }>
   | { meetingType: "members_meeting"; startsAt: Date; timeZone: string; publishAt: Date };
 
 export type DocumentDeadline = { websiteDeadline: Date; late: boolean } | { websiteDeadline: null; late: false };
@@ -141,7 +246,7 @@ export function documentDeadline(input: DocumentDeadlineInput): DocumentDeadline
     return websiteDeadline ? { websiteDeadline, late } : { websiteDeadline: null, late: false };
   }
   const websiteDeadline = hoursBefore(input.startsAt, MEMBERS_MEETING_DOCUMENT_DAYS * 24, input.timeZone);
-  return { websiteDeadline, late: input.publishAt.getTime() > websiteDeadline.getTime() };
+  return { websiteDeadline, late: isLate(input.publishAt, websiteDeadline) };
 }
 
 /** What a meeting's posted documents are checked against: the Notice as published. */

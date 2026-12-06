@@ -1,4 +1,5 @@
 import type { AgendaItemKind, MeetingType } from "@/server/db/schema.generated";
+import type { AgendaFlags } from "./deadline";
 
 /**
  * The Agenda Item rules that depend on the meeting (pure, no I/O): which kinds
@@ -115,6 +116,20 @@ export function kindProblem(meetingType: MeetingType, kind: AgendaItemKind): str
   }
   if (kind === "closed_session" && meetingType !== "board_meeting") {
     return "Only a Board Meeting can hold a closed session (§ 720.303(2)(b)).";
+  }
+  return null;
+}
+
+/**
+ * Why an item's flags can't go on this meeting's agenda, or null. The
+ * Assessment, Parcel-use rule change and Owner petition flags are the Board
+ * Meeting rules of § 720.303(2)(c)2 and (2)(d) (D-076); a Members' Meeting's
+ * deadline never depends on them.
+ */
+export function flagsProblem(meetingType: MeetingType, flags: AgendaFlags): string | null {
+  if (meetingType === "board_meeting") return null;
+  if (flags.assessment !== null || flags.parcelUseRuleChange || flags.petitionReceivedOn !== null) {
+    return "The Assessment, Parcel-use rule change and Owner petition flags are for a Board Meeting's agenda (§ 720.303(2)(c)2, (2)(d)).";
   }
   return null;
 }

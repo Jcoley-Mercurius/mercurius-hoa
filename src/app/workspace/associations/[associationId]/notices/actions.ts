@@ -3,7 +3,7 @@
 import { refresh, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 
-import type { AgendaItemKind, ClosedSessionSubject } from "@/server/db/schema.generated";
+import type { AgendaItemKind, ClosedSessionSubject, MeetingType } from "@/server/db/schema.generated";
 import { getFileStore } from "@/server/files/runtime";
 import {
   addAgendaItem,
@@ -20,10 +20,11 @@ import {
   replaceAgendaDocument,
   setAgendaDocumentPlacement,
   setRelatedNotice,
+  uploadNoticeAffidavit,
   withdrawNotice,
   type AgendaItemDetails,
+  type MeetingDetails,
 } from "@/server/notices/commands";
-import type { BoardMeetingKind } from "@/server/notices/deadline";
 import { peopleServices } from "@/server/people/runtime";
 import { publicNoticesTag } from "@/server/site/public-site";
 import { requireManagerOf } from "../../../session";
@@ -31,10 +32,21 @@ import { attempt, managerActor, typedValues, type FormState } from "../act";
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? "");
 
-/** The kind of meeting and an emergency's reason, from the meeting form (D-078). */
+/**
+ * The kind of meeting and what goes with it, from the meeting form: an
+ * emergency's reason (D-078), a special meeting's purposes (§ 720.306(4)), an
+ * adjourned meeting's original Notice and whether it was announced (D-077).
+ * Fields for another kind aren't on the form; the command checks the rest.
+ */
 function meetingKind(form: FormData) {
-  const meetingKind: BoardMeetingKind = text(form, "meetingKind") === "emergency" ? "emergency" : "regular";
-  return { meetingKind, emergencyReason: meetingKind === "emergency" ? text(form, "emergencyReason") : null };
+  const meetingKind = (text(form, "meetingKind") || undefined) as MeetingDetails["meetingKind"];
+  return {
+    meetingKind,
+    emergencyReason: meetingKind === "emergency" ? text(form, "emergencyReason") : null,
+    purposes: meetingKind === "special" ? text(form, "purposes") : null,
+    adjournedFromNoticeId: meetingKind === "adjourned" ? text(form, "adjournedFromNoticeId") || null : null,
+    announcedBeforeAdjournment: meetingKind === "adjourned" && form.get("announcedBeforeAdjournment") === "on",
+  };
 }
 
 /**
@@ -78,7 +90,7 @@ export async function createNoticeAction(associationId: string, _previous: FormS
   const refused = await attempt(async () => {
     ({ noticeId } = await peopleServices().run(createNotice, actor, {
       associationId,
-      meetingType: "board_meeting",
+      meetingType: text(form, "meetingType") as MeetingType,
       details: {
         meetingDate: text(form, "meetingDate"),
         startTime: text(form, "startTime"),
@@ -314,6 +326,37 @@ export async function removeAgendaDocumentAction(
   // A posted document leaves the Owner Area, and the Notices Page may no longer point to it.
   updateTag(publicNoticesTag(associationId));
   return { problem: null, saved: "Document removed." };
+}
+
+/** A one-time address for the browser to upload a signed notice affidavit to, before a command keeps it. */
+export async function beginAffidavitUploadAction(associationId: string): Promise<{ uploadId: string; url: string }> {
+  await requireManagerOf(associationId);
+  return getFileStore().beginUpload(associationId);
+}
+
+/** Keeps a Members' Meeting's signed notice affidavit, in the Workspace only (L-15, D-092). */
+export async function uploadNoticeAffidavitAction(
+  associationId: string,
+  noticeId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let version = 0;
+  const refused = await attempt(async () => {
+    ({ version } = await peopleServices().run(uploadNoticeAffidavit, actor, {
+      associationId,
+      noticeId,
+      uploadId: text(form, "affidavitUploadId"),
+      fileName: text(form, "affidavitUploadIdName"),
+    }));
+  });
+  if (refused) return refused;
+  refresh();
+  return {
+    problem: null,
+    saved: version > 1 ? `Affidavit version ${version} kept. Every earlier version is kept too.` : "Affidavit kept.",
+  };
 }
 
 export async function setRelatedNoticeAction(

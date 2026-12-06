@@ -67,7 +67,7 @@ test("a Manager posts an Agenda Item document to the Owner Area, and keeps anoth
   // ---- A draft three weeks out ----
   const meetingTime = { meetingDate: day(21), startTime: "18:30" };
   await page.goto(address("app", `/associations/${associationId}/notices`));
-  const start = page.getByRole("region", { name: "New Board Meeting Notice" });
+  const start = page.getByRole("region", { name: "New Notice" });
   await start.getByLabel("Date").fill(meetingTime.meetingDate);
   await start.getByLabel("Start time").fill(meetingTime.startTime);
   await start.getByLabel("Place").fill("Egret Point Clubhouse, 12 Egret Point Drive");
