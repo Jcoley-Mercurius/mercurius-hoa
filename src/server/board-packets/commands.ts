@@ -12,6 +12,7 @@ import type { PdfRenderer } from "@/server/pdf/renderer";
 import { canInclude, insertAfterSection } from "@/server/pdf/supplied-pdfs";
 import { boardPacketHtml } from "./document";
 import {
+  APPENDIX_HEADING,
   boardPacket,
   DOCUMENTS_HEADING,
   type PacketBidRequestInput,
@@ -32,7 +33,8 @@ export interface ProducedBoardPacket {
  * Produces the next version of a Board Meeting's Board Packet (D-054, D-055,
  * D-129): from the Notice as last published, the documents put in the packet,
  * and each Bid Request on its agenda as it stands now. The renderer prints it;
- * the documents' files go in after their list. The PDF is kept as a file and
+ * the documents' files go in after their list, and the latest version of each
+ * Bid after the appendix's divider page (D-161). The PDF is kept as a file and
  * the version recorded, frozen: it downloads unchanged ever after, and a later
  * change makes a new version.
  *
@@ -83,6 +85,7 @@ export function produceBoardPacket(renderer: PdfRenderer): Command<{ association
           bidRequests.set(item.bidRequestId, await packetBidRequest(context, item.bidRequestId));
         }
       }
+      const bidFiles = await latestBidFiles(context, bidRequests.values());
 
       const packet = boardPacket({
         associationName: association.legalName,
@@ -99,18 +102,26 @@ export function produceBoardPacket(renderer: PdfRenderer): Command<{ association
         },
         documents: documents.map(({ agendaItemId, title, version, fileId, includable }) => ({ agendaItemId, title, version, fileId, includable })),
         bidRequests,
+        bidFilesLeftOut: new Set([...bidFiles].filter(([, file]) => !file.includable).map(([fileId]) => fileId)),
       });
       const rendered = await renderer.render(await boardPacketHtml(packet), {
         title: packet.title,
         language: packet.language,
         producer: PDF_PRODUCER,
       });
-      const bytes = await insertAfterSection(
+      // veraPDF checks the rendered packet as it is here, before anything supplied goes in (D-161).
+      const withDocuments = await insertAfterSection(
         rendered,
         DOCUMENTS_HEADING,
         packet.documents.flatMap((document) =>
           document.included ? [{ title: `Document ${document.number}: ${document.title}`, bytes: documents[document.number - 1]!.bytes }] : [],
         ),
+        { footer: packet.footer },
+      );
+      const bytes = await insertAfterSection(
+        withDocuments,
+        APPENDIX_HEADING,
+        packet.appendix.flatMap((bid) => (bid.included ? [{ title: bid.bookmark, bytes: bidFiles.get(bid.fileId)!.bytes }] : [])),
         { footer: packet.footer },
       );
       const pageCount = (await PDFDocument.load(bytes, { updateMetadata: false })).getPageCount();
@@ -149,6 +160,8 @@ export function produceBoardPacket(renderer: PdfRenderer): Command<{ association
           pageCount,
           documents: packet.documents.length,
           documentsLeftOut: packet.documents.filter((document) => !document.included).length,
+          bids: packet.appendix.length,
+          bidsLeftOut: packet.appendix.filter((bid) => !bid.included).length,
           bidRequests: [...bidRequests.keys()],
         },
       };
@@ -186,6 +199,29 @@ async function packetDocuments(
     }
   }
   return documents;
+}
+
+/**
+ * The file of the latest version of each Bid on the packet's Bid Requests, by
+ * file id, read, with whether it can be put into the PDF. The packet's model
+ * decides which of them go in its appendix.
+ */
+async function latestBidFiles(
+  context: CommandContext,
+  bidRequests: Iterable<PacketBidRequestInput>,
+): Promise<Map<string, { bytes: Uint8Array; includable: boolean }>> {
+  const files = new Map<string, { bytes: Uint8Array; includable: boolean }>();
+  for (const request of bidRequests) {
+    for (const candidate of request.candidates) {
+      if (candidate.notConsidered !== null || !candidate.bid) continue;
+      const { fileId } = candidate.bid.latest;
+      if (files.has(fileId)) continue;
+      const found = await context.readFile(fileId);
+      if (!found) throw new Error(`Bid file ${fileId} is missing.`);
+      files.set(fileId, { bytes: found.bytes, includable: await canInclude(found.bytes) });
+    }
+  }
+  return files;
 }
 
 /** A Bid Request on the agenda as the packet prints it, as it stands now. */

@@ -1,5 +1,5 @@
 import { BidComparisonTable } from "@/components/bid-comparison-table";
-import { DOCUMENTS_HEADING, type BoardPacket, type PacketBidRequest } from "./packet";
+import { APPENDIX_HEADING, APPENDIX_STATEMENT, DOCUMENTS_HEADING, type BoardPacket, type PacketBid, type PacketBidRequest } from "./packet";
 
 /**
  * The Board Packet as one self-contained HTML page for the renderer (D-054,
@@ -7,6 +7,7 @@ import { DOCUMENTS_HEADING, type BoardPacket, type PacketBidRequest } from "./pa
  * for paper by the print stylesheet below. Headings make the PDF's bookmarks
  * (D-160); each part starts on a new page, and each printed page of the Bid
  * Comparison is a landscape page of four Vendors with the Scope Line column.
+ * The appendix's divider page ends it: the Bids' files go in after it (D-161).
  */
 export async function boardPacketHtml(packet: BoardPacket): Promise<string> {
   // Loaded when called: Next keeps react-dom/server out of the server-component graph's static imports.
@@ -118,6 +119,8 @@ export function BoardPacketDocument({ packet }: { packet: BoardPacket }) {
           {packet.bidRequests.map((request) => (
             <BidRequestSection key={request.number} request={request} />
           ))}
+
+          {packet.appendix.length > 0 && <AppendixDivider bids={packet.appendix} />}
         </main>
       </body>
     </html>
@@ -206,6 +209,41 @@ function BidRequestSection({ request }: { request: PacketBidRequest }) {
       ) : (
         <p>No overall note.</p>
       )}
+    </section>
+  );
+}
+
+/** The appendix's divider page: what follows it, and that it is as the Vendors supplied it (D-161). */
+function AppendixDivider({ bids }: { bids: readonly PacketBid[] }) {
+  return (
+    <section className="part" aria-labelledby="appendix-heading">
+      <h2 id="appendix-heading">{APPENDIX_HEADING}</h2>
+      <p>{APPENDIX_STATEMENT}</p>
+      <table className="appendix">
+        <caption>Bids in the appendix, by section then Vendor</caption>
+        <thead>
+          <tr>
+            <th scope="col">Bid</th>
+            <th scope="col">Bid Request</th>
+            <th scope="col">Version</th>
+            <th scope="col">Received</th>
+            <th scope="col">Where</th>
+          </tr>
+        </thead>
+        <tbody>
+          {bids.map((bid) => (
+            <tr key={bid.number}>
+              <th scope="row">
+                {bid.number}. {bid.vendor}
+              </th>
+              <td>{bid.section}</td>
+              <td>{bid.version}</td>
+              <td>{bid.received}</td>
+              <td>{bid.where}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }

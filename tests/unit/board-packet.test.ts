@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { comparisonPages, bidComparison } from "@/server/bid-requests/bid-comparison";
 import { boardPacketHtml, printStylesheet } from "@/server/board-packets/document";
 import {
+  APPENDIX_HEADING,
   boardPacket,
   competitiveBidsFigureForBoard,
   currentContractLine,
@@ -11,7 +12,7 @@ import {
   packetStamp,
   referralDisclosure,
 } from "@/server/board-packets/packet";
-import { CANDIDATES, LANDSCAPE, packetInput, SCOPE_LINES } from "../support/board-packet";
+import { CANDIDATES, LANDSCAPE, NOTICE, packetInput, SCOPE_LINES } from "../support/board-packet";
 
 /**
  * Ticket 25: the Board Packet's structure, the comparison's pagination and the
@@ -39,7 +40,7 @@ function headings(html: string): string[] {
 const comparisonTables = (html: string) => [...html.matchAll(/<table class="comparison-table[\s\S]*?<\/table>/g)].map(([table]) => table);
 
 describe("the packet's structure (D-054)", () => {
-  it("holds the cover, the agenda, the documents and a section per Bid Request, in that order, each a bookmark", async () => {
+  it("holds the cover, the agenda, the documents, a section per Bid Request and the appendix, in that order, each a bookmark", async () => {
     const html = await boardPacketHtml(boardPacket(packetInput()));
     expect(headings(html)).toEqual([
       "h1 Board Packet",
@@ -51,6 +52,7 @@ describe("the packet's structure (D-054)", () => {
       "h3 Bid Comparison: Common-area landscape maintenance, 2027, Vendors 1 to 4 of 6",
       "h3 Bid Comparison: Common-area landscape maintenance, 2027, Vendors 5 to 6 of 6",
       "h3 Manager's overall note",
+      `h2 ${APPENDIX_HEADING}`,
     ]);
   });
 
@@ -197,6 +199,99 @@ describe("the packet's structure (D-054)", () => {
     expect(section!.comparisonPages).toEqual([]);
     expect(section!.noBidsYet).toBe("No Bids have been recorded yet.");
     expect(section!.stamp).toBe("Bidding open as of December 1, 2026");
+  });
+});
+
+describe("the appendix of Bids (D-054, D-161)", () => {
+  it("lists the latest version of each Bid in the comparison, alphabetical by Vendor, each with its bookmark", () => {
+    const packet = boardPacket(packetInput());
+    expect(packet.appendix.map(({ number, bookmark, section, where }) => ({ number, bookmark, section, where }))).toEqual(
+      [
+        "Banyan Landscape Group",
+        "Caloosa Turf & Tree Co.",
+        "Diamond Palm Services",
+        "Estero Lawn Works",
+        "Gulfline Grounds LLC",
+        "Mangrove Maintenance",
+      ].map((vendor, index) => ({
+        number: index + 1,
+        bookmark: `Bid ${index + 1}: ${vendor} (Section 1)`,
+        section: "Section 1: Common-area landscape maintenance, 2027",
+        where: "Follows this page",
+      })),
+    );
+    // No Bid from the declined Candidate; the Not considered one is out of the comparison, so out of the appendix.
+    expect(packet.appendix.map((bid) => bid.vendor)).not.toContain("Sunrise Lawn Care");
+    expect(packet.appendix.map((bid) => bid.vendor)).not.toContain("Overlooked Mowing");
+  });
+
+  it("takes only a Bid's latest version, and says which of how many it is", () => {
+    const [gulfline, ...others] = CANDIDATES;
+    const corrected = {
+      ...gulfline!,
+      bid: {
+        latest: { ...gulfline!.bid!.latest, id: "gulfline-bid-2", version: 2, fileId: "gulfline-file-2", receivedOn: "2026-11-12" },
+        versionCount: 2,
+      },
+    };
+    const packet = boardPacket(
+      packetInput({ bidRequests: new Map([["landscape", { ...LANDSCAPE, candidates: [corrected, ...others] }]]) }),
+    );
+    const bid = packet.appendix.find((entry) => entry.vendor === "Gulfline Grounds LLC")!;
+    expect(bid).toMatchObject({ fileId: "gulfline-file-2", version: "2 of 2", received: "November 12, 2026" });
+    expect(packet.appendix.map((entry) => entry.fileId)).not.toContain(gulfline!.bid!.latest.fileId);
+    expect(packet.appendix).toHaveLength(6);
+  });
+
+  it("numbers the Bids across sections, in section order, and says when one couldn't be put in the file", () => {
+    const fencing = {
+      ...LANDSCAPE,
+      id: "fencing",
+      title: "Perimeter fence repair",
+      candidates: [CANDIDATES[2]!, CANDIDATES[0]!],
+    };
+    const agenda = [
+      ...NOTICE.agenda,
+      { ...NOTICE.agenda[3]!, id: "item-6", position: 6, title: "Consider Bids for fence repair", bidRequestId: "fencing" },
+    ];
+    const packet = boardPacket(
+      packetInput({
+        notice: { ...packetInput().notice, content: { ...NOTICE, agenda } },
+        bidRequests: new Map([
+          ["landscape", LANDSCAPE],
+          ["fencing", fencing],
+        ]),
+        bidFilesLeftOut: new Set(["Estero Lawn Works-file"]),
+      }),
+    );
+    expect(packet.appendix.slice(5).map(({ number, bookmark, where }) => ({ number, bookmark, where }))).toEqual([
+      { number: 6, bookmark: "Bid 6: Mangrove Maintenance (Section 1)", where: "Follows this page" },
+      {
+        number: 7,
+        bookmark: "Bid 7: Estero Lawn Works (Section 2)",
+        where: "Not in this file: it couldn't be read as a PDF. It is in the Workspace.",
+      },
+      { number: 8, bookmark: "Bid 8: Gulfline Grounds LLC (Section 2)", where: "Follows this page" },
+    ]);
+    expect(packet.appendix[6]!.included).toBe(false);
+  });
+
+  it("prints a divider page that lists the Bids as supplied by the Vendors, who may not have made them accessible", async () => {
+    const html = await boardPacketHtml(boardPacket(packetInput()));
+    const divider = html.slice(html.indexOf('<section class="part" aria-labelledby="appendix-heading">'));
+    expect(text(divider)).toContain("as supplied by the Vendors; they may not be accessible");
+    expect(divider).toMatch(/<caption>Bids in the appendix, by section then Vendor<\/caption>/);
+    expect(text(divider)).toContain("1. Banyan Landscape Group Section 1: Common-area landscape maintenance, 2027 1 November 10, 2026 Follows this page");
+    // It is the packet's last page: the Bids' files follow it.
+    expect(divider).toMatch(/<\/table><\/section><\/main>/);
+  });
+
+  it("leaves out the appendix when no Bid is recorded", async () => {
+    const packet = boardPacket(
+      packetInput({ bidRequests: new Map([["landscape", { ...LANDSCAPE, candidates: [CANDIDATES[6]!] }]]) }),
+    );
+    expect(packet.appendix).toEqual([]);
+    expect(headings(await boardPacketHtml(packet))).not.toContain(`h2 ${APPENDIX_HEADING}`);
   });
 });
 

@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 
-import { PDFDocument } from "pdf-lib";
+import { decodePDFRawStream, PDFArray, PDFDocument, PDFName, PDFRawStream, PDFRef, type PDFPage } from "pdf-lib";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { editAssociationRecord, launchSite } from "@/server/associations/commands";
 import { listAuditEntries } from "@/server/associations/queries";
 import { recordBid } from "@/server/bid-requests/bids";
 import { closeBidding } from "@/server/bid-requests/closing";
-import { addCandidate, openBidRequest, setCandidateOutcome } from "@/server/bid-requests/commands";
+import { addCandidate, markNotConsidered, openBidRequest, setCandidateOutcome } from "@/server/bid-requests/commands";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
 import { produceBoardPacket } from "@/server/board-packets/commands";
 import { listBoardPacketVersions } from "@/server/board-packets/queries";
@@ -25,9 +25,10 @@ import { createTestAssociation, invitedManager, upload } from "./support";
 /**
  * Ticket 25: a Manager produces a Board Packet for a whole Board Meeting
  * (D-054, D-055, D-129). It prints the Notice as published, the documents put in
- * the packet and each Bid Request on the agenda; every version is frozen and kept
- * as a file, and downloads unchanged after the Bid Request moves on. Renders in
- * real Chromium, as CI has.
+ * the packet, each Bid Request on the agenda and, in the appendix, the latest
+ * version of each Bid (ticket 26, D-161); every version is frozen and kept as a
+ * file, and downloads unchanged after the Bid Request moves on. Renders in real
+ * Chromium, as CI has.
  */
 
 const database = createDatabase();
@@ -57,7 +58,7 @@ async function association() {
   return { associationId, manager };
 }
 
-async function landscape(associationId: string, manager: Actor) {
+async function landscape(associationId: string, manager: Actor, gulflineBid?: Uint8Array) {
   const { bidRequestId } = await run(openBidRequest, manager, {
     associationId,
     title: "Common-area landscape maintenance, 2027",
@@ -83,7 +84,12 @@ async function landscape(associationId: string, manager: Actor) {
       associationId,
       bidRequestId,
       candidateId: candidates[name]!,
-      uploadId: await upload(files, associationId, realPdf(`${name} Bid`), "application/pdf"),
+      uploadId: await upload(
+        files,
+        associationId,
+        (name.startsWith("Gulfline") && gulflineBid) || realPdf(`${name} Bid`),
+        "application/pdf",
+      ),
       receivedOn: "2026-11-04",
       channel: "email",
       amountCents,
@@ -100,9 +106,12 @@ async function landscape(associationId: string, manager: Actor) {
 }
 
 /** A published Board Meeting Notice with minutes for the packet, a posted-only document, and the landscape Bid Request. */
-async function boardMeeting({ minutes = realPdf("Draft minutes") }: { minutes?: Uint8Array } = {}) {
+async function boardMeeting({
+  minutes = realPdf("Draft minutes"),
+  gulflineBid,
+}: { minutes?: Uint8Array; gulflineBid?: Uint8Array } = {}) {
   const { associationId, manager } = await association();
-  const bidRequestId = await landscape(associationId, manager);
+  const bidRequestId = await landscape(associationId, manager, gulflineBid);
   const { noticeId } = await run(createNotice, manager, { associationId, meetingType: "board_meeting", details: MEETING });
   const { agendaItemId: minutesItem } = await run(addAgendaItem, manager, {
     associationId,
@@ -162,10 +171,68 @@ describe("producing a Board Packet", { timeout: 90_000 }, () => {
     expect(bookmarks).toContain("Document 1: Draft minutes, November 9");
     expect(bookmarks.join("\n")).not.toContain("Owner letter");
     expect(bookmarks).toContain("Section 1: Common-area landscape maintenance, 2027");
+    // The appendix ends it: the divider, then each Bid alphabetical by Vendor.
+    expect(bookmarks.slice(-3)).toEqual([
+      "Appendix: Bids",
+      "Bid 1: Caloosa Turf & Tree Co. (Section 1)",
+      "Bid 2: Gulfline Grounds LLC (Section 1)",
+    ]);
+    const text = pdf.getPages().slice(-2).map(contentOf);
+    expect(text[0]).toContain("(Caloosa Turf & Tree Co. Bid.)");
+    expect(text[1]).toContain("(Gulfline Grounds LLC Bid.)");
 
     const [audit] = (await listAuditEntries(database, associationId)).filter((entry) => entry.command === "board_packet.produce");
     expect(audit!.actor.name).toBe("Sam Egret");
-    expect(audit!.detail).toMatchObject({ noticeId, version: 1, noticeVersion: 1, sha256: file.sha256, documents: 1, bidRequests: [bidRequestId] });
+    expect(audit!.detail).toMatchObject({
+      noticeId,
+      version: 1,
+      noticeVersion: 1,
+      sha256: file.sha256,
+      documents: 1,
+      bidRequests: [bidRequestId],
+      bids: 2,
+      bidsLeftOut: 0,
+    });
+  });
+
+  it("puts in only the latest version of a corrected Bid, and leaves out a Not considered Candidate's", async () => {
+    const { associationId, manager, noticeId, bidRequestId } = await boardMeeting();
+    const candidates = await database.inAssociation(associationId, (tx) =>
+      tx.selectFrom("candidate").select(["id", "businessName"]).where("bidRequestId", "=", bidRequestId).execute(),
+    );
+    const idOf = (name: string) => candidates.find((candidate) => candidate.businessName === name)!.id;
+    await run(recordBid, manager, {
+      associationId,
+      bidRequestId,
+      candidateId: idOf("Gulfline Grounds LLC"),
+      reason: "Revised price after the site walk.",
+      uploadId: await upload(files, associationId, realPdf("Gulfline Grounds LLC Bid, version 2"), "application/pdf"),
+      receivedOn: "2026-11-10",
+      channel: "email",
+      amountCents: 57_000_00,
+      priceBasis: "per_year",
+      thirtyDayCancellation: "yes",
+      generalLiability: "on_file",
+      workersComp: "on_file",
+      scopeLines: [],
+    });
+    await run(markNotConsidered, manager, {
+      associationId,
+      bidRequestId,
+      candidateId: idOf("Caloosa Turf & Tree Co."),
+      reason: "Not licensed in Lee County.",
+    });
+
+    const produced = await run(produce, manager, { associationId, noticeId });
+    const pdf = await PDFDocument.load((await read(associationId, produced.fileId)).bytes);
+    expect(flattenOutline(pdf).map((item) => item.title).slice(-2)).toEqual([
+      "Appendix: Bids",
+      "Bid 1: Gulfline Grounds LLC (Section 1)",
+    ]);
+    const all = pdf.getPages().map(contentOf).join("\n");
+    expect(all).toContain("(Gulfline Grounds LLC Bid, version 2.)");
+    expect(all).not.toContain("(Gulfline Grounds LLC Bid.)");
+    expect(all).not.toContain("(Caloosa Turf & Tree Co. Bid.)");
   });
 
   it("freezes each version: a later change makes a new one, and the first downloads unchanged", async () => {
@@ -187,6 +254,18 @@ describe("producing a Board Packet", { timeout: 90_000 }, () => {
     expect(sha256(again.bytes)).toBe(sha256(firstBytes));
     expect(again.file.sha256).toBe(sha256(firstBytes));
     expect(sha256((await read(associationId, second.fileId)).bytes)).not.toBe(sha256(firstBytes));
+  });
+
+  it("still produces the packet when a Bid's file can't be put in, and says so", async () => {
+    const { associationId, manager, noticeId } = await boardMeeting({ gulflineBid: notAPdf });
+    const produced = await run(produce, manager, { associationId, noticeId });
+    const pdf = await PDFDocument.load((await read(associationId, produced.fileId)).bytes);
+    expect(flattenOutline(pdf).map((item) => item.title).slice(-2)).toEqual([
+      "Appendix: Bids",
+      "Bid 1: Caloosa Turf & Tree Co. (Section 1)",
+    ]);
+    const [audit] = (await listAuditEntries(database, associationId)).filter((entry) => entry.command === "board_packet.produce");
+    expect(audit!.detail).toMatchObject({ bids: 2, bidsLeftOut: 1 });
   });
 
   it("still produces the packet when a document's file can't be put in, and says so", async () => {
@@ -226,3 +305,13 @@ describe("what has no Board Packet", { timeout: 60_000 }, () => {
     expect(await listBoardPacketVersions(database, associationId, noticeId)).toEqual([]);
   });
 });
+
+/** A page's content streams, decoded and joined. */
+function contentOf(page: PDFPage): string {
+  const contents = page.node.get(PDFName.of("Contents"));
+  const refs = contents instanceof PDFArray ? contents.asArray() : [contents];
+  return refs
+    .map((ref) => page.doc.context.lookup(ref as PDFRef))
+    .map((stream) => Buffer.from(decodePDFRawStream(stream as PDFRawStream).decode()).toString("latin1"))
+    .join("\n");
+}

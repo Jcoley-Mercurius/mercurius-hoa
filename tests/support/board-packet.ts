@@ -6,8 +6,8 @@ import type { AgendaEntry, NoticeContent } from "@/server/notices/content";
 /**
  * A Board Packet's input for tests that need no database: a Board Meeting of
  * five agenda items, two documents for the packet, and a landscape Bid Request
- * with six Bids (two printed pages of Vendors), a declined Candidate, one Not
- * considered, and the Manager's notes.
+ * with six Bids (two printed pages of Vendors, and six in the appendix), a
+ * declined Candidate, one Not considered, and the Manager's notes.
  */
 
 export const SCOPE_LINES: ScopeLineView[] = [
@@ -159,6 +159,7 @@ export function packetInput(overrides: Partial<BoardPacketInput> = {}): BoardPac
       { agendaItemId: "item-3", title: "Counsel's memo", version: 2, fileId: "memo", includable: true },
     ],
     bidRequests: new Map([["landscape", LANDSCAPE]]),
+    bidFilesLeftOut: new Set(),
     ...overrides,
   };
 }
