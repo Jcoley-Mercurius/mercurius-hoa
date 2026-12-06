@@ -3,9 +3,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { AgendaStatements } from "@/components/agenda-statements";
-import { formatInstant } from "@/lib/format";
+import { formatFileSize, formatInstant } from "@/lib/format";
 import { listParts, MEETING_TYPE_NAMES, meetingName, meetingWhen } from "@/lib/meetings";
 import { listBidRequests } from "@/server/bid-requests/queries";
+import { listBoardPacketVersions } from "@/server/board-packets/queries";
 import { localInstant } from "@/server/clock/calendar";
 import type { FourteenDayRule } from "@/server/notices/deadline";
 import {
@@ -22,6 +23,7 @@ import {
   AgendaEditor,
   DiscardChangesForm,
   MeetingForm,
+  ProduceBoardPacketForm,
   PublishForm,
   RelatedNoticeForm,
   WithdrawForm,
@@ -43,10 +45,11 @@ export default async function NoticePage({ params }: Props) {
   const { associationId, noticeId } = await params;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
-  const [notice, notices, bidRequests] = await Promise.all([
+  const [notice, notices, bidRequests, packets] = await Promise.all([
     getNotice(database, associationId, noticeId),
     listNotices(database, associationId),
     listBidRequests(database, associationId),
+    listBoardPacketVersions(database, associationId, noticeId),
   ]);
   if (!notice) notFound();
 
@@ -244,6 +247,59 @@ export default async function NoticePage({ params }: Props) {
           <div className="mt-6">
             <AffidavitForm associationId={associationId} noticeId={noticeId} replacing={notice.affidavits.length > 0} />
           </div>
+        </Section>
+      )}
+
+      {!members && (
+        <Section id="board-packet" title="Board Packet">
+          <p className="max-w-prose">
+            One PDF for the directors: the agenda as published, the documents put in the packet, and a section for each
+            Bid Request on the agenda with its Bid Comparison and your notes (D-054). Each version is kept unchanged;
+            produce a new one after anything changes. It contains Official Records for directors only, and is never
+            posted to the Owner Area or the Notices Page. Whether it must be posted with the Notice is an unresolved
+            legal question (L-21); until it is resolved, it stays with the directors.
+          </p>
+          {withdrawal ? (
+            <p className="mt-4 max-w-prose font-semibold">This Notice was withdrawn, so its meeting has no Board Packet.</p>
+          ) : !published ? (
+            <p className="mt-4 max-w-prose font-semibold">
+              Publish the Notice first: the Board Packet prints the agenda as published.
+            </p>
+          ) : (
+            <ProduceBoardPacketForm associationId={associationId} noticeId={noticeId} next={(packets[0]?.version ?? 0) + 1} />
+          )}
+          {packets.length > 0 && (
+            <table className="mt-6 w-full border-collapse text-left">
+              <caption className="sr-only">Board Packet versions, newest first</caption>
+              <thead>
+                <tr className="border-b-2 border-foreground/60">
+                  <th scope="col" className="py-2 pr-4">Version</th>
+                  <th scope="col" className="py-2 pr-4">Produced</th>
+                  <th scope="col" className="py-2 pr-4">Produced by</th>
+                  <th scope="col" className="py-2 pr-4">Agenda</th>
+                  <th scope="col" className="py-2">PDF</th>
+                </tr>
+              </thead>
+              <tbody>
+                {packets.map((packet) => (
+                  <tr key={packet.version} className="border-b border-border align-top">
+                    <th scope="row" className="py-3 pr-4 font-normal">
+                      {packet.version}
+                    </th>
+                    <td className="py-3 pr-4">{at(packet.producedAt)}</td>
+                    <td className="py-3 pr-4">{packet.producedBy}</td>
+                    <td className="py-3 pr-4">Notice version {packet.noticeVersion}</td>
+                    <td className="py-3">
+                      <a href={`/associations/${associationId}/files/${packet.fileId}`} className="font-semibold">
+                        Download version {packet.version}
+                      </a>{" "}
+                      ({packet.pageCount} {packet.pageCount === 1 ? "page" : "pages"}, {formatFileSize(packet.sizeBytes)})
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </Section>
       )}
 

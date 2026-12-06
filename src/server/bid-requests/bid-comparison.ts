@@ -261,3 +261,47 @@ function summaryCell(
       return note ? { lines: [note.text], flags: [], writtenBy: note.writtenBy } : cell(["No note"]);
   }
 }
+
+/** One printed page of a Bid Comparison: some of its Vendors, with every row cut to just their cells. */
+export interface ComparisonPage {
+  /** 1-based, of `pageCount`. */
+  page: number;
+  pageCount: number;
+  /** The position of this page's first and last Vendor among all of them, 1-based. */
+  firstVendor: number;
+  lastVendor: number;
+  vendorCount: number;
+  vendors: ComparisonVendor[];
+  scopeRows: ComparisonRow[];
+  summaryRows: ComparisonRow[];
+}
+
+/** Four Vendors to a landscape page in the Board Packet (D-054). */
+export const VENDORS_PER_PRINTED_PAGE = 4;
+
+/**
+ * The Bid Comparison cut into printed pages of at most `perPage` Vendors each,
+ * still in alphabetical order, every page with every row (D-054): the Scope Line
+ * column repeats on each. A comparison with no Bids has no pages.
+ */
+export function comparisonPages(comparison: BidComparison, perPage = VENDORS_PER_PRINTED_PAGE): ComparisonPage[] {
+  if (!Number.isInteger(perPage) || perPage < 1) throw new Error(`A printed page holds at least one Vendor, not ${perPage}.`);
+  const vendorCount = comparison.vendors.length;
+  const pageCount = Math.ceil(vendorCount / perPage);
+  const slice = (rows: ComparisonRow[], start: number) =>
+    rows.map((row) => ({ ...row, cells: row.cells.slice(start, start + perPage) }));
+  return Array.from({ length: pageCount }, (_, index) => {
+    const start = index * perPage;
+    const vendors = comparison.vendors.slice(start, start + perPage);
+    return {
+      page: index + 1,
+      pageCount,
+      firstVendor: start + 1,
+      lastVendor: start + vendors.length,
+      vendorCount,
+      vendors,
+      scopeRows: slice(comparison.scopeRows, start),
+      summaryRows: slice(comparison.summaryRows, start),
+    };
+  });
+}

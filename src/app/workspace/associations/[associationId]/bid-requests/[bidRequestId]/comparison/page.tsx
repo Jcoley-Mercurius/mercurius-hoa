@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { BidComparisonTable } from "@/components/bid-comparison-table";
 import { formatInstant } from "@/lib/format";
-import type { ComparisonCell, ComparisonRow } from "@/server/bid-requests/bid-comparison";
 import { getBidComparison } from "@/server/bid-requests/queries";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../../session";
@@ -52,24 +52,20 @@ export default async function BidComparisonPage({ params }: Props) {
           tabIndex={0}
           className="mt-8 overflow-x-auto rounded-md border-2 border-border"
         >
-          <table className="w-full border-collapse text-left align-top">
-            <caption id="comparison-caption" className="sr-only">
-              Bids for {bidRequest.title}, Vendors in alphabetical order
-            </caption>
-            <thead>
-              <tr className="border-b-2 border-border bg-white">
-                <td className="w-56 p-3" />
-                {vendors.map((vendor) => (
-                  <th key={vendor.candidateId} scope="col" className="min-w-56 p-3 align-top">
-                    <span className="block text-lg">{vendor.businessName}</span>
-                    <span className="block font-normal">{vendor.source}</span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <RowGroup title="Scope Lines" rows={comparison.scopeRows} span={vendors.length + 1} associationId={associationId} />
-            <RowGroup title="The Bids" rows={comparison.summaryRows} span={vendors.length + 1} associationId={associationId} />
-          </table>
+          <BidComparisonTable
+            caption={`Bids for ${bidRequest.title}, Vendors in alphabetical order`}
+            captionId="comparison-caption"
+            vendors={vendors}
+            scopeRows={comparison.scopeRows}
+            summaryRows={comparison.summaryRows}
+            original={(cell) =>
+              cell.lines.map((line, index) => (
+                <a key={index} href={`/associations/${associationId}/files/${cell.fileId}`} className="block">
+                  {line}
+                </a>
+              ))
+            }
+          />
         </div>
       )}
 
@@ -136,60 +132,3 @@ export default async function BidComparisonPage({ params }: Props) {
   );
 }
 
-function RowGroup({
-  title,
-  rows,
-  span,
-  associationId,
-}: {
-  title: string;
-  rows: ComparisonRow[];
-  span: number;
-  associationId: string;
-}) {
-  return (
-    <tbody>
-      <tr className="border-b border-border bg-white">
-        <th scope="rowgroup" colSpan={span} className="p-3 text-lg">
-          {title}
-        </th>
-      </tr>
-      {rows.map((row) => (
-        <tr key={row.key} className="border-b border-border">
-          <th scope="row" className="p-3 align-top">
-            {row.label}
-          </th>
-          {row.cells.map((cell, index) => (
-            <td key={index} className="p-3 align-top">
-              <Cell cell={cell} associationId={associationId} />
-            </td>
-          ))}
-        </tr>
-      ))}
-    </tbody>
-  );
-}
-
-function Cell({ cell, associationId }: { cell: ComparisonCell; associationId: string }) {
-  return (
-    <>
-      {cell.lines.map((line, index) =>
-        cell.fileId ? (
-          <a key={index} href={`/associations/${associationId}/files/${cell.fileId}`} className="block">
-            {line}
-          </a>
-        ) : (
-          <span key={index} className={index === 0 ? "block whitespace-pre-line" : "mt-1 block whitespace-pre-line text-muted-foreground"}>
-            {line}
-          </span>
-        ),
-      )}
-      {cell.writtenBy && <span className="mt-1 block text-muted-foreground">Note by {cell.writtenBy}</span>}
-      {cell.flags.map((flag) => (
-        <strong key={flag} className="mt-1 block">
-          {flag}
-        </strong>
-      ))}
-    </>
-  );
-}

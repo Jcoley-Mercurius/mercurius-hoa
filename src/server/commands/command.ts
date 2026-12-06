@@ -40,6 +40,8 @@ export interface CommandContext {
   keepUpload(request: Omit<KeepRequest, "associationId" | "now">): Promise<StoredFile>;
   /** Keeps a file the app made for this Association, recorded in this transaction. */
   keepMade(file: Omit<MadeFile, "associationId" | "now">): Promise<StoredFile>;
+  /** A file kept for this Association, with its bytes, or null. */
+  readFile(fileId: string): Promise<{ file: StoredFile; bytes: Uint8Array } | null>;
 }
 
 /** What one audit entry records about a change. */
@@ -130,9 +132,13 @@ export function createCommandRunner({
         if (!files) throw new Error(`${command.name} keeps a file, but this command runner has no file store.`);
         return files.keepMade(tx, { ...file, associationId, now });
       };
+      const readFile = async (fileId: string) => {
+        if (!files) throw new Error(`${command.name} reads a file, but this command runner has no file store.`);
+        return files.read(tx, fileId);
+      };
 
       const { output, audit } = await command.execute(
-        { tx, actor, now, associationId, sendEmail, keepUpload, keepMade },
+        { tx, actor, now, associationId, sendEmail, keepUpload, keepMade, readFile },
         input,
       );
       const entries: readonly AuditDetail[] = Array.isArray(audit) ? audit : [audit];

@@ -3,6 +3,7 @@
 import { refresh, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { produceBoardPacket } from "@/server/board-packets/commands";
 import type { AgendaItemKind, ClosedSessionSubject, MeetingType } from "@/server/db/schema.generated";
 import { getFileStore } from "@/server/files/runtime";
 import {
@@ -25,6 +26,7 @@ import {
   type AgendaItemDetails,
   type MeetingDetails,
 } from "@/server/notices/commands";
+import { getPdfRenderer } from "@/server/pdf/runtime";
 import { peopleServices } from "@/server/people/runtime";
 import { publicNoticesTag } from "@/server/site/public-site";
 import { requireManagerOf } from "../../../session";
@@ -417,6 +419,21 @@ export async function discardNoticeChangesAction(associationId: string, noticeId
   if (refused) return refused;
   refresh();
   return { problem: null, saved: "Changes discarded." };
+}
+
+/**
+ * Produces the next Board Packet version for a Board Meeting (D-054, D-055):
+ * frozen and kept, for directors only (L-21). Nothing here Publishes it.
+ */
+export async function produceBoardPacketAction(associationId: string, noticeId: string): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let version = 0;
+  const refused = await attempt(async () => {
+    ({ version } = await peopleServices().run(produceBoardPacket(getPdfRenderer()), actor, { associationId, noticeId }));
+  });
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: `Board Packet version ${version} produced.` };
 }
 
 export async function withdrawNoticeAction(
