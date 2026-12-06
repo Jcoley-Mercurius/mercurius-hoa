@@ -3,7 +3,9 @@
 import { refresh, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { formatCalendarDate } from "@/lib/format";
 import { produceBoardPacket } from "@/server/board-packets/commands";
+import { createShareLink, turnOffShareLink } from "@/server/board-packets/sending";
 import type { AgendaItemKind, ClosedSessionSubject, MeetingType } from "@/server/db/schema.generated";
 import { getFileStore } from "@/server/files/runtime";
 import {
@@ -434,6 +436,45 @@ export async function produceBoardPacketAction(associationId: string, noticeId: 
   if (refused) return refused;
   refresh();
   return { problem: null, saved: `Board Packet version ${version} produced.` };
+}
+
+/** What the share-link form shows: the link, this once, after it is created. */
+export interface ShareLinkFormState extends FormState {
+  link?: string;
+}
+
+/**
+ * Creates a share link to one Board Packet version (D-055, D-127). The link is
+ * in this response only: the app keeps just its token's hash.
+ */
+export async function createShareLinkAction(
+  associationId: string,
+  boardPacketVersionId: string,
+  _previous: ShareLinkFormState,
+  form: FormData,
+): Promise<ShareLinkFormState> {
+  const actor = await managerActor(associationId);
+  let created: { url: string; expiresOn: string } | null = null;
+  const refused = await attempt(async () => {
+    created = await peopleServices().run(createShareLink, actor, {
+      associationId,
+      boardPacketVersionId,
+      expiry: text(form, "expiry"),
+    });
+  });
+  if (refused) return refused;
+  const { url, expiresOn } = created!;
+  refresh();
+  return { problem: null, saved: `Share link created. It works until the end of ${formatCalendarDate(expiresOn)}.`, link: url };
+}
+
+/** Turns a share link off (D-055): it stops opening at once. */
+export async function turnOffShareLinkAction(associationId: string, shareLinkId: string): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(() => peopleServices().run(turnOffShareLink, actor, { associationId, shareLinkId }));
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Share link turned off." };
 }
 
 export async function withdrawNoticeAction(

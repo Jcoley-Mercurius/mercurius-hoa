@@ -61,6 +61,15 @@ export function internalPath(surface: Surface, pathname: string): string {
   }
 }
 
+/**
+ * Whether a path on the Workspace's address is a Board Packet share link or its
+ * PDF (D-127), opened with no login. Like the rest of the Workspace it is never
+ * cached or indexed, and it never sends its token on as a referrer.
+ */
+export function isShareLinkPath(pathname: string): boolean {
+  return pathname.startsWith("/p/");
+}
+
 /** The paths on an Association's address that sign in to, ask for, or are, its Owner Area. */
 const OWNER_AREA_PATHS = ["/owner-area", "/sign-in", "/invitation", "/confirm-email", "/access-request"];
 

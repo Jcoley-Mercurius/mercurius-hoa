@@ -67,6 +67,8 @@ export type PriceBasis = "one_time" | "per_month" | "per_year" | "unit_rates";
 
 export type ScopeLineMark = "excluded" | "extra_cost" | "included" | "not_stated";
 
+export type ShareLinkExpiry = "meeting_date" | "seven_days_after" | "thirty_days_after";
+
 export type SiteStatusChange = "launched" | "taken_offline";
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
@@ -387,6 +389,42 @@ export interface BidVersion {
   version: number;
   workersComp: WorkersCompCover;
   workersCompExpiresOn: string | null;
+}
+
+export interface BoardPacketDownload {
+  associationId: string;
+  boardPacketVersionId: string;
+  downloadedAt: Timestamp;
+  downloaderId: string;
+  downloaderName: string;
+  id: string;
+}
+
+export interface BoardPacketShareLink {
+  associationId: string;
+  boardPacketVersionId: string;
+  createdAt: Timestamp;
+  creatorId: string;
+  creatorName: string;
+  expiresOn: string;
+  expiry: ShareLinkExpiry;
+  id: string;
+  tokenHash: string;
+}
+
+export interface BoardPacketShareLinkOff {
+  associationId: string;
+  shareLinkId: string;
+  turnedOffAt: Timestamp;
+  turnedOffById: string;
+  turnedOffByName: string;
+}
+
+export interface BoardPacketShareOpen {
+  associationId: string;
+  id: Generated<string>;
+  openedAt: Timestamp;
+  shareLinkId: string;
 }
 
 export interface BoardPacketVersion {
@@ -846,6 +884,10 @@ export interface DB {
   bidRequestDocument: BidRequestDocument;
   bidScopeLineMark: BidScopeLineMark;
   bidVersion: BidVersion;
+  boardPacketDownload: BoardPacketDownload;
+  boardPacketShareLink: BoardPacketShareLink;
+  boardPacketShareLinkOff: BoardPacketShareLinkOff;
+  boardPacketShareOpen: BoardPacketShareOpen;
   boardPacketVersion: BoardPacketVersion;
   candidate: Candidate;
   contract: Contract;

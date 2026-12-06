@@ -150,7 +150,7 @@ describe("producing a Board Packet", { timeout: 90_000 }, () => {
     const produced = await run(produce, manager, { associationId, noticeId });
     expect(produced.version).toBe(1);
 
-    const [listed] = await listBoardPacketVersions(database, associationId, noticeId);
+    const [listed] = await listBoardPacketVersions(database, associationId, noticeId, clock.now());
     expect(listed).toMatchObject({
       version: 1,
       producedBy: "Sam Egret",
@@ -247,7 +247,7 @@ describe("producing a Board Packet", { timeout: 90_000 }, () => {
 
     expect(second.version).toBe(2);
     expect(second.fileId).not.toBe(first.fileId);
-    const versions = await listBoardPacketVersions(database, associationId, noticeId);
+    const versions = await listBoardPacketVersions(database, associationId, noticeId, clock.now());
     expect(versions.map((version) => version.version)).toEqual([2, 1]);
 
     const again = await read(associationId, first.fileId);
@@ -302,7 +302,7 @@ describe("what has no Board Packet", { timeout: 60_000 }, () => {
     const { associationId, manager, noticeId } = await boardMeeting();
     await run(withdrawNotice, manager, { associationId, noticeId, reason: "Meeting moved." });
     await expect(run(produce, manager, { associationId, noticeId })).rejects.toThrow("This Notice was withdrawn");
-    expect(await listBoardPacketVersions(database, associationId, noticeId)).toEqual([]);
+    expect(await listBoardPacketVersions(database, associationId, noticeId, clock.now())).toEqual([]);
   });
 });
 

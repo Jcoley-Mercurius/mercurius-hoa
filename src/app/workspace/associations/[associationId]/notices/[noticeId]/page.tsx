@@ -3,10 +3,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { AgendaStatements } from "@/components/agenda-statements";
-import { formatFileSize, formatInstant } from "@/lib/format";
+import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
 import { listParts, MEETING_TYPE_NAMES, meetingName, meetingWhen } from "@/lib/meetings";
 import { listBidRequests } from "@/server/bid-requests/queries";
-import { listBoardPacketVersions } from "@/server/board-packets/queries";
+import { listBoardPacketVersions, type BoardPacketVersionView } from "@/server/board-packets/queries";
+import { shareLinkExpiryLabel } from "@/server/board-packets/share-link";
 import { localInstant } from "@/server/clock/calendar";
 import type { FourteenDayRule } from "@/server/notices/deadline";
 import {
@@ -21,11 +22,13 @@ import { requireManagerOf } from "../../../../session";
 import {
   AffidavitForm,
   AgendaEditor,
+  CreateShareLinkForm,
   DiscardChangesForm,
   MeetingForm,
   ProduceBoardPacketForm,
   PublishForm,
   RelatedNoticeForm,
+  TurnOffShareLinkForm,
   WithdrawForm,
 } from "../forms";
 
@@ -49,7 +52,7 @@ export default async function NoticePage({ params }: Props) {
     getNotice(database, associationId, noticeId),
     listNotices(database, associationId),
     listBidRequests(database, associationId),
-    listBoardPacketVersions(database, associationId, noticeId),
+    listBoardPacketVersions(database, associationId, noticeId, clock.now()),
   ]);
   if (!notice) notFound();
 
@@ -259,6 +262,10 @@ export default async function NoticePage({ params }: Props) {
             posted to the Owner Area or the Notices Page. Whether it must be posted with the Notice is an unresolved
             legal question (L-21); until it is resolved, it stays with the directors.
           </p>
+          <p className="mt-4 max-w-prose">
+            Send a version by downloading its PDF, by a share link, or both (D-055). A share link opens that one version
+            with no login, until the day you choose, and counts how often it is opened without recording who.
+          </p>
           {withdrawal ? (
             <p className="mt-4 max-w-prose font-semibold">This Notice was withdrawn, so its meeting has no Board Packet.</p>
           ) : !published ? (
@@ -266,40 +273,29 @@ export default async function NoticePage({ params }: Props) {
               Publish the Notice first: the Board Packet prints the agenda as published.
             </p>
           ) : (
-            <ProduceBoardPacketForm associationId={associationId} noticeId={noticeId} next={(packets[0]?.version ?? 0) + 1} />
+            <>
+              {packets[0]?.agendaChanged && (
+                <p className="mt-4 max-w-prose rounded-md border-2 border-problem bg-problem-background p-4">
+                  <strong className="text-problem">
+                    {packets[0].sent
+                      ? `Agenda changed since version ${packets[0].version} was sent.`
+                      : `Agenda changed since version ${packets[0].version} was produced.`}
+                  </strong>{" "}
+                  Produce version {packets[0].version + 1} so the directors have the agenda as now published.
+                </p>
+              )}
+              <ProduceBoardPacketForm associationId={associationId} noticeId={noticeId} next={(packets[0]?.version ?? 0) + 1} />
+            </>
           )}
-          {packets.length > 0 && (
-            <table className="mt-6 w-full border-collapse text-left">
-              <caption className="sr-only">Board Packet versions, newest first</caption>
-              <thead>
-                <tr className="border-b-2 border-foreground/60">
-                  <th scope="col" className="py-2 pr-4">Version</th>
-                  <th scope="col" className="py-2 pr-4">Produced</th>
-                  <th scope="col" className="py-2 pr-4">Produced by</th>
-                  <th scope="col" className="py-2 pr-4">Agenda</th>
-                  <th scope="col" className="py-2">PDF</th>
-                </tr>
-              </thead>
-              <tbody>
-                {packets.map((packet) => (
-                  <tr key={packet.version} className="border-b border-border align-top">
-                    <th scope="row" className="py-3 pr-4 font-normal">
-                      {packet.version}
-                    </th>
-                    <td className="py-3 pr-4">{at(packet.producedAt)}</td>
-                    <td className="py-3 pr-4">{packet.producedBy}</td>
-                    <td className="py-3 pr-4">Notice version {packet.noticeVersion}</td>
-                    <td className="py-3">
-                      <a href={`/associations/${associationId}/files/${packet.fileId}`} className="font-semibold">
-                        Download version {packet.version}
-                      </a>{" "}
-                      ({packet.pageCount} {packet.pageCount === 1 ? "page" : "pages"}, {formatFileSize(packet.sizeBytes)})
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+          {packets.map((packet) => (
+            <BoardPacketVersionDetail
+              key={packet.id}
+              associationId={associationId}
+              packet={packet}
+              canShare={withdrawal === null}
+              at={at}
+            />
+          ))}
         </Section>
       )}
 
@@ -549,6 +545,103 @@ function listRules(rules: FourteenDayRule[]): string {
 
 function Badge({ children }: { children: React.ReactNode }) {
   return <li className="inline-block rounded-md border-2 border-border px-3 py-1 font-semibold">{children}</li>;
+}
+
+/** One Board Packet version: its PDF, how it was sent, and its share links (D-055, D-082). */
+function BoardPacketVersionDetail({
+  associationId,
+  packet,
+  canShare,
+  at,
+}: {
+  associationId: string;
+  packet: BoardPacketVersionView;
+  canShare: boolean;
+  at: (instant: Date) => string;
+}) {
+  const headingId = `board-packet-${packet.version}-heading`;
+  const sends = [
+    ...packet.downloads.map(({ at: when, by }) => ({ when, text: `PDF downloaded by ${by}` })),
+    ...packet.shareLinks.map(({ createdAt, createdBy }) => ({ when: createdAt, text: `Share link created by ${createdBy}` })),
+  ].sort((a, b) => a.when.getTime() - b.when.getTime());
+  return (
+    <section aria-labelledby={headingId} className="mt-8 border-t border-border pt-6">
+      <h3 id={headingId} className="text-xl font-semibold">
+        Version {packet.version}
+      </h3>
+      <p className="mt-2 max-w-prose">
+        Produced {at(packet.producedAt)} by {packet.producedBy}, from Notice version {packet.noticeVersion}.
+      </p>
+      {packet.agendaChanged && (
+        <p className="mt-2 font-semibold text-problem">
+          {packet.sent ? "Agenda changed since sent" : "Agenda changed since produced"}
+        </p>
+      )}
+      <form method="post" action={`/associations/${associationId}/board-packets/${packet.id}/download`} className="mt-4">
+        <button type="submit" className="font-semibold text-primary underline underline-offset-4">
+          Download version {packet.version}
+        </button>{" "}
+        (PDF, {packet.pageCount} {packet.pageCount === 1 ? "page" : "pages"}, {formatFileSize(packet.sizeBytes)})
+      </form>
+
+      <h4 className="mt-6 font-semibold">Sent</h4>
+      {sends.length === 0 ? (
+        <p className="mt-1">Not sent yet.</p>
+      ) : (
+        <ul className="mt-1 list-disc pl-6">
+          {sends.map((send, index) => (
+            <li key={index}>
+              {send.text}, {at(send.when)}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {packet.shareLinks.length > 0 && (
+        <table className="mt-6 w-full border-collapse text-left">
+          <caption className="mb-2 text-left font-semibold">Share links to version {packet.version}</caption>
+          <thead>
+            <tr className="border-b-2 border-foreground/60">
+              <th scope="col" className="py-2 pr-4">Created</th>
+              <th scope="col" className="py-2 pr-4">Works until</th>
+              <th scope="col" className="py-2 pr-4">Opens</th>
+              <th scope="col" className="py-2 pr-4">Status</th>
+              <th scope="col" className="py-2">
+                <span className="sr-only">Action</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {packet.shareLinks.map((link) => (
+              <tr key={link.id} className="border-b border-border align-top">
+                <th scope="row" className="py-3 pr-4 font-normal">
+                  {at(link.createdAt)} by {link.createdBy}
+                </th>
+                <td className="py-3 pr-4">
+                  End of {formatCalendarDate(link.expiresOn)} ({shareLinkExpiryLabel(link.expiry).toLowerCase()})
+                </td>
+                <td className="py-3 pr-4">{link.opens}</td>
+                <td className="py-3 pr-4">
+                  {link.status === "open"
+                    ? "Working"
+                    : link.status === "expired"
+                      ? "Expired"
+                      : `Turned off ${at(link.turnedOff!.at)} by ${link.turnedOff!.by}`}
+                </td>
+                <td className="py-3">
+                  {link.status === "open" && <TurnOffShareLinkForm associationId={associationId} shareLinkId={link.id} />}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {canShare && (
+        <CreateShareLinkForm associationId={associationId} boardPacketVersionId={packet.id} version={packet.version} />
+      )}
+    </section>
+  );
 }
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
