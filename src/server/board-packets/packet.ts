@@ -32,15 +32,25 @@ import type { NoticeContent } from "@/server/notices/content";
  *    the Bid Comparison, four Vendors to a landscape page with the Manager's
  *    notes, from the same model as the Workspace's comparison.
  *
+ * 5. The appendix (D-054, D-161): a divider page listing the latest version of
+ *    each Bid in the comparisons, as supplied by the Vendors. Their files
+ *    follow it in the PDF, one bookmark each.
+ *
  * Every page is footed "Contains Official Records: for directors, not for
  * posting" (L-21): the packet is for directors only and is never Published.
- * The appendix of Bids is #53.
  */
 
 export const PACKET_FOOTER = "Contains Official Records: for directors, not for posting";
 /** The bookmark and heading the uploaded documents' files follow. */
 export const DOCUMENTS_HEADING = "Documents for the Board";
 export const PACKET_LANGUAGE = "en-US";
+/** The divider page's heading and bookmark, which the Bids' files follow. */
+export const APPENDIX_HEADING = "Appendix: Bids";
+/** What the divider page says of the Bids after it (D-161). */
+export const APPENDIX_STATEMENT =
+  "The latest version of each Bid in the Bid Comparisons above, as supplied by the Vendors; they may not be accessible. " +
+  "Each follows this page in order, with its own bookmark.";
+const LEFT_OUT = "Not in this file: it couldn't be read as a PDF. It is in the Workspace.";
 
 export interface PacketDocumentInput {
   agendaItemId: string;
@@ -96,6 +106,8 @@ export interface BoardPacketInput {
   documents: readonly PacketDocumentInput[];
   /** Each Bid Request on the agenda, by id. */
   bidRequests: ReadonlyMap<string, PacketBidRequestInput>;
+  /** The Bid files that can't be put into the packet's PDF, by file id. */
+  bidFilesLeftOut: ReadonlySet<string>;
 }
 
 export interface BoardPacket {
@@ -115,6 +127,8 @@ export interface BoardPacket {
   agenda: PacketAgendaItem[];
   documents: PacketDocument[];
   bidRequests: PacketBidRequest[];
+  /** The appendix's Bids, in section order then alphabetical by Vendor; empty when no Bid is recorded. */
+  appendix: PacketBid[];
 }
 
 export interface PacketAgendaItem {
@@ -133,6 +147,22 @@ export interface PacketDocument {
   agendaItem: string;
   version: number;
   /** "Follows this list", or why it isn't in the file. */
+  where: string;
+  included: boolean;
+}
+
+/** The latest version of one Bid, in the appendix (D-054). */
+export interface PacketBid {
+  number: number;
+  /** Its bookmark, over its file's first page. */
+  bookmark: string;
+  vendor: string;
+  /** The Bid Request section whose comparison it is in. */
+  section: string;
+  version: string;
+  received: string;
+  fileId: string;
+  /** "Follows this page", or why it isn't in the file. */
   where: string;
   included: boolean;
 }
@@ -170,9 +200,7 @@ export function boardPacket(input: BoardPacketInput): BoardPacket {
     title: document.title,
     agendaItem: itemTitle(content, document.agendaItemId),
     version: document.version,
-    where: document.includable
-      ? "Follows this list"
-      : "Not in this file: it couldn't be read as a PDF. It is in the Workspace.",
+    where: document.includable ? "Follows this list" : LEFT_OUT,
     included: document.includable,
   }));
 
@@ -227,7 +255,41 @@ export function boardPacket(input: BoardPacketInput): BoardPacket {
     agenda,
     documents,
     bidRequests,
+    appendix: appendix(sections, input),
   };
+}
+
+/**
+ * The latest version of each Bid in each section's comparison, numbered across
+ * the packet: Not considered Candidates are out of the comparison, so out of
+ * the appendix too (D-110).
+ */
+function appendix(
+  sections: ReadonlyMap<string, PacketBidRequest>,
+  { bidRequests, bidFilesLeftOut }: Pick<BoardPacketInput, "bidRequests" | "bidFilesLeftOut">,
+): PacketBid[] {
+  const bids: PacketBid[] = [];
+  for (const [bidRequestId, section] of sections) {
+    const considered = bidRequests.get(bidRequestId)!.candidates.filter((candidate) => candidate.notConsidered === null);
+    for (const candidate of considered.sort(byName)) {
+      if (!candidate.bid) continue;
+      const { latest, versionCount } = candidate.bid;
+      const number = bids.length + 1;
+      const included = !bidFilesLeftOut.has(latest.fileId);
+      bids.push({
+        number,
+        bookmark: `Bid ${number}: ${candidate.businessName} (Section ${section.number})`,
+        vendor: candidate.businessName,
+        section: `Section ${section.number}: ${section.heading}`,
+        version: versionCount > 1 ? `${latest.version} of ${versionCount}` : String(latest.version),
+        received: formatCalendarDate(latest.receivedOn),
+        fileId: latest.fileId,
+        where: included ? "Follows this page" : LEFT_OUT,
+        included,
+      });
+    }
+  }
+  return bids;
 }
 
 function itemTitle(content: NoticeContent, agendaItemId: string): string {
