@@ -55,6 +55,18 @@ jobs:
       - name: Install Chromium for Playwright
         run: npx playwright install --with-deps chromium
 
+      - name: Pull veraPDF
+        # The Board Packet's PDF/UA-1 check (D-160) runs veraPDF from this image
+        # inside the integration tests; pulled first, with retries, so a
+        # registry hiccup doesn't fail a test.
+        run: |
+          for attempt in 1 2 3; do
+            docker pull verapdf/cli:v1.30.4 && exit 0
+            echo "Pulling veraPDF failed (attempt $attempt of 3); retrying after a pause."
+            sleep 30
+          done
+          exit 1
+
       - name: npm run check
         run: npm run check
 

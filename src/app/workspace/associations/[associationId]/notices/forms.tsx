@@ -26,6 +26,7 @@ import {
   discardNoticeChangesAction,
   editAgendaItemAction,
   publishAgendaDocumentAction,
+  produceBoardPacketAction,
   publishNoticeAction,
   removeAgendaDocumentAction,
   replaceAgendaDocumentAction,
@@ -1136,6 +1137,18 @@ export function DiscardChangesForm({ associationId, noticeId }: { associationId:
     <form action={action} noValidate className="mt-4">
       <FormProblem message={state.problem} />
       <SubmitButton className="border-2 border-foreground/60 bg-white text-foreground">Discard changes</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** Produces the next Board Packet version; it takes a few seconds to print (D-054, D-055). */
+export function ProduceBoardPacketForm({ associationId, noticeId, next }: { associationId: string; noticeId: string; next: number }) {
+  const [state, action] = useActionState(produceBoardPacketAction.bind(null, associationId, noticeId), EMPTY);
+  return (
+    <form action={action} noValidate className="mt-4">
+      <FormProblem message={state.problem} />
+      <SubmitButton>{next === 1 ? "Produce the Board Packet" : `Produce version ${next}`}</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
   );

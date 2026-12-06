@@ -389,6 +389,19 @@ export interface BidVersion {
   workersCompExpiresOn: string | null;
 }
 
+export interface BoardPacketVersion {
+  associationId: string;
+  fileId: string;
+  id: string;
+  noticeId: string;
+  noticeVersionId: string;
+  pageCount: number;
+  producedAt: Timestamp;
+  producerId: string;
+  producerName: string;
+  version: number;
+}
+
 export interface Candidate {
   associationId: string;
   bidRequestId: string;
@@ -562,7 +575,7 @@ export interface NoticeAffidavit {
 
 export interface NoticeVersion {
   adjournedFromNoticeId: string | null;
-  announcedBeforeAdjournment: boolean;
+  announcedBeforeAdjournment: Generated<boolean>;
   associationId: string;
   authorisingDirector: string;
   emergencyReason: string | null;
@@ -833,6 +846,7 @@ export interface DB {
   bidRequestDocument: BidRequestDocument;
   bidScopeLineMark: BidScopeLineMark;
   bidVersion: BidVersion;
+  boardPacketVersion: BoardPacketVersion;
   candidate: Candidate;
   contract: Contract;
   contractPublication: ContractPublication;

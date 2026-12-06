@@ -200,56 +200,64 @@ export async function getBidRequest(
   bidRequestId: string,
   now: Date,
 ): Promise<BidRequestDetail | null> {
-  return database.inAssociation(associationId, async (tx) => {
-    const request = await tx
-      .selectFrom("bidRequest")
-      .select([
-        "id",
-        "createdAt",
-        "state",
-        "title",
-        "scope",
-        "bidDueOn",
-        "desiredStartOn",
-        "incumbentContractEndsOn",
-        "competitiveBidsRequired",
-      ])
-      .where("id", "=", bidRequestId)
-      .where("associationId", "=", associationId)
-      .executeTakeFirst();
-    if (!request) return null;
+  return database.inAssociation(associationId, (tx) => bidRequestDetail(tx, associationId, bidRequestId, now));
+}
 
-    const scopeLines = await currentScopeLines(tx, bidRequestId);
-    const candidates = await candidatesOf(tx, bidRequestId);
-    const versions = await bidVersionsOf(tx, bidRequestId, request.bidDueOn, scopeLines);
-    const scopeDocuments = await tx
-      .selectFrom("bidRequestDocument")
-      .select(["id", "title", "fileId", "attachedAt"])
-      .where("bidRequestId", "=", bidRequestId)
-      .orderBy("attachedAt")
-      .orderBy("id")
-      .execute();
-    const { timeZone, competitiveBids } = await figureAsOf(tx, associationId, now);
-    const today = localDate(now, timeZone);
-    const bidLists = await bidListsOf(tx, bidRequestId);
+/** A Bid Request as the Workspace shows it, read in a transaction already scoped to its Association. */
+export async function bidRequestDetail(
+  tx: Tx,
+  associationId: string,
+  bidRequestId: string,
+  now: Date,
+): Promise<BidRequestDetail | null> {
+  const request = await tx
+    .selectFrom("bidRequest")
+    .select([
+      "id",
+      "createdAt",
+      "state",
+      "title",
+      "scope",
+      "bidDueOn",
+      "desiredStartOn",
+      "incumbentContractEndsOn",
+      "competitiveBidsRequired",
+    ])
+    .where("id", "=", bidRequestId)
+    .where("associationId", "=", associationId)
+    .executeTakeFirst();
+  if (!request) return null;
 
-    return {
-      ...request,
-      candidateCount: candidates.length,
-      scopeLines,
-      candidates: candidates.map((candidate) => withBid(candidate, versions.get(candidate.id) ?? [])),
-      scopeDocuments,
-      competitiveBids,
-      timeZone,
-      today,
-      closePrompt: biddingPastDue(request.state, request.bidDueOn, today),
-      closedOn: await currentCloseDate(tx, bidRequestId),
-      history: await historyOf(tx, bidRequestId),
-      bidLists,
-      bidListAwaitsPublish: bidListAwaitsPublish(request.state, bidLists[0]),
-      rebidOf: await rebidOf(tx, bidRequestId),
-    };
-  });
+  const scopeLines = await currentScopeLines(tx, bidRequestId);
+  const candidates = await candidatesOf(tx, bidRequestId);
+  const versions = await bidVersionsOf(tx, bidRequestId, request.bidDueOn, scopeLines);
+  const scopeDocuments = await tx
+    .selectFrom("bidRequestDocument")
+    .select(["id", "title", "fileId", "attachedAt"])
+    .where("bidRequestId", "=", bidRequestId)
+    .orderBy("attachedAt")
+    .orderBy("id")
+    .execute();
+  const { timeZone, competitiveBids } = await figureAsOf(tx, associationId, now);
+  const today = localDate(now, timeZone);
+  const bidLists = await bidListsOf(tx, bidRequestId);
+
+  return {
+    ...request,
+    candidateCount: candidates.length,
+    scopeLines,
+    candidates: candidates.map((candidate) => withBid(candidate, versions.get(candidate.id) ?? [])),
+    scopeDocuments,
+    competitiveBids,
+    timeZone,
+    today,
+    closePrompt: biddingPastDue(request.state, request.bidDueOn, today),
+    closedOn: await currentCloseDate(tx, bidRequestId),
+    history: await historyOf(tx, bidRequestId),
+    bidLists,
+    bidListAwaitsPublish: bidListAwaitsPublish(request.state, bidLists[0]),
+    rebidOf: await rebidOf(tx, bidRequestId),
+  };
 }
 
 /** One Candidate's Bid, every version, for the Bid form's page. */
@@ -318,7 +326,7 @@ export async function getBidComparison(
  * The Manager's notes as they stand: the latest written for each Bid and
  * overall, leaving out any cleared (D-053).
  */
-async function currentNotes(
+export async function currentNotes(
   tx: Tx,
   bidRequestId: string,
   candidateId?: string,
