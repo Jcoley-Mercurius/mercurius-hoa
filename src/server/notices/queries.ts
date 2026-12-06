@@ -1,7 +1,8 @@
 import { siteStatus, type SiteStatus } from "@/server/associations/site-status";
 import { clockTime, localInstant } from "@/server/clock/calendar";
 import type { Database } from "@/server/db/database";
-import type { MeetingKind, MeetingType } from "@/server/db/schema.generated";
+import type { BidRequestState, MeetingKind, MeetingType } from "@/server/db/schema.generated";
+import { accessibilityWarning } from "@/server/files/pdf-accessibility";
 import {
   agendaDocuments,
   changedParts,
@@ -15,9 +16,17 @@ import {
   type VersionRow,
   type WithdrawalRow,
 } from "./content";
-import { noticeDeadline, type BoardMeetingKind, type NoticeDeadline, type NoticeSettings } from "./deadline";
+import {
+  meetingDocumentDeadline,
+  noticeDeadline,
+  type BoardMeetingKind,
+  type DocumentDeadline,
+  type NoticeDeadline,
+  type NoticeSettings,
+} from "./deadline";
+import { placement, placementRule, type Placement, type PlacementRule } from "./document-placement";
 
-export type { AgendaDocument, AgendaEntry, NoticeContent, NoticePart } from "./content";
+export type { AgendaDocument, AgendaDocumentVersion, AgendaEntry, NoticeContent, NoticePart } from "./content";
 
 /**
  * What the Workspace shows of Notices: each working copy, every published
@@ -74,14 +83,37 @@ export interface NoticeDetail extends NoticeSummary {
   /** The working copy's reason for an emergency (D-078). */
   emergencyReason: string | null;
   relatedNoticeId: string | null;
-  /** The working copy's agenda, each item with its documents (D-076). */
-  agenda: (AgendaEntry & { documents: AgendaDocument[] })[];
+  /** The working copy's agenda, each item with its documents and, for a Bid Request item, its Bid Request (D-076). */
+  agenda: NoticeAgendaItem[];
   /** Every published version, oldest first. */
   versions: NoticeVersionRecord[];
   /** The Association's facts the deadline is worked out from. */
   timeZone: string;
   settings: NoticeSettings;
   siteStatus: SiteStatus;
+}
+
+/**
+ * A document on the working copy's agenda as the Workspace shows it: where it
+ * goes once the item's rule is applied (D-080), and the D-159 warning on its
+ * latest version, which owners never see.
+ */
+export interface NoticeAgendaDocument extends AgendaDocument {
+  rule: PlacementRule;
+  placement: Placement;
+  accessibilityWarning: string | null;
+}
+
+/** A Bid Request item's Bid Request. A Cancelled one flags the item (D-082). */
+export interface AgendaBidRequest {
+  id: string;
+  title: string;
+  state: BidRequestState;
+}
+
+export interface NoticeAgendaItem extends AgendaEntry {
+  documents: NoticeAgendaDocument[];
+  bidRequest: AgendaBidRequest | null;
 }
 
 /** Every Notice, latest meeting first. */
@@ -117,6 +149,18 @@ export async function getNotice(
     const versions = (await publishedVersions(tx, associationId, noticeId)).get(noticeId) ?? [];
     const withdrawal = (await withdrawals(tx, associationId, noticeId)).get(noticeId);
     const documents = await agendaDocuments(tx, noticeId);
+    const bidRequestIds = working.agenda.flatMap((item) => (item.bidRequestId ? [item.bidRequestId] : []));
+    const bidRequests = new Map(
+      bidRequestIds.length === 0
+        ? []
+        : (
+            await tx
+              .selectFrom("bidRequest")
+              .select(["id", "title", "state"])
+              .where("id", "in", bidRequestIds)
+              .execute()
+          ).map((row) => [row.id, row]),
+    );
 
     const association = await tx
       .selectFrom("association")
@@ -131,7 +175,22 @@ export async function getNotice(
       authorisingDirector: working.authorisingDirector,
       emergencyReason: working.emergencyReason,
       relatedNoticeId: working.relatedNoticeId,
-      agenda: working.agenda.map((item) => ({ ...item, documents: documents.get(item.id) ?? [] })),
+      agenda: working.agenda.map((item) => {
+        const rule = placementRule(working.meetingType, item.kind);
+        return {
+          ...item,
+          bidRequest: item.bidRequestId ? (bidRequests.get(item.bidRequestId) ?? null) : null,
+          documents: (documents.get(item.id) ?? []).map((document) => {
+            const latest = document.versions.at(-1)!;
+            return {
+              ...document,
+              rule,
+              placement: placement(rule, document),
+              accessibilityWarning: accessibilityWarning({ hasTextLayer: latest.hasTextLayer, tagged: latest.isTagged }),
+            };
+          }),
+        };
+      }),
       versions: versions.map((row) => ({ ...publicationRecord(row), content: row.content })),
       timeZone: association.timeZone,
       settings: {
@@ -196,4 +255,18 @@ export function workingDeadline(notice: NoticeDetail, publishAt: Date): NoticeDe
     settings: notice.settings,
     publishAt,
   });
+}
+
+/**
+ * The deadline a posted document of this Notice is checked against if
+ * Published at `publishAt` (D-080): for the meeting as published, or as drafted
+ * until then. The Notice's own on a Board Meeting; null in an emergency.
+ */
+export function postedDocumentDeadline(notice: NoticeDetail, publishAt: Date): DocumentDeadline {
+  const meeting = notice.versions.at(-1)?.content ?? { ...notice, agenda: notice.agenda };
+  return meetingDocumentDeadline(
+    { ...meeting, startsAt: localInstant(meeting.meetingDate, meeting.startTime, notice.timeZone) },
+    { timeZone: notice.timeZone, settings: notice.settings },
+    publishAt,
+  );
 }

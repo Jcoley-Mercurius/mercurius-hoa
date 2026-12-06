@@ -4,11 +4,16 @@ import { useActionState, useState } from "react";
 
 import { AgendaStatements } from "@/components/agenda-statements";
 import { CheckboxField, Field, FormProblem, SavedStatus, SelectField, SubmitButton, TextAreaField } from "@/components/form";
-import { formatCalendarDate } from "@/lib/format";
-import type { AgendaItemKind, ClosedSessionSubject } from "@/server/db/schema.generated";
+import { bidRequestItemTitle } from "@/lib/agenda";
+import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
+import { formatCalendarDate, formatInstant } from "@/lib/format";
+import type { BidRequestState, MeetingType } from "@/server/db/schema.generated";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import { petitionPlaceBy } from "@/server/notices/deadline";
+import { placementRule, type SettingRule } from "@/server/notices/document-placement";
+import type { NoticeAgendaDocument, NoticeAgendaItem } from "@/server/notices/queries";
 import type { FormState } from "../act";
+import { RedactionChecklist } from "../redaction-checklist";
 import { withUploadedFile } from "../upload-file";
 import { EMPTY, typed, useRoundedAction } from "../rounded-action";
 import {
@@ -19,9 +24,12 @@ import {
   createNoticeAction,
   discardNoticeChangesAction,
   editAgendaItemAction,
+  publishAgendaDocumentAction,
   publishNoticeAction,
   removeAgendaDocumentAction,
+  replaceAgendaDocumentAction,
   saveMeetingAction,
+  setAgendaDocumentPlacementAction,
   setRelatedNoticeAction,
   withdrawNoticeAction,
 } from "./actions";
@@ -162,34 +170,37 @@ export function MeetingForm({
   );
 }
 
-export interface AgendaItemView {
+export type AgendaItemView = NoticeAgendaItem;
+
+/** A Bid Request a Bid Request item can name (D-076). */
+export interface BidRequestChoice {
   id: string;
-  position: number;
   title: string;
-  description: string | null;
-  kind: AgendaItemKind;
-  closedSessionSubject: ClosedSessionSubject | null;
-  assessment: "regular" | "special" | null;
-  assessmentNature: string | null;
-  parcelUseRuleChange: boolean;
-  petitionReceivedOn: string | null;
-  conflictDisclosure: string | null;
-  documents: { id: string; title: string; fileId: string }[];
+  state: BidRequestState;
+}
+
+/** What every item's controls need to know about the Notice and its Association. */
+export interface AgendaContext {
+  associationId: string;
+  noticeId: string;
+  meetingType: MeetingType;
+  /** The working copy's meeting date, to check a petition item's "place by" date against. */
+  meetingDate: string;
+  timeZone: string;
+  /** Every Bid Request; an item may newly name only an Open or Bidding closed one. */
+  bidRequests: BidRequestChoice[];
+  /** The items on the Notice as published, or null while it is a draft. */
+  publishedItemIds: string[] | null;
+  siteLive: boolean;
+  /** The Notice's authorising director, offered for a document's Publish. */
+  authorisingDirector: string | null;
+  /** A posted document's deadline if it were Published now (D-080); null in an emergency. */
+  documentDeadline: { at: string; late: boolean } | null;
 }
 
 /** The draft's agenda, each item with its own controls, and a form to add one. */
-export function AgendaEditor({
-  associationId,
-  noticeId,
-  meetingDate,
-  items,
-}: {
-  associationId: string;
-  noticeId: string;
-  /** The working copy's meeting date, to check a petition item's "place by" date against. */
-  meetingDate: string;
-  items: AgendaItemView[];
-}) {
+export function AgendaEditor({ context, items }: { context: AgendaContext; items: AgendaItemView[] }) {
+  const { noticeId } = context;
   return (
     <>
       {items.length === 0 ? (
@@ -199,9 +210,7 @@ export function AgendaEditor({
           {items.map((item, index) => (
             <AgendaItemRow
               key={item.id}
-              associationId={associationId}
-              noticeId={noticeId}
-              meetingDate={meetingDate}
+              context={context}
               item={item}
               first={index === 0}
               last={index === items.length - 1}
@@ -212,7 +221,7 @@ export function AgendaEditor({
       <h3 id={`add-item-${noticeId}`} className="mb-3 text-xl font-semibold">
         Add an item
       </h3>
-      <AddItemForm associationId={associationId} noticeId={noticeId} labelledBy={`add-item-${noticeId}`} />
+      <AddItemForm context={context} labelledBy={`add-item-${noticeId}`} />
     </>
   );
 }
@@ -220,7 +229,7 @@ export function AgendaEditor({
 const ITEM_TITLE_HINT =
   "Specifically identify the business the Board will consider, such as “Pool resurfacing contract with Bayside Pools” rather than “New business”.";
 
-const DOCUMENT_HINT = `A PDF of at most ${MAX_FILE_BYTES / (1024 * 1024)} MB. Documents stay in the Workspace for now.`;
+const DOCUMENT_HINT = `A PDF of at most ${MAX_FILE_BYTES / (1024 * 1024)} MB.`;
 
 /** Uploads the chosen document to a one-time address, then hands its upload id to the action. */
 function withUploadedDocument(
@@ -264,6 +273,20 @@ function DocumentFields({ state, required }: { state: FormState; required: boole
   );
 }
 
+const KIND_OPTIONS = {
+  board_meeting: [
+    { value: "business", label: "Business" },
+    { value: "bid_request", label: "Bid Request: consider Bids and make a Selection" },
+    { value: "manager_conflict", label: "Manager conflict of interest" },
+    { value: "closed_session", label: "Closed session" },
+  ],
+  members_meeting: [
+    { value: "business", label: "Business" },
+    { value: "bid_request", label: "Bid Request: consider Bids and make a Selection" },
+    { value: "governing_document_amendment", label: "Governing-document amendment" },
+  ],
+} as const satisfies Record<MeetingType, readonly { value: string; label: string }[]>;
+
 /**
  * An item's title, description, kind and flags (D-076). Fields for another kind,
  * or a flag that isn't ticked, aren't shown, so they aren't sent. Its form keys
@@ -271,10 +294,12 @@ function DocumentFields({ state, required }: { state: FormState; required: boole
  */
 function ItemFields({
   state,
+  context,
   item,
   onKind,
 }: {
   state: FormState;
+  context: AgendaContext;
   item?: AgendaItemView;
   onKind?: (kind: string) => void;
 }) {
@@ -282,24 +307,60 @@ function ItemFields({
   const [kind, setKind] = useState(typed(state, "kind", item?.kind ?? "business"));
   const [assessment, setAssessment] = useState(typed(state, "assessment", item?.assessment ?? ""));
   const [petition, setPetition] = useState(saved ? saved.ownerPetition === "on" : item?.petitionReceivedOn != null);
+  const [bidRequestId, setBidRequestId] = useState(typed(state, "bidRequestId", item?.bidRequestId ?? ""));
   const checked = (name: string, current: boolean | undefined) => (saved ? saved[name] === "on" : (current ?? false));
+
+  // An item may newly name an Open or Bidding closed Bid Request; it keeps the one it names.
+  const bidRequestChoices = context.bidRequests.filter(
+    (choice) => choice.state === "open" || choice.state === "bidding_closed" || choice.id === item?.bidRequestId,
+  );
+  // Choosing a Bid Request offers its default title, which stays editable (D-076).
+  const chosen = kind === "bid_request" ? bidRequestChoices.find((choice) => choice.id === bidRequestId) : undefined;
+  const suggestTitle = chosen && chosen.id !== item?.bidRequestId && !saved;
   return (
     <>
-      <Field label="Title" hint={ITEM_TITLE_HINT} name="title" autoComplete="off" defaultValue={typed(state, "title", item?.title)} required />
       <SelectField
         label="Kind of item"
         name="kind"
-        className="[&_select]:w-80"
+        className="[&_select]:w-xl"
         defaultValue={kind}
         onChange={(event) => {
           setKind(event.target.value);
           onKind?.(event.target.value);
         }}
-        options={[
-          { value: "business", label: "Business" },
-          { value: "manager_conflict", label: "Manager conflict of interest" },
-          { value: "closed_session", label: "Closed session" },
-        ]}
+        options={[...KIND_OPTIONS[context.meetingType]]}
+      />
+      {kind === "bid_request" &&
+        (bidRequestChoices.length === 0 ? (
+          <p className="mb-5 max-w-prose rounded-md border-2 border-border p-4">
+            There is no Open or Bidding closed Bid Request to put on the agenda.
+          </p>
+        ) : (
+          <SelectField
+            label="Bid Request"
+            hint="An Open or Bidding closed Bid Request. Its section goes in the Board Packet."
+            name="bidRequestId"
+            className="[&_select]:w-xl"
+            defaultValue={bidRequestId}
+            onChange={(event) => setBidRequestId(event.target.value)}
+            options={[
+              { value: "", label: "Choose a Bid Request" },
+              ...bidRequestChoices.map((choice) => ({
+                value: choice.id,
+                label: `${choice.title} (${BID_REQUEST_STATE_NAMES[choice.state]})`,
+              })),
+            ]}
+          />
+        ))}
+      <Field
+        // A new choice of Bid Request mounts the title again with its default.
+        key={suggestTitle ? chosen.id : "title"}
+        label="Title"
+        hint={kind === "bid_request" ? `${ITEM_TITLE_HINT} Left blank, it is “Consider Bids for … and make a Selection”.` : ITEM_TITLE_HINT}
+        name="title"
+        autoComplete="off"
+        defaultValue={suggestTitle ? bidRequestItemTitle(chosen.title) : typed(state, "title", item?.title)}
+        required={kind !== "bid_request"}
       />
       <TextAreaField
         label={kind === "manager_conflict" ? "Description of the proposed activity" : "Description (optional)"}
@@ -395,15 +456,20 @@ function ItemFields({
   );
 }
 
-function AddItemForm({
-  associationId,
-  noticeId,
-  labelledBy,
-}: {
-  associationId: string;
-  noticeId: string;
-  labelledBy: string;
-}) {
+/** The documents an item kind is saved with: a conflict item's contracts, an amendment's full text. */
+const FIRST_DOCUMENT = {
+  manager_conflict: {
+    legend: "Contracts and transactional documents",
+    hint: "The Notice must include a copy of every contract and transactional document for the proposed activity (§ 468.4335(3)). Attach the first one now and any others after adding the item. They are always posted to the Owner Area.",
+  },
+  governing_document_amendment: {
+    legend: "Full text of the amendment",
+    hint: "The full text of the provision to be amended, with additions underlined and deletions struck through, or a “Substantial rewording” notation (§ 720.306(1)(e)). It is always posted to the Owner Area.",
+  },
+} as const;
+
+function AddItemForm({ context, labelledBy }: { context: AgendaContext; labelledBy: string }) {
+  const { associationId, noticeId } = context;
   const [kind, setKind] = useState("business");
   const [state, action] = useRoundedAction(async (previous, form) => {
     const result = await withUploadedDocument(associationId, form, (prepared) =>
@@ -413,17 +479,15 @@ function AddItemForm({
     if (!result.problem) setKind("business");
     return result;
   });
+  const first = kind in FIRST_DOCUMENT ? FIRST_DOCUMENT[kind as keyof typeof FIRST_DOCUMENT] : null;
   return (
     <form action={action} aria-labelledby={labelledBy} noValidate>
       <FormProblem message={state.problem} />
-      <ItemFields key={state.round} state={state} onKind={setKind} />
-      {kind === "manager_conflict" && (
+      <ItemFields key={state.round} state={state} context={context} onKind={setKind} />
+      {first && (
         <fieldset className="mb-5 max-w-2xl rounded-md border-2 border-border p-4">
-          <legend className="px-1 font-semibold">Contracts and transactional documents</legend>
-          <p className="mb-4 text-muted-foreground">
-            The Notice must include a copy of every contract and transactional document for the proposed activity
-            (§ 468.4335(3)). Attach the first one now and any others after adding the item.
-          </p>
+          <legend className="px-1 font-semibold">{first.legend}</legend>
+          <p className="mb-4 text-muted-foreground">{first.hint}</p>
           <DocumentFields state={state} required />
         </fieldset>
       )}
@@ -434,20 +498,17 @@ function AddItemForm({
 }
 
 function AgendaItemRow({
-  associationId,
-  noticeId,
-  meetingDate,
+  context,
   item,
   first,
   last,
 }: {
-  associationId: string;
-  noticeId: string;
-  meetingDate: string;
+  context: AgendaContext;
   item: AgendaItemView;
   first: boolean;
   last: boolean;
 }) {
+  const { associationId, noticeId, meetingDate } = context;
   const [state, action] = useActionState(arrangeAgendaItemAction.bind(null, associationId, noticeId, item.id), EMPTY);
   // Each button's name says which item it acts on, starting with its visible text.
   const button = "rounded-md border-2 border-foreground/60 bg-white px-3 py-1 font-semibold";
@@ -460,6 +521,21 @@ function AgendaItemRow({
       </p>
       {item.description && <p className="mt-1 max-w-prose whitespace-pre-line">{item.description}</p>}
       <AgendaStatements item={{ ...item, ownerPetition: item.petitionReceivedOn !== null }} />
+      {item.bidRequest && (
+        <>
+          <p className="mt-2">
+            Bid Request:{" "}
+            <a href={`/associations/${associationId}/bid-requests/${item.bidRequest.id}`}>{item.bidRequest.title}</a> (
+            {BID_REQUEST_STATE_NAMES[item.bidRequest.state]}). Its section goes in the Board Packet.
+          </p>
+          {item.bidRequest.state === "cancelled" && (
+            <p className="mt-2 max-w-prose rounded-md bg-notice p-3 text-notice-foreground">
+              <strong>This Bid Request was Cancelled.</strong> The item stays on the agenda until you change it. Decide
+              whether to correct the Notice; nothing on a published Notice changes by itself.
+            </p>
+          )}
+        </>
+      )}
       {placeBy && (
         <p className={meetingDate > placeBy ? "mt-2 max-w-prose rounded-md bg-notice p-3 text-notice-foreground" : "mt-2 max-w-prose"}>
           Petition received {formatCalendarDate(item.petitionReceivedOn!)}. Place it on an agenda by{" "}
@@ -473,7 +549,7 @@ function AgendaItemRow({
           record the vote; the app doesn&apos;t count it.
         </p>
       )}
-      <ItemDocuments associationId={associationId} noticeId={noticeId} item={item} />
+      <ItemDocuments context={context} item={item} />
       <form action={action} className="mt-3 flex flex-wrap gap-3">
         {!first && (
           <button type="submit" name="operation" value="up" className={button} aria-label={`Move up: ${item.title}`}>
@@ -494,62 +570,96 @@ function AgendaItemRow({
           Edit<span className="sr-only"> item {item.position}</span>
         </summary>
         <div className="mt-3">
-          <EditItemForm associationId={associationId} noticeId={noticeId} item={item} />
+          <EditItemForm context={context} item={item} />
         </div>
       </details>
     </li>
   );
 }
 
-/** An item's documents, each with Remove, and a form to attach another (D-076). */
-function ItemDocuments({ associationId, noticeId, item }: { associationId: string; noticeId: string; item: AgendaItemView }) {
-  const [removal, remove] = useActionState(
-    (_previous: FormState, form: FormData) =>
-      removeAgendaDocumentAction(associationId, noticeId, item.id, String(form.get("documentId"))),
-    EMPTY,
+/** The two settings' boxes (D-080): a setting the item's rule fixes shows as fixed, and isn't sent. */
+function PlacementFields({
+  state,
+  meetingType,
+  rules,
+  current,
+}: {
+  state: FormState;
+  meetingType: MeetingType;
+  rules: { posted: SettingRule; inBoardPacket: SettingRule };
+  current: { posted: boolean; inBoardPacket: boolean } | null;
+}) {
+  const box = (rule: SettingRule, name: "posted" | "inBoardPacket") => {
+    if (typeof rule !== "object") return rule === "always";
+    if (state.values) return state.values[name] === "on";
+    return current ? current[name] : rule.byDefault;
+  };
+  const postedHint =
+    rules.posted === "always"
+      ? "Always posted: owners must be able to see this item's documents."
+      : rules.posted === "never"
+        ? "Never posted: a closed session's documents go in the Board Packet only (L-24)."
+        : meetingType === "members_meeting"
+          ? "Documents for a Members' Meeting are posted at least 7 days before it (§ 720.303(4)(b)1.l)."
+          : "Posted documents are listed under this meeting in the Owner Area, and the Notices Page says so. You post each one after the (5)(g) checklist.";
+  return (
+    <>
+      <CheckboxField
+        label="Post to the Owner Area"
+        hint={postedHint}
+        name="posted"
+        defaultChecked={box(rules.posted, "posted")}
+        disabled={typeof rules.posted !== "object"}
+      />
+      {rules.inBoardPacket !== "never" && (
+        <CheckboxField
+          label="Include in the Board Packet"
+          hint={
+            rules.inBoardPacket === "always"
+              ? "Always in the Board Packet: it isn't posted anywhere else."
+              : "For directors only. A Board Meeting document goes in the Board Packet, the Owner Area or both."
+          }
+          name="inBoardPacket"
+          defaultChecked={box(rules.inBoardPacket, "inBoardPacket")}
+          disabled={typeof rules.inBoardPacket !== "object"}
+        />
+      )}
+    </>
   );
-  const [state, attach] = useActionState(
-    (previous: FormState, form: FormData) =>
-      withUploadedDocument(associationId, form, (prepared) =>
-        attachAgendaDocumentAction(associationId, noticeId, item.id, previous, prepared),
-      ),
-    EMPTY,
+}
+
+/** An item's documents, each with where it goes and its controls, and a form to attach another (D-080). */
+function ItemDocuments({ context, item }: { context: AgendaContext; item: AgendaItemView }) {
+  const { associationId, noticeId } = context;
+  const [state, attach] = useRoundedAction((previous: FormState, form: FormData) =>
+    withUploadedDocument(associationId, form, (prepared) =>
+      attachAgendaDocumentAction(associationId, noticeId, item.id, previous, prepared),
+    ),
   );
-  const link = "rounded-md border-2 border-foreground/60 bg-white px-3 py-1 font-semibold";
+  // A new document follows the item's D-080 rule, as the server applies it.
+  const rules = placementRule(context.meetingType, item.kind);
   return (
     <div className="mt-3">
-      <FormProblem message={removal.problem} />
       {item.documents.length > 0 && (
         <>
           <p className="font-semibold">Documents</p>
-          <ul aria-label={`Documents: ${item.title}`} className="mt-1 space-y-2">
+          <ul aria-label={`Documents: ${item.title}`} className="mt-1 space-y-3">
             {item.documents.map((document) => (
-              <li key={document.id} className="flex flex-wrap items-center gap-3">
-                <a href={`/associations/${associationId}/files/${document.fileId}`}>{document.title}</a>
-                <form action={remove}>
-                  <input type="hidden" name="documentId" value={document.id} />
-                  <button type="submit" className={link} aria-label={`Remove document: ${document.title}`}>
-                    Remove
-                  </button>
-                </form>
-              </li>
+              <DocumentRow key={document.id} context={context} item={item} document={document} />
             ))}
           </ul>
-          <p className="mt-2 max-w-prose text-muted-foreground">
-            {item.kind === "closed_session"
-              ? "Documents on a closed-session item are never posted (L-24)."
-              : "Documents stay in the Workspace for now; they are not on the Notices Page."}
-          </p>
         </>
       )}
-      <SavedStatus message={removal.saved} />
       <details className="mt-2">
         <summary className="cursor-pointer underline underline-offset-4">
           Attach a document<span className="sr-only"> to item {item.position}</span>
         </summary>
-        <form action={attach} noValidate className="mt-3">
+        <form action={attach} aria-label={`Attach a document: ${item.title}`} noValidate className="mt-3">
           <FormProblem message={state.problem} />
-          <DocumentFields state={state} required />
+          <div key={state.round}>
+            <DocumentFields state={state} required />
+            <PlacementFields state={state} meetingType={context.meetingType} rules={rules} current={null} />
+          </div>
           <SubmitButton>Attach document</SubmitButton>
           <SavedStatus message={state.saved} />
         </form>
@@ -558,12 +668,245 @@ function ItemDocuments({ associationId, noticeId, item }: { associationId: strin
   );
 }
 
-function EditItemForm({ associationId, noticeId, item }: { associationId: string; noticeId: string; item: AgendaItemView }) {
-  const [state, action] = useRoundedAction(editAgendaItemAction.bind(null, associationId, noticeId, item.id));
+/** Where a document goes and whether owners see it, in words. */
+function documentStatus(context: AgendaContext, document: NoticeAgendaDocument): string {
+  const latest = document.versions.at(-1)!;
+  const shown = document.versions.findLast((version) => version.publication !== null);
+  const at = (instant: Date) => formatInstant(instant, context.timeZone);
+  const packet =
+    document.rule.inBoardPacket === "never"
+      ? ""
+      : document.placement.inBoardPacket
+        ? "In the Board Packet. "
+        : "Not in the Board Packet. ";
+  if (document.rule.posted === "never") return `${packet}Never posted: closed session.`;
+  if (shown && shown.id === latest.id) {
+    return `${packet}Posted to the Owner Area ${at(shown.publication!.publishedAt)}${shown.publication!.late ? ", late" : ""}.`;
+  }
+  if (shown) {
+    return `${packet}Version ${latest.version} isn't posted yet: owners see version ${shown.version}, posted ${at(shown.publication!.publishedAt)}.`;
+  }
+  if (!document.placement.posted) return `${packet}Not posted: it stays out of the Owner Area unless you post it.`;
+  return `${packet}To be posted to the Owner Area${context.documentDeadline ? ` by ${context.documentDeadline.at}` : ""}: not posted yet.`;
+}
+
+function DocumentRow({
+  context,
+  item,
+  document,
+}: {
+  context: AgendaContext;
+  item: AgendaItemView;
+  document: NoticeAgendaDocument;
+}) {
+  const { associationId, noticeId } = context;
+  const [removal, remove] = useActionState(
+    () => removeAgendaDocumentAction(associationId, noticeId, item.id, document.id),
+    EMPTY,
+  );
+  const latest = document.versions.at(-1)!;
+  const choosable = typeof document.rule.posted === "object" || typeof document.rule.inBoardPacket === "object";
+  const postable = document.rule.posted !== "never" && latest.publication === null;
+  const button = "rounded-md border-2 border-foreground/60 bg-white px-3 py-1 font-semibold";
+  return (
+    <li className="rounded-md border border-border p-3">
+      <FormProblem message={removal.problem} />
+      <a href={`/associations/${associationId}/files/${document.fileId}`} className="font-semibold">
+        {document.title}
+      </a>
+      {latest.version > 1 && <span> (version {latest.version})</span>}
+      <p className="mt-1 max-w-prose">{documentStatus(context, document)}</p>
+      {document.accessibilityWarning && document.placement.posted && (
+        <p className="mt-2 max-w-prose rounded-md border-2 border-notice bg-notice/20 p-3">
+          <span className="font-semibold">Accessibility: </span>
+          {document.accessibilityWarning}
+        </p>
+      )}
+      {postable && (
+        <details className="mt-2">
+          <summary className="cursor-pointer underline underline-offset-4">
+            Post to the Owner Area<span className="sr-only">: {document.title}</span>
+          </summary>
+          <div className="mt-3">
+            <PublishDocumentPanel context={context} item={item} document={document} />
+          </div>
+        </details>
+      )}
+      {choosable && (
+        <details className="mt-2">
+          <summary className="cursor-pointer underline underline-offset-4">
+            Where it goes<span className="sr-only">: {document.title}</span>
+          </summary>
+          <div className="mt-3">
+            <PlacementForm context={context} item={item} document={document} />
+          </div>
+        </details>
+      )}
+      <details className="mt-2">
+        <summary className="cursor-pointer underline underline-offset-4">
+          Replace<span className="sr-only">: {document.title}</span>
+        </summary>
+        <div className="mt-3">
+          <ReplaceDocumentForm context={context} item={item} document={document} />
+        </div>
+      </details>
+      <form action={remove} className="mt-3">
+        <button type="submit" className={button} aria-label={`Remove document: ${document.title}`}>
+          Remove
+        </button>
+        {document.versions.some((version) => version.publication) ? (
+          <span className="ml-3 text-muted-foreground">Removing it takes it out of the Owner Area.</span>
+        ) : null}
+      </form>
+      <SavedStatus message={removal.saved} />
+    </li>
+  );
+}
+
+function PlacementForm({ context, item, document }: { context: AgendaContext; item: AgendaItemView; document: NoticeAgendaDocument }) {
+  const [state, action] = useRoundedAction(
+    setAgendaDocumentPlacementAction.bind(null, context.associationId, context.noticeId, item.id, document.id),
+  );
+  return (
+    <form action={action} aria-label={`Where it goes: ${document.title}`} noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <PlacementFields state={state} meetingType={context.meetingType} rules={document.rule} current={document.placement} />
+      </div>
+      <SubmitButton>Save where it goes</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+function ReplaceDocumentForm({
+  context,
+  item,
+  document,
+}: {
+  context: AgendaContext;
+  item: AgendaItemView;
+  document: NoticeAgendaDocument;
+}) {
+  const { associationId, noticeId } = context;
+  const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
+    withUploadedDocument(associationId, form, (prepared) =>
+      replaceAgendaDocumentAction(associationId, noticeId, item.id, document.id, previous, prepared),
+    ),
+  );
+  return (
+    <form action={action} aria-label={`Replace: ${document.title}`} noValidate>
+      <FormProblem message={state.problem} />
+      <p className="mb-4 max-w-prose text-muted-foreground">
+        The new file becomes the next version. Every version is kept. If this document is posted, owners keep seeing the
+        posted version until you post the new one.
+      </p>
+      <div key={state.round}>
+        <Field
+          label="New title (optional)"
+          hint="Left blank, the title stays the same."
+          name="documentTitle"
+          autoComplete="off"
+          defaultValue={typed(state, "documentTitle", null)}
+        />
+        <Field label="Document" hint={DOCUMENT_HINT} name="documentFile" type="file" accept="application/pdf" required />
+      </div>
+      <SubmitButton>Add new version</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/**
+ * Posting a document's latest version (D-080, D-088): only once the Notice is
+ * published with the item on it, on a live site, after the (5)(g) checklist,
+ * with the authorising director and, when late, the warning acknowledged.
+ */
+function PublishDocumentPanel({
+  context,
+  item,
+  document,
+}: {
+  context: AgendaContext;
+  item: AgendaItemView;
+  document: NoticeAgendaDocument;
+}) {
+  if (!context.siteLive) {
+    return <p className="max-w-prose">The Public Site isn&apos;t live, so nothing can be posted until it is.</p>;
+  }
+  if (context.publishedItemIds === null) {
+    return (
+      <p className="max-w-prose">
+        Publish the Notice first. A meeting&apos;s documents are listed under its Notice in the Owner Area.
+      </p>
+    );
+  }
+  if (!context.publishedItemIds.includes(item.id)) {
+    return (
+      <p className="max-w-prose">
+        This item isn&apos;t on the Notice as published. Publish the correction that adds it, then post its documents.
+      </p>
+    );
+  }
+  return <PublishDocumentForm context={context} item={item} document={document} />;
+}
+
+function PublishDocumentForm({
+  context,
+  item,
+  document,
+}: {
+  context: AgendaContext;
+  item: AgendaItemView;
+  document: NoticeAgendaDocument;
+}) {
+  const [state, action] = useRoundedAction(
+    publishAgendaDocumentAction.bind(null, context.associationId, context.noticeId, item.id, document.id),
+  );
+  const deadline = context.documentDeadline;
+  return (
+    <form action={action} aria-label={`Post to the Owner Area: ${document.title}`} noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        {deadline?.late && (
+          <div className="mb-5 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
+            <p>
+              <strong>Posting this document is late.</strong> Its calculated deadline was {deadline.at}. You can still
+              post it. The warning stays here in the Workspace and owners never see it.
+            </p>
+            <CheckboxField
+              className="mt-4 mb-0"
+              label="I understand this document is late, and I want to post it"
+              name="acknowledgeLate"
+            />
+          </div>
+        )}
+        <RedactionChecklist state={state} />
+        <Field
+          label="Authorising director"
+          hint="The director who authorised posting it, typed as they sign. It is recorded with the Publish and never shown to owners."
+          name="authorisingDirector"
+          autoComplete="off"
+          defaultValue={typed(state, "authorisingDirector", context.authorisingDirector)}
+          required
+        />
+      </div>
+      <p className="mb-5 max-w-prose">
+        Posting puts this version under the meeting in the Owner Area straight away, with its own publish time, and the
+        Notices Page says the item has documents. It doesn&apos;t change the Notice.
+      </p>
+      <SubmitButton>Post to the Owner Area</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+function EditItemForm({ context, item }: { context: AgendaContext; item: AgendaItemView }) {
+  const [state, action] = useRoundedAction(editAgendaItemAction.bind(null, context.associationId, context.noticeId, item.id));
   return (
     <form action={action} noValidate>
       <FormProblem message={state.problem} />
-      <ItemFields key={state.round} state={state} item={item} />
+      <ItemFields key={state.round} state={state} context={context} item={item} />
       <SubmitButton>Save item</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>

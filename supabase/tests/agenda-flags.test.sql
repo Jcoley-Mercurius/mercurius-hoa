@@ -1,12 +1,12 @@
 -- Database boundaries for agenda flags, item kinds, emergencies and Agenda Item
 -- documents (D-076, D-078, D-122, L-24): each kind and flag carries what it
--- needs, an emergency carries its reason, and a document stays with its own
--- Association and is never deleted.
+-- needs, an emergency carries its reason, and a document and its versions stay
+-- with their own Association and are never rewritten or deleted.
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(16);
+select plan(17);
 
 insert into public.association (id, created_at, subdomain, demo, legal_name, county, time_zone) values
   ('00000000-0000-4000-8000-0000000000a6', now(), 'pgtap-flags-a', false, 'Alpha HOA', 'Lee', 'America/New_York'),
@@ -27,9 +27,13 @@ insert into public.stored_file (id, association_id, storage_key, content_type, s
    repeat('a', 64), now()),
   ('00000000-0000-4000-8000-00000000b6f1', '00000000-0000-4000-8000-0000000000b6', 'pgtap/flags-b', 'application/pdf', 10,
    repeat('b', 64), now());
-insert into public.agenda_item_document (id, association_id, agenda_item_id, file_id, title, attached_at) values
+insert into public.agenda_item_document (id, association_id, agenda_item_id, attached_at, posted, in_board_packet) values
   ('00000000-0000-4000-8000-00000000b6d1', '00000000-0000-4000-8000-0000000000b6',
-   '00000000-0000-4000-8000-00000000b6c1', '00000000-0000-4000-8000-00000000b6f1', 'Beta contract', now());
+   '00000000-0000-4000-8000-00000000b6c1', now(), false, true);
+insert into public.agenda_item_document_version
+  (id, association_id, document_id, version, title, file_id, has_text_layer, is_tagged, added_at) values
+  (gen_random_uuid(), '00000000-0000-4000-8000-0000000000b6', '00000000-0000-4000-8000-00000000b6d1', 1,
+   'Beta contract', '00000000-0000-4000-8000-00000000b6f1', true, true, now());
 
 grant usage on schema extensions to hoa_app;
 
@@ -110,23 +114,31 @@ select results_eq(
   $$ values (0) $$,
   'another Association''s documents are not visible'
 );
+select lives_ok(
+  $$ insert into public.agenda_item_document (id, association_id, agenda_item_id, attached_at, posted, in_board_packet)
+     values ('00000000-0000-4000-8000-00000000a6d1', '00000000-0000-4000-8000-0000000000a6',
+             '00000000-0000-4000-8000-00000000a6c1', now(), false, true) $$,
+  'a document attaches to an item of its own Association'
+);
 select throws_ok(
-  $$ insert into public.agenda_item_document (id, association_id, agenda_item_id, file_id, title, attached_at)
-     values (gen_random_uuid(), '00000000-0000-4000-8000-0000000000a6', '00000000-0000-4000-8000-00000000a6c1',
-             '00000000-0000-4000-8000-00000000b6f1', 'Borrowed file', now()) $$,
+  $$ insert into public.agenda_item_document_version
+       (id, association_id, document_id, version, title, file_id, has_text_layer, is_tagged, added_at)
+     values (gen_random_uuid(), '00000000-0000-4000-8000-0000000000a6', '00000000-0000-4000-8000-00000000a6d1', 1,
+             'Borrowed file', '00000000-0000-4000-8000-00000000b6f1', true, true, now()) $$,
   '23503', null,
   'a document''s file belongs to its own Association'
 );
 select lives_ok(
-  $$ insert into public.agenda_item_document (id, association_id, agenda_item_id, file_id, title, attached_at)
-     values ('00000000-0000-4000-8000-00000000a6d1', '00000000-0000-4000-8000-0000000000a6',
-             '00000000-0000-4000-8000-00000000a6c1', '00000000-0000-4000-8000-00000000a6f1', 'Proposed contract', now()) $$,
-  'a document attaches to an item of its own Association'
+  $$ insert into public.agenda_item_document_version
+       (id, association_id, document_id, version, title, file_id, has_text_layer, is_tagged, added_at)
+     values (gen_random_uuid(), '00000000-0000-4000-8000-0000000000a6', '00000000-0000-4000-8000-00000000a6d1', 1,
+             'Proposed contract', '00000000-0000-4000-8000-00000000a6f1', true, true, now()) $$,
+  'its version carries a file of its own Association'
 );
 select throws_ok(
-  $$ update public.agenda_item_document set title = 'Renamed' where id = '00000000-0000-4000-8000-00000000a6d1' $$,
+  $$ update public.agenda_item_document_version set title = 'Renamed' $$,
   '42501', null,
-  'a document is never rewritten, only taken off its item'
+  'a document is never rewritten, only replaced by a new version or taken off its item'
 );
 select throws_ok(
   $$ delete from public.agenda_item_document $$, '42501', null,

@@ -207,9 +207,21 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       "Call to order",
       "Approval of the minutes of the October 12, 2026 Board Meeting",
       "Monthly financial statement",
+      "Consider Bids for Common-area landscape maintenance, 2027 and make a Selection",
       "Lake and wetland maintenance contract: renewal discussion",
       "Owner comments",
       "Adjournment",
+    ]);
+    // Item 4 is the landscape Bid Request (D-076); the draft minutes and the
+    // financial statement go in the Board Packet only (D-080).
+    expect(next?.agenda[3]).toMatchObject({ kind: "bid_request", bidRequest: { state: "open" } });
+    expect(
+      next?.agenda.flatMap((item) =>
+        item.documents.map((d) => [item.position, d.title, d.posted, d.inBoardPacket, d.accessibilityWarning]),
+      ),
+    ).toEqual([
+      [2, "Draft minutes of the October 12, 2026 Board Meeting", false, true, null],
+      [3, "Financial statement for October 2026", false, true, null],
     ]);
     // The calculated deadline is R+5 at 6:30 pm: Saturday 21 November, 6:30 pm EST.
     expect(workingDeadline(next!, R)).toEqual({

@@ -49,7 +49,11 @@ test("a Manager flags agenda items, notices a closed session and publishes an em
   const deadline = page.getByRole("region", { name: "Calculated deadline (working reading)" });
   const agenda = page.getByRole("region", { name: "Agenda" });
   const addItem = agenda.getByRole("form", { name: "Add an item" });
-  const items = agenda.getByRole("list", { name: "Agenda Items" }).getByRole("listitem").filter({ has: page.locator("details") });
+  // The agenda's own items, not the document rows nested in them.
+  const items = agenda
+    .getByRole("list", { name: "Agenda Items" })
+    .locator(":scope > li")
+    .filter({ has: page.locator("details") });
   await expect(deadline).toContainText("48 hours before the meeting starts");
 
   // ---- A special assessment: the deadline becomes 14 days ----

@@ -17,7 +17,6 @@ import {
   hasExpiry,
   hasFiscalYear,
   isDirectorCertifications,
-  REDACTION_CHECKLIST,
   sectionInfo,
   takesAmendments,
   UPLOAD_SECTIONS,
@@ -26,6 +25,7 @@ import {
 } from "@/lib/association-documents";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import type { FormState } from "../act";
+import { RedactionChecklist } from "../redaction-checklist";
 import { EMPTY, typed, useRoundedAction } from "../rounded-action";
 import { withUploadedFile } from "../upload-file";
 import {
@@ -361,38 +361,6 @@ export function RemoveFromOwnerAreaForm({ associationId, documentId }: { associa
       <SubmitButton>Remove from the Owner Area</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
-  );
-}
-
-/** The (5)(g) checklist (D-088), ticked again after a problem. One confirmation covers whatever the form publishes. */
-function RedactionChecklist({ state, batch = false }: { state: FormState; batch?: boolean }) {
-  const ticked = new Set(typed(state, "redactionConfirmed", null).split("\n"));
-  return (
-    <fieldset className="mb-6" aria-describedby="redaction-hint">
-      <legend className="text-lg font-semibold">The (5)(g) checklist</legend>
-      <p id="redaction-hint" className="mt-1 max-w-prose text-muted-foreground">
-        Owners may not see these records (§ 720.303(5)(g)), so they must not be posted (§ 720.303(4)(b)4). Tick each one
-        when you have checked {batch ? "the posted copy of every ticked document" : "the posted copy"} and it contains
-        none of it, or it is redacted. Your confirmation is recorded with the Publish
-        {batch ? " of each document" : ""}.
-      </p>
-      <ul className="mt-3 space-y-2">
-        {REDACTION_CHECKLIST.map((item) => (
-          <li key={item}>
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                name="redactionConfirmed"
-                value={item}
-                defaultChecked={ticked.has(item)}
-                className="mt-1 size-6 shrink-0 accent-primary"
-              />
-              <span>{item}</span>
-            </label>
-          </li>
-        ))}
-      </ul>
-    </fieldset>
   );
 }
 

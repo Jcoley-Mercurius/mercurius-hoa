@@ -32,6 +32,8 @@ export interface AgendaEntry extends AgendaFlags {
   assessmentNature: string | null;
   /** The possible conflict of interest (§ 468.4335(3)); set only on a Manager conflict item. */
   conflictDisclosure: string | null;
+  /** The Bid Request a Bid Request item stands for (D-076); set only on one. */
+  bidRequestId: string | null;
 }
 
 /** The columns an Agenda Item and a version's copy of it share, beyond its identity and position. */
@@ -45,6 +47,7 @@ export const AGENDA_ITEM_FIELDS = [
   "parcelUseRuleChange",
   "petitionReceivedOn",
   "conflictDisclosure",
+  "bidRequestId",
 ] as const satisfies readonly (keyof AgendaEntry)[];
 
 export type AgendaItemFields = Pick<AgendaEntry, (typeof AGENDA_ITEM_FIELDS)[number]>;
@@ -254,16 +257,49 @@ export async function withdrawals(tx: Tx, associationId: string, noticeId?: stri
   return new Map((await query.execute()).map((row) => [row.noticeId, row]));
 }
 
-/** A document attached to an Agenda Item, kept in the Workspace (D-076, D-080). */
+/** A Publish of one document version to the Owner Area (D-010, D-080, D-088). Kept in the Workspace. */
+export interface AgendaDocumentPublication {
+  publishedAt: Date;
+  publisherName: string;
+  authorisingDirector: string;
+  /** The document's own deadline at that moment; null in an emergency. */
+  websiteDeadline: Date | null;
+  late: boolean;
+}
+
+/** One version of a document: its title and PDF, the D-159 check, and its Publish if any. */
+export interface AgendaDocumentVersion {
+  id: string;
+  version: number;
+  title: string;
+  fileId: string;
+  hasTextLayer: boolean;
+  isTagged: boolean;
+  addedAt: Date;
+  publication: AgendaDocumentPublication | null;
+}
+
+/**
+ * A document on an Agenda Item (D-076, D-080), with every version. Its settings
+ * are the Manager's choices; the item's placement rule decides which count.
+ */
 export interface AgendaDocument {
   id: string;
   agendaItemId: string;
+  attachedAt: Date;
+  posted: boolean;
+  inBoardPacket: boolean;
+  /** The latest version's title and file. */
   title: string;
   fileId: string;
-  attachedAt: Date;
+  /** Oldest first. */
+  versions: AgendaDocumentVersion[];
 }
 
-/** The documents on a Notice's Agenda Items, by item id, in the order they were attached. Removed ones are left out. */
+/**
+ * The documents on a Notice's Agenda Items, by item id, in the order they were
+ * attached, each with its versions. Removed ones are left out.
+ */
 export async function agendaDocuments(tx: Tx, noticeId: string): Promise<Map<string, AgendaDocument[]>> {
   const rows = await tx
     .selectFrom("agendaItemDocument")
@@ -271,16 +307,78 @@ export async function agendaDocuments(tx: Tx, noticeId: string): Promise<Map<str
     .select([
       "agendaItemDocument.id",
       "agendaItemDocument.agendaItemId",
-      "agendaItemDocument.title",
-      "agendaItemDocument.fileId",
       "agendaItemDocument.attachedAt",
+      "agendaItemDocument.posted",
+      "agendaItemDocument.inBoardPacket",
     ])
     .where("agendaItem.noticeId", "=", noticeId)
     .where("agendaItemDocument.removedAt", "is", null)
     .orderBy("agendaItemDocument.attachedAt")
-    .orderBy("agendaItemDocument.title")
+    .orderBy("agendaItemDocument.id")
     .execute();
+  if (rows.length === 0) return new Map();
+
+  const versions = await tx
+    .selectFrom("agendaItemDocumentVersion")
+    .leftJoin(
+      "agendaItemDocumentPublication",
+      "agendaItemDocumentPublication.documentVersionId",
+      "agendaItemDocumentVersion.id",
+    )
+    .select([
+      "agendaItemDocumentVersion.id",
+      "agendaItemDocumentVersion.documentId",
+      "agendaItemDocumentVersion.version",
+      "agendaItemDocumentVersion.title",
+      "agendaItemDocumentVersion.fileId",
+      "agendaItemDocumentVersion.hasTextLayer",
+      "agendaItemDocumentVersion.isTagged",
+      "agendaItemDocumentVersion.addedAt",
+      "agendaItemDocumentPublication.publishedAt",
+      "agendaItemDocumentPublication.publisherName",
+      "agendaItemDocumentPublication.authorisingDirector",
+      "agendaItemDocumentPublication.websiteDeadline",
+      "agendaItemDocumentPublication.late",
+    ])
+    .where(
+      "agendaItemDocumentVersion.documentId",
+      "in",
+      rows.map((row) => row.id),
+    )
+    .orderBy("agendaItemDocumentVersion.version")
+    .execute();
+  const versionsOf = Map.groupBy(versions, (row) => row.documentId);
+  const version = (row: (typeof versions)[number]): AgendaDocumentVersion => ({
+    id: row.id,
+    version: row.version,
+    title: row.title,
+    fileId: row.fileId,
+    hasTextLayer: row.hasTextLayer,
+    isTagged: row.isTagged,
+    addedAt: row.addedAt,
+    publication:
+      row.publishedAt === null
+        ? null
+        : {
+            publishedAt: row.publishedAt,
+            publisherName: row.publisherName!,
+            authorisingDirector: row.authorisingDirector!,
+            websiteDeadline: row.websiteDeadline,
+            late: row.late!,
+          },
+  });
+
   const documents = new Map<string, AgendaDocument[]>();
-  for (const row of rows) documents.set(row.agendaItemId, [...(documents.get(row.agendaItemId) ?? []), row]);
+  for (const row of rows) {
+    const all = (versionsOf.get(row.id) ?? []).map(version);
+    const latest = all.at(-1)!;
+    const document: AgendaDocument = { ...row, title: latest.title, fileId: latest.fileId, versions: all };
+    documents.set(row.agendaItemId, [...(documents.get(row.agendaItemId) ?? []), document]);
+  }
   return documents;
+}
+
+/** The latest version of a document that was Published, if any: what owners see. */
+export function latestPublished(document: AgendaDocument): AgendaDocumentVersion | null {
+  return document.versions.findLast((version) => version.publication !== null) ?? null;
 }

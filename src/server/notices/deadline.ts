@@ -114,6 +114,61 @@ function fourteenDayRules(agenda: readonly AgendaFlags[]): FourteenDayRule[] {
 }
 
 /**
+ * "Documents to be considered and voted on … or listed on the agenda" are posted
+ * "at least 7 days before" a Members' Meeting ((4)(b)1.l).
+ */
+export const MEMBERS_MEETING_DOCUMENT_DAYS = 7;
+
+/**
+ * What a posted meeting document's deadline is worked out from (D-080): a Board
+ * Meeting's Notice, or a Members' Meeting's start.
+ */
+export type DocumentDeadlineInput =
+  | NoticeDeadlineInput
+  | { meetingType: "members_meeting"; startsAt: Date; timeZone: string; publishAt: Date };
+
+export type DocumentDeadline = { websiteDeadline: Date; late: boolean } | { websiteDeadline: null; late: false };
+
+/**
+ * A posted meeting document's own deadline and late check (D-080). On a Board
+ * Meeting it carries the Notice's deadline ((4)(b)1.m), so an emergency has none.
+ * On a Members' Meeting it is 7 days before the meeting starts ((4)(b)1.l), by
+ * the same clock-time reading as every other period (L-23).
+ */
+export function documentDeadline(input: DocumentDeadlineInput): DocumentDeadline {
+  if (input.meetingType === "board_meeting") {
+    const { websiteDeadline, late } = noticeDeadline(input);
+    return websiteDeadline ? { websiteDeadline, late } : { websiteDeadline: null, late: false };
+  }
+  const websiteDeadline = hoursBefore(input.startsAt, MEMBERS_MEETING_DOCUMENT_DAYS * 24, input.timeZone);
+  return { websiteDeadline, late: input.publishAt.getTime() > websiteDeadline.getTime() };
+}
+
+/** What a meeting's posted documents are checked against: the Notice as published. */
+export interface PublishedMeeting {
+  meetingType: "board_meeting" | "members_meeting";
+  meetingKind: string;
+  /** The instant the meeting starts. */
+  startsAt: Date;
+  agenda: readonly AgendaFlags[];
+}
+
+/** A posted document's deadline for a meeting as its Notice was published (D-080). */
+export function meetingDocumentDeadline(
+  meeting: PublishedMeeting,
+  association: { timeZone: string; settings: NoticeSettings },
+  publishAt: Date,
+): DocumentDeadline {
+  const { startsAt, agenda } = meeting;
+  const { timeZone, settings } = association;
+  if (meeting.meetingType === "members_meeting") {
+    return documentDeadline({ meetingType: "members_meeting", startsAt, timeZone, publishAt });
+  }
+  const meetingKind: BoardMeetingKind = meeting.meetingKind === "emergency" ? "emergency" : "regular";
+  return documentDeadline({ meetingType: "board_meeting", meetingKind, agenda, startsAt, timeZone, settings, publishAt });
+}
+
+/**
  * The last date a petitioned item can be placed on an agenda: 60 days after the
  * petition was received, counted as calendar dates.
  */

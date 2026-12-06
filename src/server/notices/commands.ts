@@ -1,24 +1,41 @@
 import { randomUUID } from "node:crypto";
 
+import { REDACTION_CHECKLIST } from "@/lib/association-documents";
+import { bidRequestItemTitle } from "@/lib/agenda";
+import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
 import { formatInstant } from "@/lib/format";
+import { publishConditions } from "@/server/association-documents/commands";
 import { siteStatus } from "@/server/associations/site-status";
 import { localInstant } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
 import { isCalendarDate, isClockTime, optionalText, requiredText } from "@/server/commands/fields";
 import type { Tx } from "@/server/db/database";
-import type { AgendaItemKind, ClosedSessionSubject, Json } from "@/server/db/schema.generated";
+import type { AgendaItemKind, ClosedSessionSubject, Json, MeetingType } from "@/server/db/schema.generated";
 import { FileRefused, MAX_FILE_BYTES, type StoredFile } from "@/server/files/file-store";
+import { checkPdfAccessibility, type PdfAccessibility } from "@/server/files/pdf-accessibility";
+import { neverPublishedRefusal } from "@/server/owner-area/never-published";
 import {
   AGENDA_ITEM_FIELDS,
   agendaDocuments,
   agendaItemFields,
   changedParts,
+  latestPublished,
   publishedVersions,
   withdrawals,
   workingContent,
+  type AgendaEntry,
   type AgendaItemFields,
 } from "./content";
-import { noticeDeadline, type BoardMeetingKind } from "./deadline";
+import { meetingDocumentDeadline, noticeDeadline, type BoardMeetingKind } from "./deadline";
+import {
+  documentRequired,
+  isChosen,
+  kindProblem,
+  placement,
+  placementProblem,
+  placementRule,
+  type PlacementChoice,
+} from "./document-placement";
 
 /**
  * Drafting, publishing, correcting and withdrawing a Board Meeting Notice (D-010,
@@ -34,7 +51,13 @@ import { noticeDeadline, type BoardMeetingKind } from "./deadline";
  *
  * Agenda Items carry the D-076 flags and kinds; the strictest flag sets the
  * deadline. An emergency needs a reason, kept in the Workspace, and has no
- * deadline (D-078). Members' Meetings come with a later ticket.
+ * deadline (D-078). A Bid Request item stands for an Open or Bidding closed Bid
+ * Request. Members' Meetings come with a later ticket.
+ *
+ * Each document on an Agenda Item goes to the Board Packet, the Owner Area or
+ * both, as D-080 allows for its meeting and item. It has its own versions, and
+ * each is Published on its own, after the (5)(g) confirmation, with its own
+ * publish time and late check. None of that versions the Notice.
  */
 
 /** What a Notice says about its meeting (D-075). */
@@ -139,6 +162,7 @@ function meetingDetails(command: string, details: MeetingDetails) {
  * Owner petition is flagged by giving the date it was received.
  */
 export interface AgendaItemDetails {
+  /** A Bid Request item's title may be left blank for its default (D-076). */
   title: string;
   description?: string | null;
   kind?: AgendaItemKind;
@@ -154,10 +178,16 @@ export interface AgendaItemDetails {
   petitionReceivedOn?: string | null;
   /** Required on a Manager conflict item (§ 468.4335(3)), with the description. */
   conflictDisclosure?: string | null;
+  /** Required on a Bid Request item: an Open or Bidding closed Bid Request (D-076). */
+  bidRequestId?: string | null;
 }
 
-/** A document to attach: an upload, and the title the Workspace lists it by. */
-export interface AgendaDocumentUpload {
+/**
+ * A document to attach: an upload, the title the Workspace lists it by, and
+ * where it goes (D-080). A setting left out takes its default; one the item's
+ * rule fixes is ignored.
+ */
+export interface AgendaDocumentUpload extends PlacementChoice {
   uploadId: string;
   title: string;
 }
@@ -165,12 +195,13 @@ export interface AgendaDocumentUpload {
 /** Documents attached to an Agenda Item are PDFs, such as the contracts on a conflict item. */
 const AGENDA_DOCUMENT_TYPES = ["pdf"] as const;
 
-const CONFLICT_NEEDS_DOCUMENTS =
-  "Attach a copy of every contract and transactional document for the proposed activity (§ 468.4335(3)).";
+/** The kinds a Bid Request item may name when it is added or changed to (D-076). */
+const AGENDA_READY_STATES = new Set(["open", "bidding_closed"]);
 
 /**
  * Adds an item at the end of the draft's agenda. A Manager conflict item is
- * saved only with its documents attached (§ 468.4335(3)).
+ * saved only with its documents attached (§ 468.4335(3)), as is a
+ * governing-document amendment with its full text (§ 720.306(1)(e)).
  */
 export const addAgendaItem = defineCommand<
   { associationId: string; noticeId: string; documents?: AgendaDocumentUpload[] } & AgendaItemDetails,
@@ -181,20 +212,21 @@ export const addAgendaItem = defineCommand<
   associationId: (input) => input.associationId,
   async execute(context, input) {
     const { tx, now, associationId } = context;
-    await workingNotice(tx, this.name, input.noticeId);
-    const fields = agendaItemDetails(this.name, input);
+    const notice = await workingNotice(tx, this.name, input.noticeId);
+    const fields = await itemFields(this.name, tx, notice, input, null);
     const uploads = input.documents ?? [];
-    if (fields.kind === "manager_conflict" && uploads.length === 0) {
-      throw new CommandRefused(this.name, CONFLICT_NEEDS_DOCUMENTS);
-    }
-    const position = (await workingAgenda(tx, input.noticeId)).length + 1;
+    const required = documentRequired(fields.kind);
+    if (required && uploads.length === 0) throw new CommandRefused(this.name, required);
+    const position = notice.agenda.length + 1;
     const agendaItemId = randomUUID();
     await tx
       .insertInto("agendaItem")
       .values({ id: agendaItemId, associationId, noticeId: input.noticeId, createdAt: now, position, ...fields })
       .execute();
     const documents = [];
-    for (const upload of uploads) documents.push(await attachDocument(this.name, context, agendaItemId, upload));
+    for (const upload of uploads) {
+      documents.push(await attachDocument(this.name, context, notice.meetingType, { id: agendaItemId, kind: fields.kind }, upload));
+    }
     return {
       output: { agendaItemId, documentIds: documents.map((document) => document.documentId) },
       audit: {
@@ -217,15 +249,34 @@ export const editAgendaItem = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx }, input) {
-    const item = await workingItem(tx, this.name, input.noticeId, input.agendaItemId);
-    const fields = agendaItemDetails(this.name, input);
+    const { notice, item } = await workingItem(tx, this.name, input.noticeId, input.agendaItemId);
+    const fields = await itemFields(this.name, tx, notice, input, item);
     const changed: Record<string, Json> = {};
     for (const field of AGENDA_ITEM_FIELDS) {
       if (fields[field] !== item[field]) changed[field] = { from: item[field], to: fields[field] };
     }
     if (Object.keys(changed).length === 0) throw new CommandRefused(this.name, "Nothing would change.");
-    if (fields.kind === "manager_conflict" && !(await agendaDocuments(tx, input.noticeId)).has(item.id)) {
-      throw new CommandRefused(this.name, CONFLICT_NEEDS_DOCUMENTS);
+
+    const documents = (await agendaDocuments(tx, input.noticeId)).get(item.id) ?? [];
+    const required = documentRequired(fields.kind);
+    if (required && documents.length === 0) throw new CommandRefused(this.name, required);
+    // A closed session's documents are never posted (L-24), so none may already be.
+    if (fields.kind === "closed_session" && documents.some((document) => latestPublished(document))) {
+      throw new CommandRefused(
+        this.name,
+        "This item has documents posted to the Owner Area, and a closed session's documents are never posted. Remove them first.",
+      );
+    }
+    // Each document's settings follow its item's new rule: a fixed one is set, a chosen one kept.
+    const rule = placementRule(notice.meetingType, fields.kind);
+    for (const document of documents) {
+      const next = placement(rule, {
+        posted: isChosen(rule.posted) ? document.posted : undefined,
+        inBoardPacket: isChosen(rule.inBoardPacket) ? document.inBoardPacket : undefined,
+      });
+      if (next.posted !== document.posted || next.inBoardPacket !== document.inBoardPacket) {
+        await tx.updateTable("agendaItemDocument").set(next).where("id", "=", document.id).execute();
+      }
     }
 
     await tx.updateTable("agendaItem").set(fields).where("id", "=", item.id).execute();
@@ -233,14 +284,63 @@ export const editAgendaItem = defineCommand<
   },
 });
 
+/**
+ * The item as the Manager gave it, checked against D-076's rules for its kind,
+ * flags and meeting. A Bid Request item names an Open or Bidding closed Bid
+ * Request, once per agenda, and takes its default title when none is typed.
+ * Editing an item keeps the Bid Request it already names, whatever its state.
+ */
+async function itemFields(
+  command: string,
+  tx: Tx,
+  notice: { meetingType: MeetingType; agenda: AgendaEntry[] },
+  input: AgendaItemDetails,
+  current: AgendaEntry | null,
+): Promise<AgendaItemFields> {
+  let bidRequest: { id: string; title: string } | null = null;
+  if ((input.kind ?? "business") === "bid_request") {
+    const bidRequestId = input.bidRequestId?.trim() ?? "";
+    if (!bidRequestId) throw new CommandRefused(command, "Choose the Bid Request this item is for.");
+    const found = isId(bidRequestId)
+      ? await tx.selectFrom("bidRequest").select(["id", "title", "state"]).where("id", "=", bidRequestId).executeTakeFirst()
+      : undefined;
+    if (!found) throw new CommandRefused(command, "There is no such Bid Request.");
+    if (found.id !== current?.bidRequestId && !AGENDA_READY_STATES.has(found.state)) {
+      throw new CommandRefused(
+        command,
+        `“${found.title}” is ${BID_REQUEST_STATE_NAMES[found.state]}. A Bid Request item is for one that is Open or Bidding closed.`,
+      );
+    }
+    const already = notice.agenda.find((other) => other.id !== current?.id && other.bidRequestId === found.id);
+    if (already) throw new CommandRefused(command, `“${found.title}” is already on this agenda, as “${already.title}”.`);
+    bidRequest = found;
+  }
+  const title = bidRequest && !input.title.trim() ? bidRequestItemTitle(bidRequest.title) : input.title;
+  const fields = agendaItemDetails(command, { ...input, title }, bidRequest?.id ?? null);
+  const problem = kindProblem(notice.meetingType, fields.kind);
+  if (problem) throw new CommandRefused(command, problem);
+  return fields;
+}
+
+const ITEM_KINDS: readonly AgendaItemKind[] = [
+  "business",
+  "bid_request",
+  "manager_conflict",
+  "closed_session",
+  "governing_document_amendment",
+];
+
 /** The item as the Manager gave it, checked against D-076's rules for its kind and flags. */
-function agendaItemDetails(command: string, input: AgendaItemDetails): AgendaItemFields {
+function agendaItemDetails(command: string, input: AgendaItemDetails, bidRequestId: string | null): AgendaItemFields {
   const title = requiredText(command, "The item's title", input.title);
   const description = optionalText(input.description);
 
   const kind = input.kind ?? "business";
-  if (!["business", "manager_conflict", "closed_session"].includes(kind)) {
-    throw new CommandRefused(command, "An item is business, a Manager conflict item or a closed session.");
+  if (!ITEM_KINDS.includes(kind)) {
+    throw new CommandRefused(
+      command,
+      "An item is business, a Bid Request item, a Manager conflict item, a closed session or a governing-document amendment.",
+    );
   }
 
   let closedSessionSubject: ClosedSessionSubject | null = null;
@@ -293,17 +393,18 @@ function agendaItemDetails(command: string, input: AgendaItemDetails): AgendaIte
     parcelUseRuleChange: input.parcelUseRuleChange ?? false,
     petitionReceivedOn,
     conflictDisclosure,
+    bidRequestId: kind === "bid_request" ? bidRequestId : null,
   };
 }
 
 // ---------------------------------------------------------------------------
-// Documents on an Agenda Item (D-076, D-080): kept in the Workspace
+// Documents on an Agenda Item (D-076, D-080, D-088, D-159)
 // ---------------------------------------------------------------------------
 
 /**
- * Attaches a PDF to an item on the working copy. Documents don't version the
- * Notice (D-080), so attaching one to a published Notice is not a correction.
- * It stays in the Workspace; posting it is a later ticket's.
+ * Attaches a PDF to an item on the working copy, to go where the Manager chose
+ * and D-080 allows. Documents don't version the Notice, so attaching one to a
+ * published Notice is not a correction. Posting it is its own Publish.
  */
 export const attachAgendaDocument = defineCommand<
   { associationId: string; noticeId: string; agendaItemId: string } & AgendaDocumentUpload,
@@ -313,13 +414,226 @@ export const attachAgendaDocument = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute(context, input) {
-    const item = await workingItem(context.tx, this.name, input.noticeId, input.agendaItemId);
-    const { documentId, fileId, audit } = await attachDocument(this.name, context, item.id, input);
+    const { notice, item } = await workingItem(context.tx, this.name, input.noticeId, input.agendaItemId);
+    const { documentId, fileId, audit } = await attachDocument(this.name, context, notice.meetingType, item, input);
     return { output: { documentId, fileId }, audit: { noticeId: input.noticeId, agendaItemId: item.id, ...audit } };
   },
 });
 
-/** Takes a document off an item. Its record and file are kept. A conflict item keeps at least one. */
+/**
+ * Replaces a document with a new version: a new PDF, and a new title if one is
+ * given. Owners keep seeing the version last Published until this one is.
+ */
+export const replaceAgendaDocument = defineCommand<
+  { associationId: string; noticeId: string; agendaItemId: string; documentId: string; uploadId: string; title?: string | null },
+  { documentVersionId: string; version: number }
+>({
+  name: "notice.replace_agenda_document",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const { item, document } = await workingDocument(context.tx, this.name, input);
+    const latest = document.versions.at(-1)!;
+    const title = optionalText(input.title) ?? latest.title;
+    const { file, accessibility } = await keepDocumentFile(this.name, context, title, input.uploadId);
+    const version = latest.version + 1;
+    const documentVersionId = await insertDocumentVersion(context, document.id, version, title, file, accessibility);
+    return {
+      output: { documentVersionId, version },
+      audit: {
+        noticeId: input.noticeId,
+        agendaItemId: item.id,
+        documentId: document.id,
+        documentVersionId,
+        version,
+        title,
+        ...fileAudit(file, accessibility),
+      },
+    };
+  },
+});
+
+/**
+ * Changes where a document goes (D-080): posted to the Owner Area, in the Board
+ * Packet, or both. Settings the item's rule fixes don't change. A document
+ * already posted stays posted; removing it takes it out of the Owner Area.
+ */
+export const setAgendaDocumentPlacement = defineCommand<
+  {
+    associationId: string;
+    noticeId: string;
+    agendaItemId: string;
+    documentId: string;
+    posted: boolean;
+    inBoardPacket: boolean;
+  },
+  void
+>({
+  name: "notice.set_agenda_document_placement",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx }, input) {
+    const { notice, item, document } = await workingDocument(tx, this.name, input);
+    const rule = placementRule(notice.meetingType, item.kind);
+    const choice = chosenOnly(rule, input);
+    const problem = placementProblem(rule, choice);
+    if (problem) throw new CommandRefused(this.name, problem);
+    const next = placement(rule, choice);
+    if (!next.posted && latestPublished(document)) {
+      throw new CommandRefused(
+        this.name,
+        `“${document.title}” is posted to the Owner Area. To take it out of the Owner Area, remove the document.`,
+      );
+    }
+    if (next.posted === document.posted && next.inBoardPacket === document.inBoardPacket) {
+      throw new CommandRefused(this.name, "Nothing would change.");
+    }
+    await tx.updateTable("agendaItemDocument").set(next).where("id", "=", document.id).execute();
+    return {
+      output: undefined,
+      audit: {
+        noticeId: input.noticeId,
+        agendaItemId: item.id,
+        documentId: document.id,
+        title: document.title,
+        posted: next.posted === document.posted ? undefined : { from: document.posted, to: next.posted },
+        inBoardPacket:
+          next.inBoardPacket === document.inBoardPacket ? undefined : { from: document.inBoardPacket, to: next.inBoardPacket },
+      },
+    };
+  },
+});
+
+export interface PublishAgendaDocumentOutput {
+  documentVersionId: string;
+  version: number;
+  /** Null in an emergency, which has no deadline. */
+  websiteDeadline: Date | null;
+  late: boolean;
+}
+
+/**
+ * Publishes a document's latest version to the Owner Area, where it is listed
+ * under its meeting (D-080). Like every Owner Area Publish it needs a live site,
+ * the (5)(g) confirmation and the typed authorising director (D-010, D-088). Its
+ * deadline is its own: the Notice's on a Board Meeting, 7 days before a Members'
+ * Meeting. Late is a warning to acknowledge, never a refusal (D-025).
+ *
+ * The Notice must be published, with the item on it, so a recorded publish time
+ * never claims a posting owners couldn't find (D-075). Publishing a Board
+ * Meeting document records the Manager's choice to post it. A closed-session
+ * document is never posted (L-24).
+ */
+export const publishAgendaDocument = defineCommand<
+  {
+    associationId: string;
+    noticeId: string;
+    agendaItemId: string;
+    documentId: string;
+    authorisingDirector: string;
+    /** The (5)(g) checklist items the Manager ticked, in the words shown. */
+    redactionConfirmed: readonly string[];
+    acknowledgeLate?: boolean;
+  },
+  PublishAgendaDocumentOutput
+>({
+  name: "notice.publish_agenda_document",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId }, input) {
+    const { notice, item, document } = await workingDocument(tx, this.name, input);
+    const rule = placementRule(notice.meetingType, item.kind);
+    if (rule.posted === "never") throw new CommandRefused(this.name, neverPublishedRefusal("closed_session_document"));
+    if (!document.posted && rule.posted !== "always" && !isChosen(rule.posted)) {
+      throw new CommandRefused(this.name, "This document can't be posted to the Owner Area.");
+    }
+
+    const published = (await publishedVersions(tx, associationId, notice.id)).get(notice.id)?.at(-1);
+    if (!published) {
+      throw new CommandRefused(
+        this.name,
+        "Publish the Notice first. A meeting's documents are posted under its Notice in the Owner Area.",
+      );
+    }
+    if (!published.content.agenda.some((entry) => entry.id === item.id)) {
+      throw new CommandRefused(
+        this.name,
+        `“${item.title}” isn't on the Notice as published. Publish the correction that adds it, then post its documents.`,
+      );
+    }
+    const latest = document.versions.at(-1)!;
+    if (latest.publication) {
+      throw new CommandRefused(
+        this.name,
+        latest.version === 1
+          ? `“${latest.title}” is already posted to the Owner Area.`
+          : `Version ${latest.version} of “${latest.title}” is already posted to the Owner Area.`,
+      );
+    }
+    const { authorisingDirector } = await publishConditions(this.name, tx, associationId, input);
+
+    const association = await tx
+      .selectFrom("association")
+      .select(["timeZone", "membersMeetingNoticeDays", "boardMeetingBylawsOwnRule"])
+      .where("id", "=", associationId)
+      .executeTakeFirstOrThrow();
+    const { content } = published;
+    const { websiteDeadline, late } = meetingDocumentDeadline(
+      { ...content, startsAt: localInstant(content.meetingDate, content.startTime, association.timeZone) },
+      { timeZone: association.timeZone, settings: association },
+      now,
+    );
+    if (late && !input.acknowledgeLate) {
+      throw new CommandRefused(
+        this.name,
+        `“${latest.title}” is late: its calculated deadline was ${formatInstant(websiteDeadline!, association.timeZone)}. ` +
+          "Acknowledge the late warning to post it.",
+      );
+    }
+
+    // Posting a document that defaulted to the Board Packet only is the Manager's choice to post it.
+    const chosePosting = !document.posted;
+    if (chosePosting) await tx.updateTable("agendaItemDocument").set({ posted: true }).where("id", "=", document.id).execute();
+    await tx
+      .insertInto("agendaItemDocumentPublication")
+      .values({
+        documentVersionId: latest.id,
+        associationId,
+        documentId: document.id,
+        publishedAt: now,
+        publisherId: actor.id,
+        publisherName: actor.name,
+        authorisingDirector,
+        redactionConfirmed: [...REDACTION_CHECKLIST],
+        websiteDeadline,
+        late,
+      })
+      .execute();
+    return {
+      output: { documentVersionId: latest.id, version: latest.version, websiteDeadline, late },
+      audit: {
+        noticeId: notice.id,
+        agendaItemId: item.id,
+        documentId: document.id,
+        documentVersionId: latest.id,
+        version: latest.version,
+        title: latest.title,
+        posted: chosePosting ? { from: false, to: true } : undefined,
+        authorisingDirector,
+        redactionConfirmed: [...REDACTION_CHECKLIST],
+        websiteDeadline: websiteDeadline?.toISOString() ?? null,
+        late,
+        lateWarningAcknowledged: late ? true : undefined,
+      },
+    };
+  },
+});
+
+/**
+ * Takes a document off an item. Its record, versions and file are kept, and if
+ * it was posted it leaves the Owner Area. A conflict or amendment item keeps at
+ * least one.
+ */
 export const removeAgendaDocument = defineCommand<
   { associationId: string; noticeId: string; agendaItemId: string; documentId: string },
   void
@@ -328,48 +642,121 @@ export const removeAgendaDocument = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx, now }, input) {
-    const item = await workingItem(tx, this.name, input.noticeId, input.agendaItemId);
-    const documents = (await agendaDocuments(tx, input.noticeId)).get(item.id) ?? [];
-    const document = documents.find((other) => other.id === input.documentId);
-    if (!document) throw new CommandRefused(this.name, "That document is not on this item.");
-    if (item.kind === "manager_conflict" && documents.length === 1) {
+    const { item, document, documents } = await workingDocument(tx, this.name, input);
+    if (documentRequired(item.kind) && documents.length === 1) {
       throw new CommandRefused(
         this.name,
-        "A Manager conflict item keeps at least one contract or transactional document. Attach its replacement first.",
+        item.kind === "manager_conflict"
+          ? "A Manager conflict item keeps at least one contract or transactional document. Attach another or replace this one instead."
+          : "A governing-document amendment item keeps its full-text document. Replace it with a new version instead.",
       );
     }
     await tx.updateTable("agendaItemDocument").set({ removedAt: now }).where("id", "=", document.id).execute();
     return {
       output: undefined,
-      audit: { noticeId: input.noticeId, agendaItemId: item.id, documentId: document.id, title: document.title },
+      audit: {
+        noticeId: input.noticeId,
+        agendaItemId: item.id,
+        documentId: document.id,
+        title: document.title,
+        leftOwnerArea: latestPublished(document) ? true : undefined,
+      },
     };
   },
 });
 
+/** A setting the Manager may choose as given; one the rule fixes left out, so the rule decides it. */
+function chosenOnly(rule: ReturnType<typeof placementRule>, choice: PlacementChoice): PlacementChoice {
+  return {
+    posted: isChosen(rule.posted) ? choice.posted : undefined,
+    inBoardPacket: isChosen(rule.inBoardPacket) ? choice.inBoardPacket : undefined,
+  };
+}
+
 async function attachDocument(
   command: string,
-  { tx, now, associationId, keepUpload }: CommandContext,
-  agendaItemId: string,
+  context: CommandContext,
+  meetingType: MeetingType,
+  item: { id: string; kind: AgendaItemKind },
   upload: AgendaDocumentUpload,
 ) {
+  const { tx, now, associationId } = context;
   const title = requiredText(command, "The document's title", upload.title);
-  let file: StoredFile;
+  const rule = placementRule(meetingType, item.kind);
+  const choice = chosenOnly(rule, upload);
+  const problem = placementProblem(rule, choice);
+  if (problem) throw new CommandRefused(command, `${title}: ${problem}`);
+  const where = placement(rule, choice);
+  const { file, accessibility } = await keepDocumentFile(command, context, title, upload.uploadId);
+  const documentId = randomUUID();
+  await tx
+    .insertInto("agendaItemDocument")
+    .values({ id: documentId, associationId, agendaItemId: item.id, attachedAt: now, ...where })
+    .execute();
+  const documentVersionId = await insertDocumentVersion(context, documentId, 1, title, file, accessibility);
+  return {
+    documentId,
+    fileId: file.id,
+    audit: { documentId, documentVersionId, title, ...where, ...fileAudit(file, accessibility) },
+  };
+}
+
+/** Keeps an uploaded PDF, checked for a text layer and tags (D-159): a warning, never a refusal. */
+async function keepDocumentFile(command: string, { keepUpload }: CommandContext, title: string, uploadId: string) {
+  let accessibility: PdfAccessibility = { hasTextLayer: false, tagged: false };
   try {
-    file = await keepUpload({ uploadId: upload.uploadId, types: AGENDA_DOCUMENT_TYPES, maxBytes: MAX_FILE_BYTES });
+    const file = await keepUpload({
+      uploadId,
+      types: AGENDA_DOCUMENT_TYPES,
+      maxBytes: MAX_FILE_BYTES,
+      inspect: (bytes) => (accessibility = checkPdfAccessibility(bytes)),
+    });
+    return { file, accessibility };
   } catch (error) {
     if (error instanceof FileRefused) throw new CommandRefused(command, `${title}: ${error.message}`);
     throw error;
   }
-  const documentId = randomUUID();
+}
+
+async function insertDocumentVersion(
+  { tx, now, associationId }: CommandContext,
+  documentId: string,
+  version: number,
+  title: string,
+  file: StoredFile,
+  accessibility: PdfAccessibility,
+): Promise<string> {
+  const id = randomUUID();
   await tx
-    .insertInto("agendaItemDocument")
-    .values({ id: documentId, associationId, agendaItemId, fileId: file.id, title, attachedAt: now })
+    .insertInto("agendaItemDocumentVersion")
+    .values({
+      id,
+      associationId,
+      documentId,
+      version,
+      title,
+      fileId: file.id,
+      hasTextLayer: accessibility.hasTextLayer,
+      isTagged: accessibility.tagged,
+      addedAt: now,
+    })
     .execute();
+  return id;
+}
+
+function fileAudit(file: StoredFile, accessibility: PdfAccessibility) {
   return {
-    documentId,
     fileId: file.id,
-    audit: { documentId, title, fileId: file.id, contentType: file.contentType, sizeBytes: file.sizeBytes, sha256: file.sha256 },
+    contentType: file.contentType,
+    sizeBytes: file.sizeBytes,
+    sha256: file.sha256,
+    hasTextLayer: accessibility.hasTextLayer,
+    isTagged: accessibility.tagged,
   };
+}
+
+function isId(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }
 
 export const moveAgendaItem = defineCommand<
@@ -380,8 +767,8 @@ export const moveAgendaItem = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx }, input) {
-    const item = await workingItem(tx, this.name, input.noticeId, input.agendaItemId);
-    const agenda = await workingAgenda(tx, input.noticeId);
+    const { notice, item } = await workingItem(tx, this.name, input.noticeId, input.agendaItemId);
+    const agenda = notice.agenda;
     const index = agenda.findIndex((other) => other.id === item.id);
     const neighbour = agenda[input.direction === "up" ? index - 1 : index + 1];
     if (!neighbour) {
@@ -406,9 +793,9 @@ export const removeAgendaItem = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx }, input) {
-    const item = await workingItem(tx, this.name, input.noticeId, input.agendaItemId);
+    const { notice, item } = await workingItem(tx, this.name, input.noticeId, input.agendaItemId);
     await tx.updateTable("agendaItem").set({ position: null }).where("id", "=", item.id).execute();
-    for (const later of (await workingAgenda(tx, input.noticeId)).filter((other) => other.position > item.position)) {
+    for (const later of notice.agenda.filter((other) => other.position > item.position)) {
       await tx.updateTable("agendaItem").set({ position: later.position - 1 }).where("id", "=", later.id).execute();
     }
     return {
@@ -489,10 +876,10 @@ export const publishNotice = defineCommand<
     if (notice.agenda.length === 0) {
       throw new CommandRefused(this.name, "Add at least one Agenda Item before publishing.");
     }
-    // A conflict item keeps its documents, but discarding changes can bring one back without them.
+    // A conflict or amendment item keeps its documents, but discarding changes can bring one back without them.
     const documents = await agendaDocuments(tx, notice.id);
-    const bare = notice.agenda.find((item) => item.kind === "manager_conflict" && !documents.has(item.id));
-    if (bare) throw new CommandRefused(this.name, `"${bare.title}": ${CONFLICT_NEEDS_DOCUMENTS}`);
+    const bare = notice.agenda.find((item) => documentRequired(item.kind) && !documents.has(item.id));
+    if (bare) throw new CommandRefused(this.name, `"${bare.title}": ${documentRequired(bare.kind)}`);
 
     // A correction changes what the Notice says, not only its publication record.
     const latest = (await publishedVersions(tx, associationId, notice.id)).get(notice.id)?.at(-1);
@@ -706,21 +1093,23 @@ async function workingNotice(tx: Tx, command: string, noticeId: string) {
   return { ...notice, meetingType: notice.meetingType, meetingKind: notice.meetingKind as BoardMeetingKind };
 }
 
-/** The working copy's agenda, in order. */
-async function workingAgenda(tx: Tx, noticeId: string) {
-  const rows = await tx
-    .selectFrom("agendaItem")
-    .select(["id", "position", ...AGENDA_ITEM_FIELDS])
-    .where("noticeId", "=", noticeId)
-    .where("position", "is not", null)
-    .orderBy("position")
-    .execute();
-  return rows.map((row) => ({ ...row, position: row.position! }));
+/** An item on the working copy's agenda, with its Notice. */
+async function workingItem(tx: Tx, command: string, noticeId: string, agendaItemId: string) {
+  const notice = await workingNotice(tx, command, noticeId);
+  const item = notice.agenda.find((other) => other.id === agendaItemId);
+  if (!item) throw new CommandRefused(command, "That item is not on this Notice's agenda.");
+  return { notice, item };
 }
 
-async function workingItem(tx: Tx, command: string, noticeId: string, agendaItemId: string) {
-  await workingNotice(tx, command, noticeId);
-  const item = (await workingAgenda(tx, noticeId)).find((other) => other.id === agendaItemId);
-  if (!item) throw new CommandRefused(command, "That item is not on this Notice's agenda.");
-  return item;
+/** A document on an item of the working copy, with the item's other documents. */
+async function workingDocument(
+  tx: Tx,
+  command: string,
+  input: { noticeId: string; agendaItemId: string; documentId: string },
+) {
+  const { notice, item } = await workingItem(tx, command, input.noticeId, input.agendaItemId);
+  const documents = (await agendaDocuments(tx, input.noticeId)).get(item.id) ?? [];
+  const document = documents.find((other) => other.id === input.documentId);
+  if (!document) throw new CommandRefused(command, "That document is not on this item.");
+  return { notice, item, document, documents };
 }

@@ -83,6 +83,7 @@ const PLAIN_ITEM = {
   parcelUseRuleChange: false,
   ownerPetition: false,
   conflictDisclosure: null,
+  documentsPosted: false,
 };
 
 async function shownOn(associationId: string, now: Date) {
