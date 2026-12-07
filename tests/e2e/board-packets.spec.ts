@@ -187,7 +187,7 @@ const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
 
 /** A version's PDF, downloaded as its form posts it, with the page's session: Node can't resolve *.localhost, the browser can. */
 async function download(page: Page, version: Locator) {
-  const action = (await version.locator('form[method="post"]').getAttribute("action"))!;
+  const action = (await version.locator('form[action$="/download"]').getAttribute("action"))!;
   return fetchFrom(page, action, "POST");
 }
 
