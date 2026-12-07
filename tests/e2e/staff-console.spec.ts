@@ -64,7 +64,7 @@ test("staff sign in, enrol, and set up an Association by inviting its first Mana
 
   // Problems are shown beside their fields.
   await page.getByRole("button", { name: "Set up the Association and invite the Manager" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Check the details below.");
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("Check the details below.");
   await expect(page.getByText("Choose the Florida county the community is in.")).toBeVisible();
   await expectAxeClean(page);
 
@@ -101,7 +101,7 @@ test("staff sign in, enrol, and set up an Association by inviting its first Mana
   await page.getByLabel("E-mail address").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("alert")).toHaveText("That e-mail address and password don't match a login.");
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("That e-mail address and password don't match a login.");
 
   // Signing out and back in asks for the code.
   await page.goto(address("staff"));
