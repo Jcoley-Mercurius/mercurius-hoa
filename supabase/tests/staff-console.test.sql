@@ -215,7 +215,9 @@ select is(
   'the reset removed the authenticator and ended every session'
 );
 select results_eq(
-  $$ select command, detail ->> 'name' from public.audit_log where command = 'staff.reset_second_factor' $$,
+  $$ select command, detail ->> 'name' from public.audit_log
+     where command = 'staff.reset_second_factor'
+       and detail ->> 'staffMemberId' = '00000000-0000-4000-8000-0000000005e2' $$,
   $$ values ('staff.reset_second_factor', 'Riley Staff') $$,
   'the reset is logged'
 );
