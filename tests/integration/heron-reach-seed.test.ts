@@ -12,7 +12,7 @@ import { getBidComparison, getBidRequest, getCandidateBids, listBidRequests } fr
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
 import { createFileStore } from "@/server/files/file-store";
-import { getNotice, listNotices, workingDeadline } from "@/server/notices/queries";
+import { getDutyChecklist, getNotice, listNotices, workingDeadline } from "@/server/notices/queries";
 import { arrangeNotices, loadPublicNotices, loadPublicPhoto, loadPublicSite } from "@/server/site/public-site";
 import { managedAssociations } from "@/server/people/invitations";
 import { getRoster, getRosterOwner } from "@/server/roster/queries";
@@ -94,7 +94,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       (e) => !e.command.startsWith("notice.") && !e.command.startsWith("bid_request.") && !e.command.startsWith("owner_area.") &&
         !e.command.startsWith("access_request.") && !e.command.startsWith("association_document.") &&
         !e.command.startsWith("director_entry.") && !e.command.startsWith("copy_or_notice.") &&
-        !e.command.startsWith("retention_rules.") && !e.command.startsWith("contract."),
+        !e.command.startsWith("retention_rules.") && !e.command.startsWith("contract.") &&
+        !e.command.startsWith("notice_duty."),
     );
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
@@ -322,6 +323,45 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     const shown = (await loadPublicNotices(database, associationId)).find((n) => n.noticeId === annual.id)!;
     expect(shown).toMatchObject({ meetingType: "members_meeting", meetingKind: "annual", meetingDate: "2026-09-07" });
     expect(JSON.stringify(shown)).not.toContain(annual.affidavits[0]!.fileId);
+  });
+
+  it("ticks every notice duty on the past Notices, and the draft has none yet (D-079)", async () => {
+    const subdomain = uniqueSubdomain("heronreach");
+    const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
+
+    const [draft, pastBoard, pastAnnual] = await listNotices(database, associationId);
+    expect(await getDutyChecklist(database, associationId, draft!.id, R)).toBeNull();
+
+    // The Board Meeting: posted at the clubhouse the day it was corrected, R−38 (L-5).
+    const board = (await getDutyChecklist(database, associationId, pastBoard!.id, R))!;
+    expect(board.lines.map(({ duty, status }) => [duty, status])).toEqual([
+      [
+        "board_posting",
+        {
+          outcome: "done",
+          doneOn: "2026-10-09",
+          recordedAt: new Date("2026-10-09T18:00:00.000Z"),
+          recordedBy: DANA_WHITFIELD.name,
+          noticeVersion: 2,
+        },
+      ],
+    ]);
+
+    // The annual Members' Meeting: mailed and its affidavit uploaded at R−86 (L-14, L-15).
+    const annual = (await getDutyChecklist(database, associationId, pastAnnual!.id, R))!;
+    expect(annual.lines.map(({ duty, status }) => [duty, status])).toEqual([
+      [
+        "actual_notice",
+        {
+          outcome: "done",
+          doneOn: "2026-08-22",
+          recordedAt: new Date("2026-08-22T18:00:00.000Z"),
+          recordedBy: DANA_WHITFIELD.name,
+          noticeVersion: 1,
+        },
+      ],
+      ["affidavit", { outcome: "uploaded", uploadedAt: new Date("2026-08-22T18:00:00.000Z") }],
+    ]);
   });
 
   it("has Dana open the landscape Bid Request at R−30 with its Scope Lines and her Candidates (D-155)", async () => {

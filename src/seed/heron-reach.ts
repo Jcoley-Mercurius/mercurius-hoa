@@ -44,6 +44,7 @@ import {
   publishNotice,
   uploadNoticeAffidavit,
 } from "@/server/notices/commands";
+import { tickNoticeDuty } from "@/server/notices/duty-commands";
 import { accessRequestStatement, submitAccessRequest } from "@/server/owner-area/access-requests";
 import { acceptOwnerInvitation, inviteOwner, viewOwnerInvitation } from "@/server/owner-area/invitations";
 import { suspendOwnerLogin } from "@/server/owner-area/logins";
@@ -169,7 +170,7 @@ export const HERON_REACH_TIMELINE = {
   firstOwnerLogin: -89,
   /** The day after launch, Dana publishes the annual Members' Meeting's Notice, 19 days ahead (D-155). */
   pastAnnualMeetingPublished: -89,
-  /** Dana mails the notice and signs the affidavit of mailing, and uploads it the same day (L-15). */
+  /** Dana mails the notice, signs the affidavit of mailing and uploads it, and ticks the mailing done, the same day (L-15). */
   pastAnnualMeetingAffidavit: -86,
   pastAnnualMeeting: -70,
   /** The Board adopts the records retention rules from the app's draft; Dana records it and publishes them (D-090). */
@@ -181,6 +182,7 @@ export const HERON_REACH_TIMELINE = {
   /** The Board appoints Tasha Brooks, and Dana adds her entry, pending (D-154, S6). */
   tashaBrooksAppointed: -40,
   pastBoardMeetingPublished: -40,
+  /** Dana corrects the room, posts the corrected Notice at the clubhouse and ticks the posting done. */
   pastBoardMeetingCorrected: -38,
   pastBoardMeeting: -35,
   /** The day after the past Board Meeting approves them, Dana posts the earlier meeting's minutes. */
@@ -646,6 +648,13 @@ export async function seedHeronReach({
       uploadId: upload.uploadId,
       fileName: affidavit.fileName,
     });
+    // The mailing was the actual notice: Dana ticks it done the day she mailed it (D-079, L-14).
+    await run(tickNoticeDuty, DANA_WHITFIELD, {
+      associationId,
+      noticeId: annualMeeting,
+      duty: "actual_notice",
+      doneOn: calendarDay(HERON_REACH_TIMELINE.pastAnnualMeetingAffidavit),
+    });
   };
 
   // From here the story moves forward day by day. Each step first does what is
@@ -737,6 +746,13 @@ export async function seedHeronReach({
     changes: { place: PAST_BOARD_MEETING_CORRECTED_PLACE },
   });
   await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: past });
+  // Dana posts the corrected Notice at the clubhouse that day and ticks it done (D-079, L-5).
+  await run(tickNoticeDuty, DANA_WHITFIELD, {
+    associationId,
+    noticeId: past,
+    duty: "board_posting",
+    doneOn: calendarDay(HERON_REACH_TIMELINE.pastBoardMeetingCorrected),
+  });
 
   // The earlier meeting's minutes, approved at the past Board Meeting, posted the day after.
   await advance(HERON_REACH_TIMELINE.minutesPosted);

@@ -16,7 +16,7 @@ import {
 import { bidRequestItemTitle } from "@/lib/agenda";
 import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
-import type { BidRequestState, MeetingType } from "@/server/db/schema.generated";
+import type { BidRequestState, MeetingType, NoticeDuty } from "@/server/db/schema.generated";
 import { DEFAULT_SHARE_LINK_EXPIRY, SHARE_LINK_EXPIRIES } from "@/server/board-packets/share-link";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import { petitionPlaceBy } from "@/server/notices/deadline";
@@ -36,6 +36,7 @@ import {
   createShareLinkAction,
   discardNoticeChangesAction,
   editAgendaItemAction,
+  markNoticeDutyNotDoneAction,
   publishAgendaDocumentAction,
   produceBoardPacketAction,
   publishNoticeAction,
@@ -44,6 +45,7 @@ import {
   saveMeetingAction,
   setAgendaDocumentPlacementAction,
   setRelatedNoticeAction,
+  tickNoticeDutyAction,
   turnOffShareLinkAction,
   uploadNoticeAffidavitAction,
   withdrawNoticeAction,
@@ -1274,6 +1276,72 @@ export function AffidavitForm({ associationId, noticeId, replacing }: { associat
         />
       </div>
       <SubmitButton>{replacing ? "Upload new version" : "Upload affidavit"}</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** Ticks a notice duty "done on <date>" (D-079). */
+export function TickNoticeDutyForm({
+  associationId,
+  noticeId,
+  duty,
+  label,
+  today,
+}: {
+  associationId: string;
+  noticeId: string;
+  duty: NoticeDuty;
+  /** What the line is, for the form's name. */
+  label: string;
+  /** YYYY-MM-DD, the default date. */
+  today: string;
+}) {
+  const [state, action] = useRoundedAction(tickNoticeDutyAction.bind(null, associationId, noticeId, duty));
+  return (
+    <form action={action} aria-label={`Tick done: ${label}`} noValidate className="flex flex-wrap items-end gap-x-4">
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field
+          label="Done on"
+          name="doneOn"
+          type="date"
+          className="mb-3 max-w-xs [&_input]:w-48"
+          defaultValue={typed(state, "doneOn", today)}
+          required
+        />
+      </div>
+      <SubmitButton className="mb-3 px-4 py-2 text-base">Tick done</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** Closes an overdue notice duty as Not done, with the reason (D-135). */
+export function NoticeDutyNotDoneForm({
+  associationId,
+  noticeId,
+  duty,
+  label,
+}: {
+  associationId: string;
+  noticeId: string;
+  duty: NoticeDuty;
+  label: string;
+}) {
+  const [state, action] = useActionState(markNoticeDutyNotDoneAction.bind(null, associationId, noticeId, duty), EMPTY);
+  return (
+    <form action={action} aria-label={`Not done: ${label}`} noValidate>
+      <FormProblem message={state.problem} />
+      <TextAreaField
+        label="Why it wasn't done"
+        hint="Kept here on the Notice as the record."
+        name="reason"
+        rows={2}
+        defaultValue={typed(state, "reason", null)}
+        required
+      />
+      <SubmitButton>Close as Not done</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
   );

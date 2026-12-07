@@ -24,6 +24,9 @@ import {
   type NoticeSettings,
 } from "./deadline";
 import { placement, placementRule, type Placement, type PlacementRule } from "./document-placement";
+import { loadDutyChecklist, type DutyChecklist } from "./duty-checklist";
+
+export type { DutyChecklist, DutyChecklistLine } from "./duty-checklist";
 
 export type { AgendaDocument, AgendaDocumentVersion, AgendaEntry, NoticeContent, NoticePart } from "./content";
 
@@ -315,4 +318,17 @@ export function postedDocumentDeadline(notice: NoticeDetail, publishAt: Date): D
     { timeZone: notice.timeZone, settings: notice.settings },
     publishAt,
   );
+}
+
+/**
+ * A published Notice's notice duty checklist as it stands at `now` (D-079,
+ * D-135), or null while it is a draft.
+ */
+export async function getDutyChecklist(
+  database: Database,
+  associationId: string,
+  noticeId: string,
+  now: Date,
+): Promise<DutyChecklist | null> {
+  return database.inAssociation(associationId, (tx) => loadDutyChecklist(tx, associationId, noticeId, now));
 }

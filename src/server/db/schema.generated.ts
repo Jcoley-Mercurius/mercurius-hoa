@@ -63,6 +63,8 @@ export type MeetingKind = "adjourned" | "annual" | "emergency" | "regular" | "sp
 
 export type MeetingType = "board_meeting" | "members_meeting";
 
+export type NoticeDuty = "actual_notice" | "affidavit" | "board_posting" | "bylaws_rule" | "fourteen_day" | "hyperlinked_email";
+
 export type PriceBasis = "one_time" | "per_month" | "per_year" | "unit_rates";
 
 export type ScopeLineMark = "excluded" | "extra_cost" | "included" | "not_stated";
@@ -611,6 +613,18 @@ export interface NoticeAffidavit {
   version: number;
 }
 
+export interface NoticeDutyRecord {
+  associationId: string;
+  doneOn: string | null;
+  duty: NoticeDuty;
+  notDoneReason: string | null;
+  noticeId: string;
+  noticeVersion: number;
+  recordedAt: Timestamp;
+  recordedById: string;
+  recordedByName: string;
+}
+
 export interface NoticeVersion {
   adjournedFromNoticeId: string | null;
   announcedBeforeAdjournment: Generated<boolean>;
@@ -903,6 +917,7 @@ export interface DB {
   managerRole: ManagerRole;
   notice: Notice;
   noticeAffidavit: NoticeAffidavit;
+  noticeDutyRecord: NoticeDutyRecord;
   noticeVersion: NoticeVersion;
   noticeVersionAgendaItem: NoticeVersionAgendaItem;
   noticeWithdrawal: NoticeWithdrawal;
