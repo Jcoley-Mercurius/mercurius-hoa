@@ -20,9 +20,11 @@ import { annualEquivalentCents, biddingPastDue, isLate, possibleDuplicates } fro
 import { currentCloseDate } from "./closing";
 import { bidComparison, type AttributedNote, type BidComparison } from "./bid-comparison";
 import { competitiveBidsFigure, type CompetitiveBidsFigure } from "./competitive-bids";
+import { meetingNoticesFor, selectionsOf, type MeetingNotice, type SelectionView } from "./selection";
 
 export type { AttributedNote, BidComparison } from "./bid-comparison";
 export type { CompetitiveBidsFigure } from "./competitive-bids";
+export type { MeetingNotice, SelectionView } from "./selection";
 
 /** What the Workspace shows of Bid Requests (D-021, D-042, D-043, D-051, D-110). */
 
@@ -157,6 +159,10 @@ export interface BidRequestDetail extends BidRequestSummary {
   bidListAwaitsPublish: boolean;
   /** The Contract this Bid Request re-bids, if it was opened as a re-bid (D-049). */
   rebidOf: { contractId: string; party: string; subject: string } | null;
+  /** Every Selection, oldest first, each with its undoing and Contract (D-045, D-047). At most the last stands. */
+  selections: SelectionView[];
+  /** The Board Meetings a Selection's picker offers first (D-082). */
+  meetingNotices: MeetingNotice[];
 }
 
 /** Every Bid Request, newest first. */
@@ -257,6 +263,8 @@ export async function bidRequestDetail(
     bidLists,
     bidListAwaitsPublish: bidListAwaitsPublish(request.state, bidLists[0]),
     rebidOf: await rebidOf(tx, bidRequestId),
+    selections: await selectionsOf(tx, associationId, bidRequestId),
+    meetingNotices: await meetingNoticesFor(tx, associationId, bidRequestId),
   };
 }
 

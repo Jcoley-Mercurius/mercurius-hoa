@@ -188,6 +188,8 @@ function stamp(state: BidRequestState, today: string, closedOn: string | null): 
     case "open":
       return `Bidding open as of ${formatCalendarDate(today)}`;
     case "bidding_closed":
+    case "selected":
+    case "contracted":
       return `Bidding closed ${closed}`;
     case "cancelled":
       return `Cancelled. Bidding closed ${closed}`;

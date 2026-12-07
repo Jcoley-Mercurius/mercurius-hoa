@@ -68,11 +68,12 @@ function ThirtyDayField({ state, saved }: { state: FormState; saved?: boolean })
   );
 }
 
-function FirstYearValueField({ state, saved }: { state: FormState; saved?: number | null }) {
+function FirstYearValueField({ state, saved, required }: { state: FormState; saved?: number | null; required?: boolean }) {
   return (
     <Field
-      label="First-year value (optional)"
+      label={required ? "First-year value" : "First-year value (optional)"}
       hint="In dollars, such as 58,800. Kept in the Workspace; owners never see it."
+      required={required}
       name="firstYearValue"
       inputMode="decimal"
       autoComplete="off"
@@ -82,8 +83,20 @@ function FirstYearValueField({ state, saved }: { state: FormState; saved?: numbe
   );
 }
 
-/** Everything a Contract records but its signed file. */
-function DetailFields({ state, saved }: { state: FormState; saved?: SavedContract }) {
+/**
+ * Everything a Contract records but its signed file. A Contract from a
+ * Selection starts from what the Selection says, and needs its first-year value
+ * (D-099).
+ */
+export function DetailFields({
+  state,
+  saved,
+  valueRequired,
+}: {
+  state: FormState;
+  saved?: Partial<SavedContract>;
+  valueRequired?: boolean;
+}) {
   const flagTicked = (name: string, value: boolean | undefined) =>
     state.values ? state.values[name] === "on" : value === true;
   return (
@@ -133,7 +146,7 @@ function DetailFields({ state, saved }: { state: FormState; saved?: SavedContrac
           defaultValue={typed(state, "endsOn", saved?.endsOn)}
         />
       </div>
-      <FirstYearValueField state={state} saved={saved?.firstYearValueCents} />
+      <FirstYearValueField state={state} saved={saved?.firstYearValueCents} required={valueRequired} />
       <ThirtyDayField state={state} saved={saved?.thirtyDayCancellation} />
       <fieldset className="mb-5">
         <legend className="font-semibold">Flags</legend>
@@ -157,7 +170,7 @@ function DetailFields({ state, saved }: { state: FormState; saved?: SavedContrac
   );
 }
 
-function SignedFileField({ label = "Signed contract", hint }: { label?: string; hint?: string }) {
+export function SignedFileField({ label = "Signed contract", hint }: { label?: string; hint?: string }) {
   return (
     <Field
       label={label}

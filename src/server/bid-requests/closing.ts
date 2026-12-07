@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { localDate } from "@/server/clock/calendar";
-import { CommandRefused, defineCommand } from "@/server/commands/command";
+import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
 import { isCalendarDate, optionalText, requiredText } from "@/server/commands/fields";
 import type { Tx } from "@/server/db/database";
 import type { BidListCause } from "@/server/db/schema.generated";
@@ -33,48 +33,67 @@ export const closeBidding = defineCommand<
   name: "bid_request.close_bidding",
   actors: ["manager"],
   associationId: (input) => input.associationId,
-  async execute({ tx, now, actor, associationId }, input) {
-    const request = await bidRequestOf(tx, this.name, input.bidRequestId);
-    if (request.state === "bidding_closed") throw new CommandRefused(this.name, "Bidding is already closed.");
+  async execute(context, input) {
+    const request = await bidRequestOf(context.tx, this.name, input.bidRequestId);
     if (request.state === "cancelled") throw new CommandRefused(this.name, "This Bid Request is Cancelled.");
+    if (request.state !== "open") throw new CommandRefused(this.name, "Bidding is already closed.");
 
-    const timeZone = await timeZoneOf(tx, associationId);
-    const closedOn = await closeDate(tx, this.name, input.bidRequestId, input.closedOn, {
-      today: localDate(now, timeZone),
-      openedOn: localDate(request.createdAt, timeZone),
-    });
-    const authorisingDirector = requiredText(this.name, "The authorising director", input.authorisingDirector);
-
-    const noResponse = await awaitingBecomeNoResponse(tx, input.bidRequestId);
-    await tx.updateTable("bidRequest").set({ state: "bidding_closed" }).where("id", "=", input.bidRequestId).execute();
-    await tx
-      .insertInto("biddingEvent")
-      .values({
-        id: randomUUID(),
-        associationId,
-        bidRequestId: input.bidRequestId,
-        occurredAt: now,
-        kind: "closed",
-        actorId: actor.id,
-        actorName: actor.name,
-        closedOn,
-        authorisingDirector,
-      })
-      .execute();
-    const bidList = await prepareBidListVersion(tx, {
-      associationId,
+    const closed = await recordClose(this.name, context, {
       bidRequestId: input.bidRequestId,
-      now,
-      closedOn,
-      cause: "bidding_closed",
+      openedAt: request.createdAt,
+      closedOn: input.closedOn,
+      authorisingDirector: input.authorisingDirector,
     });
-
     return {
-      output: { bidListVersion: bidList?.version ?? null },
-      audit: { bidRequestId: input.bidRequestId, closedOn, authorisingDirector, noResponse, bidList },
+      output: { bidListVersion: closed.bidList?.version ?? null },
+      audit: { bidRequestId: input.bidRequestId, ...closed },
     };
   },
 });
+
+/**
+ * Closes an Open Bid Request's bidding as of a date, authorised by a typed
+ * director: awaiting Candidates become no response, the state moves to Bidding
+ * closed, the close is recorded and the Bid List prepared. Closing bidding and
+ * recording a Selection from Open (D-045) both close this way.
+ */
+export async function recordClose(
+  command: string,
+  { tx, now, actor, associationId }: CommandContext,
+  input: { bidRequestId: string; openedAt: Date; closedOn: string; authorisingDirector: string },
+) {
+  const timeZone = await timeZoneOf(tx, associationId);
+  const closedOn = await closeDate(tx, command, input.bidRequestId, input.closedOn, {
+    today: localDate(now, timeZone),
+    openedOn: localDate(input.openedAt, timeZone),
+  });
+  const authorisingDirector = requiredText(command, "The authorising director", input.authorisingDirector);
+
+  const noResponse = await awaitingBecomeNoResponse(tx, input.bidRequestId);
+  await tx.updateTable("bidRequest").set({ state: "bidding_closed" }).where("id", "=", input.bidRequestId).execute();
+  await tx
+    .insertInto("biddingEvent")
+    .values({
+      id: randomUUID(),
+      associationId,
+      bidRequestId: input.bidRequestId,
+      occurredAt: now,
+      kind: "closed",
+      actorId: actor.id,
+      actorName: actor.name,
+      closedOn,
+      authorisingDirector,
+    })
+    .execute();
+  const bidList = await prepareBidListVersion(tx, {
+    associationId,
+    bidRequestId: input.bidRequestId,
+    now,
+    closedOn,
+    cause: "bidding_closed",
+  });
+  return { closedOn, authorisingDirector, noResponse, bidList };
+}
 
 export const reopenBidding = defineCommand<{ associationId: string; bidRequestId: string; reason: string }, void>({
   name: "bid_request.reopen_bidding",
@@ -84,6 +103,10 @@ export const reopenBidding = defineCommand<{ associationId: string; bidRequestId
     const request = await bidRequestOf(tx, this.name, input.bidRequestId);
     if (request.state === "open") throw new CommandRefused(this.name, "Bidding is already open.");
     if (request.state === "cancelled") throw new CommandRefused(this.name, "A Cancelled Bid Request can't be reopened.");
+    if (request.state === "contracted") throw new CommandRefused(this.name, "A Contracted Bid Request can't be reopened.");
+    if (request.state === "selected") {
+      throw new CommandRefused(this.name, "The Board's Selection is recorded. Undo it, with a reason, before reopening bidding.");
+    }
     const reason = requiredText(this.name, "The reason for reopening bidding", input.reason);
 
     await tx.updateTable("bidRequest").set({ state: "open" }).where("id", "=", input.bidRequestId).execute();
@@ -115,9 +138,12 @@ export const cancelBidRequest = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx, now, actor, associationId }, input) {
-    // Selected and Contracted join with the Selection; a Contracted one can't be cancelled.
+    // Any state before Contracted, which is terminal (D-042).
     const request = await bidRequestOf(tx, this.name, input.bidRequestId);
     if (request.state === "cancelled") throw new CommandRefused(this.name, "This Bid Request is already Cancelled.");
+    if (request.state === "contracted") {
+      throw new CommandRefused(this.name, "This Bid Request is Contracted: its Contract is signed, so it can't be cancelled.");
+    }
     const reason = requiredText(this.name, "The reason for cancelling", input.reason);
 
     // Cancelling an Open Bid Request closes bidding as of today.

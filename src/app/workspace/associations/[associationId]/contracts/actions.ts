@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 
 import { parseDollars } from "@/lib/money";
 import { rebidContract } from "@/server/bid-requests/commands";
+import { attachSignedContract } from "@/server/bid-requests/selection";
 import {
   correctContract,
   enterContract,
@@ -188,4 +189,33 @@ export async function rebidContractAction(
   }, typedValues(form));
   if (refused) return refused;
   redirect(`/associations/${associationId}/bid-requests/${bidRequestId}`);
+}
+
+/**
+ * Attaches the signed Contract to a Bid Request's Selection (D-047): the
+ * Contract is created and the Bid Request becomes Contracted. The page then
+ * shows it Contracted, with a link to the Contract.
+ */
+export async function attachSignedContractAction(
+  associationId: string,
+  bidRequestId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const value = firstYearValue(form);
+  if ("problem" in value) return { problem: value.problem, values: typedWithoutFiles(form) };
+  const refused = await attempt(
+    () =>
+      peopleServices().run(attachSignedContract, actor, {
+        associationId,
+        bidRequestId,
+        ...contractDetails(form, value.cents),
+        signedFile: { uploadId: text(form, "signedUploadId"), fileName: text(form, "signedUploadIdName") },
+      }),
+    typedWithoutFiles(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Signed Contract attached. This Bid Request is Contracted." };
 }

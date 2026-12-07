@@ -15,8 +15,8 @@ import { normaliseEmail } from "@/server/people/addresses";
 /**
  * Opening a Bid Request and gathering its Candidates (D-021, D-042, D-043, D-051,
  * D-110). Every command here refuses once a Bid Request is no longer Open;
- * closing, reopening and cancelling are in closing.ts, and Selection and the
- * Contract come later.
+ * closing, reopening and cancelling are in closing.ts, and the Selection and
+ * the signed Contract in selection.ts.
  *
  * Re-bidding a Contract (D-049, D-051) opens a new Bid Request linked to it,
  * with the scope and Scope Lines the Manager confirms, and the Contract's party
@@ -433,6 +433,10 @@ export function notOpenProblem(state: Exclude<BidRequestState, "open">): string 
   switch (state) {
     case "bidding_closed":
       return "Bidding on this Bid Request is closed. Reopen bidding, with a reason, to change it.";
+    case "selected":
+      return "The Board's Selection is recorded, so bidding is closed. Undo the Selection, with a reason, then reopen bidding to change it.";
+    case "contracted":
+      return "This Bid Request is Contracted, so nothing more can be added.";
     case "cancelled":
       return "This Bid Request is Cancelled.";
   }

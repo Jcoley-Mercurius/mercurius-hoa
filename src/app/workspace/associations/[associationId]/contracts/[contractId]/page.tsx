@@ -37,7 +37,7 @@ export default async function ContractPage({ params }: Props) {
   const { database, clock } = peopleServices();
   const detail = await getContract(database, associationId, contractId, clock.now());
   if (!detail) notFound();
-  const { contract, history, publications, rebids, disposal, today, timeZone } = detail;
+  const { contract, history, publications, rebids, fromBidRequest, disposal, today, timeZone } = detail;
   const fileHref = (fileId: string) => `/associations/${associationId}/files/${fileId}`;
 
   return (
@@ -51,6 +51,14 @@ export default async function ContractPage({ params }: Props) {
         {contract.party}: {contract.subject}
       </h1>
       <p className="mt-2 font-semibold">{STANDING[contract.standing]}.</p>
+      {fromBidRequest && (
+        <p className="mt-2">
+          Signed after the Board&apos;s Selection on{" "}
+          <Link href={`/associations/${associationId}/bid-requests/${fromBidRequest.bidRequestId}`} prefetch={false}>
+            {fromBidRequest.title}
+          </Link>
+        </p>
+      )}
       {contract.flaggedSections.map((section) => (
         <p key={section} className="mt-2 w-fit rounded-md bg-notice px-2 py-1 text-notice-foreground">
           Flagged: also listed under {sectionInfo(section).heading} ({sectionInfo(section).citation}).

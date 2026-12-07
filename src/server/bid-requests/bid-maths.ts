@@ -1,8 +1,10 @@
+import { FUTURE_MEETING_WARNING, NOT_CONSIDERED_WARNING } from "@/lib/bid-requests";
 import type { BidRequestState, PriceBasis } from "@/server/db/schema.generated";
 
 /**
  * Bid maths (D-052, D-043, D-108): the annual equivalent, the late flag and the
- * possible-duplicate flag. Pure, so the Bid form, the Workspace and later the
+ * possible-duplicate flag, and a Selection's future-meeting warning and close
+ * date (D-045, D-149). Pure, so the Bid form, the Workspace and later the
  * Bid Comparison all work them out the same way, when a page is read (D-131).
  */
 
@@ -58,4 +60,32 @@ export function possibleDuplicates(
  */
 export function biddingPastDue(state: BidRequestState, bidDueOn: string, today: string): boolean {
   return state === "open" && today > bidDueOn;
+}
+
+/**
+ * A Selection whose meeting is after today is recorded with a warning and never
+ * refused (D-149). Both dates are on the Association's calendar, so a meeting
+ * today is not in the future.
+ */
+export function futureMeetingWarning(meetingOn: string, today: string): string | null {
+  return meetingOn > today ? FUTURE_MEETING_WARNING : null;
+}
+
+/**
+ * Everything a Selection is recorded with a warning for, none of it a refusal:
+ * a meeting after today (D-149), and a Candidate marked Not considered, whose
+ * Bid is in neither the Bid Comparison nor the Bid List (D-110).
+ */
+export function selectionWarnings(meetingOn: string, today: string, notConsidered: boolean): string[] {
+  const future = futureMeetingWarning(meetingOn, today);
+  return [...(future ? [future] : []), ...(notConsidered ? [NOT_CONSIDERED_WARNING] : [])];
+}
+
+/**
+ * Recording a Selection on an Open Bid Request closes bidding as of the meeting
+ * date (D-045). A close can't be after today, so for a meeting still to come
+ * bidding closes as of today.
+ */
+export function selectionCloseDate(meetingOn: string, today: string): string {
+  return meetingOn > today ? today : meetingOn;
 }
