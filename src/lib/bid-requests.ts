@@ -30,6 +30,14 @@ export const BID_REQUEST_STATE_NAMES: Record<BidRequestState, string> = {
  */
 export const FUTURE_MEETING_WARNING = "This meeting is in the future";
 
+/**
+ * Recorded with a Selection of a Candidate marked Not considered (D-110). It
+ * never stops the Selection, but that Bid is in neither the Bid Comparison the
+ * Board saw nor the Bid List owners see.
+ */
+export const NOT_CONSIDERED_WARNING =
+  "This Candidate was marked Not considered, so its Bid isn't in the Bid Comparison or the Bid List";
+
 /** Every Candidate shows where it came from (D-021). */
 export const CANDIDATE_SOURCE_NAMES: Record<CandidateSource, string> = {
   manager: "Added by the Manager",

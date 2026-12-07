@@ -441,9 +441,9 @@ export async function recordSelectionAction(
     return { problem: "Enter the first-year Contract value in dollars, such as 58,800.", values };
   }
   const meeting = text(form, "meeting");
-  let warning: string | null = null;
+  let warnings: string[] = [];
   const refused = await attempt(async () => {
-    ({ warning } = await peopleServices().run(recordSelection, actor, {
+    ({ warnings } = await peopleServices().run(recordSelection, actor, {
       associationId,
       bidRequestId,
       candidateId: text(form, "candidateId"),
@@ -455,7 +455,13 @@ export async function recordSelectionAction(
   }, values);
   if (refused) return refused;
   refresh();
-  return { problem: null, saved: warning ? `Selection recorded, with the warning: ${warning}.` : "Selection recorded." };
+  return {
+    problem: null,
+    saved:
+      warnings.length > 0
+        ? `Selection recorded, with ${warnings.length === 1 ? "the warning" : "the warnings"}: ${warnings.join(". ")}.`
+        : "Selection recorded.",
+  };
 }
 
 export async function undoSelectionAction(

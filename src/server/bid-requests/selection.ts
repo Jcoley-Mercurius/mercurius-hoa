@@ -8,13 +8,13 @@ import type { DocumentUpload } from "@/server/association-documents/commands";
 import type { Tx } from "@/server/db/database";
 import type { MeetingKind, PriceBasis } from "@/server/db/schema.generated";
 import { formatDollars } from "@/lib/money";
-import { futureMeetingWarning, selectionCloseDate } from "./bid-maths";
+import { selectionCloseDate, selectionWarnings } from "./bid-maths";
 import { recordClose } from "./closing";
 import { bidRequestOf } from "./commands";
 
 /**
  * The Board's Selection and the signed Contract (D-012, D-045, D-047, D-082,
- * D-149): the end of part (C) of D-005.
+ * D-149, D-171 to D-174): the end of part (C) of D-005.
  *
  * - The Manager records the Selection: a Candidate with a Bid, the meeting date
  *   and the first-year Contract value, kept apart from the Bid because the
@@ -23,7 +23,8 @@ import { bidRequestOf } from "./commands";
  *   linked Notice's date follows its current version. The app never tallies
  *   votes or asks why the lowest Bid was not chosen.
  * - A meeting after today is recorded with the warning "This meeting is in the
- *   future" and never refused (D-149).
+ *   future" and never refused (D-149). So is a Candidate marked Not considered,
+ *   whose Bid is in neither the Bid Comparison nor the Bid List (D-110).
  * - Bidding must be closed. Recording one on an Open Bid Request closes bidding
  *   in the same step when the Manager says so, as of the meeting date (or today,
  *   for a meeting still to come), with the director authorising the close.
@@ -59,7 +60,7 @@ export interface SelectionInput {
 
 export const recordSelection = defineCommand<
   SelectionInput,
-  { selectionId: string; warning: string | null; closedOn: string | null }
+  { selectionId: string; warnings: string[]; closedOn: string | null }
 >({
   name: "bid_request.record_selection",
   actors: ["manager"],
@@ -84,7 +85,7 @@ export const recordSelection = defineCommand<
       throw new CommandRefused(this.name, "The first-year Contract value is required: an amount above $0, such as 58,800.");
     }
     const today = localDate(now, await timeZoneOf(tx, associationId));
-    const warning = futureMeetingWarning(meeting.meetingOn, today);
+    const warnings = selectionWarnings(meeting.meetingOn, today, candidate.notConsideredAt !== null);
 
     let closed: Awaited<ReturnType<typeof recordClose>> | null = null;
     if (request.state === "open") {
@@ -115,7 +116,7 @@ export const recordSelection = defineCommand<
         meetingOn: meeting.meetingOn,
         noticeId: meeting.noticeId,
         firstYearValueCents: value,
-        warning,
+        warnings,
         recordedById: actor.id,
         recordedByName: actor.name,
       })
@@ -123,7 +124,7 @@ export const recordSelection = defineCommand<
     await tx.updateTable("bidRequest").set({ state: "selected" }).where("id", "=", input.bidRequestId).execute();
 
     return {
-      output: { selectionId, warning, closedOn: closed?.closedOn ?? null },
+      output: { selectionId, warnings, closedOn: closed?.closedOn ?? null },
       audit: {
         bidRequestId: input.bidRequestId,
         selectionId,
@@ -134,7 +135,7 @@ export const recordSelection = defineCommand<
         noticeId: meeting.noticeId ?? undefined,
         noticeVersion: meeting.noticeVersion ?? undefined,
         firstYearValueCents: value,
-        warning: warning ?? undefined,
+        warnings: warnings.length > 0 ? warnings : undefined,
         closedBidding: closed ?? undefined,
       },
     };
@@ -146,7 +147,7 @@ async function chosenCandidate(tx: Tx, command: string, bidRequestId: string, ca
   const candidate = isId(candidateId)
     ? await tx
         .selectFrom("candidate")
-        .select(["id", "businessName"])
+        .select(["id", "businessName", "notConsideredAt"])
         .where("id", "=", candidateId)
         .where("bidRequestId", "=", bidRequestId)
         .executeTakeFirst()
@@ -343,8 +344,8 @@ export interface SelectionView {
   /** The meeting's Notice, as it now stands (D-082). */
   notice: { noticeId: string; version: number; withdrawn: boolean } | null;
   firstYearValueCents: number;
-  /** "This meeting is in the future", when it was at recording (D-149). */
-  warning: string | null;
+  /** What it was recorded with a warning for: a future meeting (D-149), a Candidate marked Not considered (D-110). */
+  warnings: string[];
   undone: { at: Date; by: string; reason: string } | null;
   contract: { contractId: string; party: string; subject: string } | null;
 }
@@ -369,7 +370,7 @@ export async function selectionsOf(tx: Tx, associationId: string, bidRequestId: 
       "selection.meetingOn",
       "selection.noticeId",
       "selection.firstYearValueCents",
-      "selection.warning",
+      "selection.warnings",
       "selectionUndo.undoneAt",
       "selectionUndo.undoneByName",
       "selectionUndo.reason",
@@ -443,7 +444,7 @@ export async function selectionsOf(tx: Tx, associationId: string, bidRequestId: 
           ? { noticeId: row.noticeId, version: notice.version, withdrawn: withdrawn.has(row.noticeId) }
           : null,
       firstYearValueCents: Number(row.firstYearValueCents),
-      warning: row.warning,
+      warnings: row.warnings,
       undone:
         row.undoneAt && row.undoneByName && row.reason
           ? { at: row.undoneAt, by: row.undoneByName, reason: row.reason }

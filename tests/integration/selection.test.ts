@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, it } from "vitest";
 
-import { FUTURE_MEETING_WARNING } from "@/lib/bid-requests";
+import { FUTURE_MEETING_WARNING, NOT_CONSIDERED_WARNING } from "@/lib/bid-requests";
 import { editAssociationRecord, launchSite } from "@/server/associations/commands";
 import { listAuditEntries } from "@/server/associations/queries";
 import { recordBid } from "@/server/bid-requests/bids";
 import { cancelBidRequest, closeBidding, reopenBidding } from "@/server/bid-requests/closing";
-import { addCandidate, openBidRequest, setCandidateOutcome } from "@/server/bid-requests/commands";
+import { addCandidate, markNotConsidered, openBidRequest, setCandidateOutcome } from "@/server/bid-requests/commands";
 import { getBidRequest } from "@/server/bid-requests/queries";
 import { attachSignedContract, recordSelection, undoSelection } from "@/server/bid-requests/selection";
 import { FakeClock } from "@/server/clock/clock";
@@ -178,7 +178,7 @@ describe("recording the Selection", { timeout: 30_000 }, () => {
 
   it("records the Vendor, its Bid, the meeting and the first-year value, never a vote", async () => {
     const { associationId, manager, bidRequestId, ids } = await landscape();
-    const { warning, closedOn } = await run(recordSelection, manager, {
+    const { warnings, closedOn } = await run(recordSelection, manager, {
       associationId,
       bidRequestId,
       candidateId: ids.caloosa,
@@ -186,7 +186,7 @@ describe("recording the Selection", { timeout: 30_000 }, () => {
       // Negotiated below the Bid.
       firstYearValueCents: 60_000_00,
     });
-    expect({ warning, closedOn }).toEqual({ warning: null, closedOn: null });
+    expect({ warnings, closedOn }).toEqual({ warnings: [], closedOn: null });
 
     const request = await detail(associationId, bidRequestId);
     expect(request.state).toBe("selected");
@@ -198,7 +198,7 @@ describe("recording the Selection", { timeout: 30_000 }, () => {
         meetingOn: "2026-12-03",
         notice: null,
         firstYearValueCents: 60_000_00,
-        warning: null,
+        warnings: [],
         undone: null,
         contract: null,
       }),
@@ -233,21 +233,46 @@ describe("recording the Selection", { timeout: 30_000 }, () => {
 
   it("succeeds for a meeting in the future, with the warning recorded (D-149)", async () => {
     const { associationId, manager, bidRequestId, ids } = await landscape();
-    const { warning } = await run(recordSelection, manager, {
+    const { warnings } = await run(recordSelection, manager, {
       associationId,
       bidRequestId,
       candidateId: ids.gulfline,
       meetingOn: "2026-12-14",
       firstYearValueCents: 58_800_00,
     });
-    expect(warning).toBe(FUTURE_MEETING_WARNING);
+    expect(warnings).toEqual([FUTURE_MEETING_WARNING]);
     expect(FUTURE_MEETING_WARNING).toBe("This meeting is in the future");
 
     const request = await detail(associationId, bidRequestId);
     expect(request.state).toBe("selected");
-    expect(request.selections[0]).toMatchObject({ meetingOn: "2026-12-14", warning: FUTURE_MEETING_WARNING });
+    expect(request.selections[0]).toMatchObject({ meetingOn: "2026-12-14", warnings: [FUTURE_MEETING_WARNING] });
     const [entry] = (await listAuditEntries(database, associationId)).filter((e) => e.command === "bid_request.record_selection");
-    expect(entry?.detail).toMatchObject({ warning: FUTURE_MEETING_WARNING });
+    expect(entry?.detail).toMatchObject({ warnings: [FUTURE_MEETING_WARNING] });
+  });
+
+  it("succeeds for a Candidate marked Not considered, with the warning recorded (D-110)", async () => {
+    const { associationId, manager, bidRequestId, ids } = await landscape({ open: true });
+    await run(markNotConsidered, manager, {
+      associationId,
+      bidRequestId,
+      candidateId: ids.caloosa,
+      reason: "Its Bid left out the irrigation lines.",
+    });
+    const { warnings } = await run(recordSelection, manager, {
+      associationId,
+      bidRequestId,
+      candidateId: ids.caloosa,
+      meetingOn: "2026-12-03",
+      firstYearValueCents: 61_500_00,
+      closeBidding: { authorisingDirector: "Ruth Alvarez" },
+    });
+    expect(warnings).toEqual([NOT_CONSIDERED_WARNING]);
+
+    const request = await detail(associationId, bidRequestId);
+    expect(request.state).toBe("selected");
+    expect(request.selections[0]).toMatchObject({ vendor: "Caloosa Landscape Co.", warnings: [NOT_CONSIDERED_WARNING] });
+    const [entry] = (await listAuditEntries(database, associationId)).filter((e) => e.command === "bid_request.record_selection");
+    expect(entry?.detail).toMatchObject({ warnings: [NOT_CONSIDERED_WARNING] });
   });
 
   it("can't be recorded twice, or on a Cancelled Bid Request", async () => {
@@ -301,7 +326,7 @@ describe("the meeting picker (D-082)", { timeout: 30_000 }, () => {
       ),
     ).toBe("Choose a Board Meeting whose Notice carries this Bid Request, or type the meeting date.");
 
-    const { warning } = await run(recordSelection, manager, {
+    const { warnings } = await run(recordSelection, manager, {
       associationId,
       bidRequestId,
       candidateId: ids.gulfline,
@@ -310,7 +335,7 @@ describe("the meeting picker (D-082)", { timeout: 30_000 }, () => {
       meetingOn: "2026-12-01",
       firstYearValueCents: 58_800_00,
     });
-    expect(warning).toBe(FUTURE_MEETING_WARNING);
+    expect(warnings).toEqual([FUTURE_MEETING_WARNING]);
     expect((await detail(associationId, bidRequestId)).selections[0]).toMatchObject({
       meetingOn: "2026-12-14",
       notice: { noticeId: next, version: 1, withdrawn: false },
@@ -389,7 +414,7 @@ describe("recording the Selection while bidding is Open (D-045)", { timeout: 30_
 
   it("closes bidding as of today for a meeting still to come", async () => {
     const { associationId, manager, bidRequestId, ids } = await landscape({ open: true });
-    const { closedOn, warning } = await run(recordSelection, manager, {
+    const { closedOn, warnings } = await run(recordSelection, manager, {
       associationId,
       bidRequestId,
       candidateId: ids.gulfline,
@@ -397,7 +422,7 @@ describe("recording the Selection while bidding is Open (D-045)", { timeout: 30_
       firstYearValueCents: 58_800_00,
       closeBidding: { authorisingDirector: "Ruth Alvarez" },
     });
-    expect({ closedOn, warning }).toEqual({ closedOn: TODAY, warning: FUTURE_MEETING_WARNING });
+    expect({ closedOn, warnings }).toEqual({ closedOn: TODAY, warnings: [FUTURE_MEETING_WARNING] });
     expect((await detail(associationId, bidRequestId)).closedOn).toBe(TODAY);
   });
 });

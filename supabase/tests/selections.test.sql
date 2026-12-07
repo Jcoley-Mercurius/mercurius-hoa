@@ -8,7 +8,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(19);
+select plan(20);
 
 insert into public.association (id, created_at, subdomain, demo, legal_name, county, time_zone) values
   ('00000000-0000-4000-8000-0000000005ae', now(), 'pgtap-select-a', false, 'Alpha HOA', 'Lee', 'America/New_York'),
@@ -77,15 +77,25 @@ select throws_ok(
   '23514', null,
   'a Selection''s first-year value is above zero'
 );
+select throws_ok(
+  $$ insert into public.selection (
+       id, association_id, bid_request_id, recorded_at, candidate_id, bid_version_id, meeting_on,
+       first_year_value_cents, warnings, recorded_by_id, recorded_by_name)
+     values (gen_random_uuid(), '00000000-0000-4000-8000-0000000005ae', '00000000-0000-4000-8000-00000005ab01', now(),
+             '00000000-0000-4000-8000-00000005ac01', '00000000-0000-4000-8000-00000005ad01', '2026-12-03',
+             5880000, '{""}', gen_random_uuid(), 'Dana Whitfield') $$,
+  '23514', null,
+  'a Selection''s warnings are never blank'
+);
 select lives_ok(
   $$ insert into public.selection (
        id, association_id, bid_request_id, recorded_at, candidate_id, bid_version_id, meeting_on,
-       first_year_value_cents, warning, recorded_by_id, recorded_by_name)
+       first_year_value_cents, warnings, recorded_by_id, recorded_by_name)
      values ('00000000-0000-4000-8000-00000005a501', '00000000-0000-4000-8000-0000000005ae',
              '00000000-0000-4000-8000-00000005ab01', now(), '00000000-0000-4000-8000-00000005ac01',
-             '00000000-0000-4000-8000-00000005ad01', '2026-12-14', 5880000, 'This meeting is in the future',
+             '00000000-0000-4000-8000-00000005ad01', '2026-12-14', 5880000, '{"This meeting is in the future"}',
              gen_random_uuid(), 'Dana Whitfield') $$,
-  'a Selection is recorded with its Bid, meeting date, value and warning'
+  'a Selection is recorded with its Bid, meeting date, value and warnings'
 );
 select throws_ok(
   $$ insert into public.selection (

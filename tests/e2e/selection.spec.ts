@@ -59,8 +59,8 @@ test("a Manager records the Selection with the future-meeting warning, undoes it
   const candidates = record.getByRole("group", { name: "Candidate the Board selected" });
   await expect(candidates.getByRole("radio")).toHaveCount(2);
   await candidates.getByLabel("Caloosa Turf & Tree Co.: $61,500 per year").check();
-  await expect(record.getByLabel("Meeting date")).toBeVisible();
-  await record.getByLabel("Meeting date").fill(day(7));
+  await expect(record.getByLabel("Meeting date", { exact: true })).toBeVisible();
+  await record.getByLabel("Meeting date", { exact: true }).fill(day(7));
   await record.getByLabel("First-year Contract value").fill("60,000");
   await expectAxeClean(page);
   await record.getByRole("button", { name: "Record the Selection" }).click();
@@ -94,7 +94,7 @@ test("a Manager records the Selection with the future-meeting warning, undoes it
   // ---- Recorded again, then the signed Contract attached (D-047) ----
   const again = selection.getByRole("form", { name: "Record the Selection" });
   await again.getByRole("group", { name: "Candidate the Board selected" }).getByLabel("Caloosa Turf & Tree Co.: $61,500 per year").check();
-  await again.getByLabel("Meeting date").fill(day(7));
+  await again.getByLabel("Meeting date", { exact: true }).fill(day(7));
   await again.getByLabel("First-year Contract value").fill("61,500");
   await again.getByRole("button", { name: "Record the Selection" }).click();
 

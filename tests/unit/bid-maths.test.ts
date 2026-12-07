@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   annualEquivalentCents,
   futureMeetingWarning,
+  selectionWarnings,
   isLate,
   possibleDuplicates,
   selectionCloseDate,
@@ -108,6 +109,19 @@ describe("futureMeetingWarning", () => {
     ["a meeting next year: warned", "2027-01-04", "This meeting is in the future"],
   ])("%s", (_case, meetingOn, warning) => {
     expect(futureMeetingWarning(meetingOn, "2026-12-07")).toBe(warning);
+  });
+});
+
+describe("selectionWarnings", () => {
+  const future = "This meeting is in the future";
+  const notConsidered = "This Candidate was marked Not considered, so its Bid isn't in the Bid Comparison or the Bid List";
+  it.each([
+    ["a past meeting, a considered Candidate: none", "2026-12-01", false, []],
+    ["a future meeting: warned of it", "2026-12-14", false, [future]],
+    ["a Candidate marked Not considered: warned of it", "2026-12-01", true, [notConsidered]],
+    ["both: warned of each", "2026-12-14", true, [future, notConsidered]],
+  ])("%s", (_case, meetingOn, marked, warnings) => {
+    expect(selectionWarnings(meetingOn, "2026-12-07", marked)).toEqual(warnings);
   });
 });
 

@@ -319,7 +319,7 @@ function HistoryEntry({ event, timeZone }: { event: BiddingEventView; timeZone: 
 /**
  * The Board's Selection and the signed Contract (D-045, D-047, D-082, D-149):
  * the form to record it once bidding is closed (or, from Open, closing bidding
- * in the same step); the Selection standing, with its warning, the form to
+ * in the same step); the Selection standing, with its warnings, the form to
  * attach the signed Contract and the form to undo it; and every Selection
  * recorded, undone ones included.
  */
@@ -458,9 +458,11 @@ function SelectionSummary({
 }) {
   return (
     <>
-      {selection.warning && (
-        <p className="mb-4 max-w-prose rounded-md bg-notice p-4 font-semibold text-notice-foreground">{selection.warning}.</p>
-      )}
+      {selection.warnings.map((warning) => (
+        <p key={warning} className="mb-4 max-w-prose rounded-md bg-notice p-4 font-semibold text-notice-foreground">
+          {warning}.
+        </p>
+      ))}
       <dl className="grid max-w-3xl grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-[14rem_1fr]">
         <dt className="font-semibold">Selected</dt>
         <dd>{selection.vendor}</dd>

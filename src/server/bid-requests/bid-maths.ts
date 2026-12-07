@@ -1,4 +1,4 @@
-import { FUTURE_MEETING_WARNING } from "@/lib/bid-requests";
+import { FUTURE_MEETING_WARNING, NOT_CONSIDERED_WARNING } from "@/lib/bid-requests";
 import type { BidRequestState, PriceBasis } from "@/server/db/schema.generated";
 
 /**
@@ -69,6 +69,16 @@ export function biddingPastDue(state: BidRequestState, bidDueOn: string, today: 
  */
 export function futureMeetingWarning(meetingOn: string, today: string): string | null {
   return meetingOn > today ? FUTURE_MEETING_WARNING : null;
+}
+
+/**
+ * Everything a Selection is recorded with a warning for, none of it a refusal:
+ * a meeting after today (D-149), and a Candidate marked Not considered, whose
+ * Bid is in neither the Bid Comparison nor the Bid List (D-110).
+ */
+export function selectionWarnings(meetingOn: string, today: string, notConsidered: boolean): string[] {
+  const future = futureMeetingWarning(meetingOn, today);
+  return [...(future ? [future] : []), ...(notConsidered ? [NOT_CONSIDERED_WARNING] : [])];
 }
 
 /**

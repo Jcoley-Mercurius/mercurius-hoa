@@ -4,8 +4,8 @@
 --   meeting date (from the meeting's Notice, or typed) and the first-year
 --   Contract value, kept apart from the Bid because the Board may negotiate.
 --   The app never tallies votes; the minutes are the record of the vote.
--- * A Selection for a meeting in the future is recorded with its warning and
---   never refused (D-149).
+-- * A Selection for a meeting in the future, or of a Candidate marked Not
+--   considered, is recorded with its warning and never refused (D-149).
 -- * A Selection is insert-only (D-122). Undoing a failed one, with a reason, is
 --   its own insert-only record: the Selection stays in the history and the Bid
 --   Request goes back to Bidding closed. At most one Selection stands at a time.
@@ -47,8 +47,11 @@ create table public.selection (
   notice_id uuid,
   -- The first-year Contract value (D-032), separate from the Bid (D-045).
   first_year_value_cents bigint not null check (first_year_value_cents > 0),
-  -- "This meeting is in the future", when it was (D-149). Recorded, never a refusal.
-  warning text check (btrim(warning) <> ''),
+  -- What the Manager was warned of when recording it, never a refusal: "This
+  -- meeting is in the future" (D-149), and a Candidate marked Not considered
+  -- (D-110), whose Bid is in neither the Bid Comparison nor the Bid List.
+  warnings text[] not null default '{}'
+    check (array_position(warnings, null) is null and array_position(warnings, '') is null),
 
   -- The Manager who recorded it, named as in the audit log.
   recorded_by_id uuid not null,

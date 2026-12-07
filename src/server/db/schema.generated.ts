@@ -855,7 +855,7 @@ export interface Selection {
   recordedById: string;
   recordedByName: string;
   sequence: Generated<Int8>;
-  warning: string | null;
+  warnings: Generated<string[]>;
 }
 
 export interface SelectionUndo {

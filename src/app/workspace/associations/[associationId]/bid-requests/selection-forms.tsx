@@ -60,7 +60,7 @@ export function RecordSelectionForm({
       <div key={state.round}>
         <RadioGroupField
           legend="Candidate the Board selected"
-          hint="Only a Candidate with a Bid can be selected. It need not be the lowest Bid."
+          hint="Only a Candidate with a Bid can be selected. It need not be the lowest Bid. Choosing one marked Not considered is recorded with a warning."
           name="candidateId"
           options={candidates.map((candidate) => ({ value: candidate.id, label: candidate.label }))}
           defaultValue={typed(state, "candidateId", null)}
