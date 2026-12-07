@@ -88,20 +88,9 @@ export function StaffEnrolPasswordForm() {
 // Setting up an Association
 // ---------------------------------------------------------------------------
 
-function FieldProblem({ id, message }: { id: string; message: string | undefined }) {
-  if (!message) return null;
-  return (
-    <p id={id} className="-mt-3 mb-5 font-semibold text-problem">
-      {message}
-    </p>
-  );
-}
-
 export function CreateAssociationForm({ counties }: { counties: readonly string[] }) {
   const [state, action] = useActionState(createAssociationAction, EMPTY);
   const problems = state.fieldProblems ?? {};
-  const invalid = (name: string) =>
-    problems[name] ? { "aria-invalid": true as const, "aria-errormessage": `${name}-problem` } : {};
   return (
     <form action={action} noValidate>
       <FormProblem message={state.problem} />
@@ -112,18 +101,16 @@ export function CreateAssociationForm({ counties }: { counties: readonly string[
         autoComplete="off"
         defaultValue={state.values?.legalName}
         required
-        {...invalid("legalName")}
+        problem={problems.legalName}
       />
-      <FieldProblem id="legalName-problem" message={problems.legalName} />
       <SelectField
         label="County"
         name="county"
         defaultValue={state.values?.county ?? ""}
         required
         options={[{ value: "", label: "Choose a county" }, ...counties.map((county) => ({ value: county, label: county }))]}
-        {...invalid("county")}
+        problem={problems.county}
       />
-      <FieldProblem id="county-problem" message={problems.county} />
       <Field
         label="Mercurius subdomain"
         hint="The Public Site's address: the subdomain followed by the Mercurius HOA domain. Lower-case letters, digits and hyphens."
@@ -133,9 +120,8 @@ export function CreateAssociationForm({ counties }: { counties: readonly string[
         spellCheck={false}
         defaultValue={state.values?.subdomain}
         required
-        {...invalid("subdomain")}
+        problem={problems.subdomain}
       />
-      <FieldProblem id="subdomain-problem" message={problems.subdomain} />
       <Field
         label="First Manager's e-mail address"
         hint="They are e-mailed an invitation that lasts 7 days. A Mercurius address can't manage a real Association."
@@ -145,9 +131,8 @@ export function CreateAssociationForm({ counties }: { counties: readonly string[
         spellCheck={false}
         defaultValue={state.values?.managerEmail}
         required
-        {...invalid("managerEmail")}
+        problem={problems.managerEmail}
       />
-      <FieldProblem id="managerEmail-problem" message={problems.managerEmail} />
       <SubmitButton>Set up the Association and invite the Manager</SubmitButton>
     </form>
   );

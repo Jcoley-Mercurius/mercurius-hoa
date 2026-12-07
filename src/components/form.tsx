@@ -29,12 +29,33 @@ export function FormProblem({ message }: { message: string | null | undefined })
   );
 }
 
+/** What's wrong with one field, shown under its label and tied to it. */
+function FieldProblemText({ id, problem }: { id: string; problem: string | undefined }) {
+  if (!problem) return null;
+  return (
+    <p id={id} className="mt-1 max-w-prose font-semibold text-problem">
+      {problem}
+    </p>
+  );
+}
+
+/** The ids a control is described by: its hint, then its problem. */
+function describedBy(id: string, hint: React.ReactNode, problem: string | undefined): string | undefined {
+  return [hint ? `${id}-hint` : null, problem ? `${id}-problem` : null].filter(Boolean).join(" ") || undefined;
+}
+
 export function Field({
   label,
   hint,
+  problem,
   className,
   ...input
-}: React.InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: React.ReactNode }) {
+}: React.InputHTMLAttributes<HTMLInputElement> & {
+  label: string;
+  hint?: React.ReactNode;
+  /** What's wrong with this field; marks it invalid and is read with it. */
+  problem?: string;
+}) {
   const id = useId();
   const hintId = `${id}-hint`;
   return (
@@ -47,9 +68,11 @@ export function Field({
           {hint}
         </p>
       )}
+      <FieldProblemText id={`${id}-problem`} problem={problem} />
       <input
         id={id}
-        aria-describedby={hint ? hintId : undefined}
+        aria-describedby={describedBy(id, hint, problem)}
+        aria-invalid={problem ? true : undefined}
         className="mt-2 block w-full max-w-md rounded-md border-2 border-foreground/60 bg-white px-3 py-2 text-lg"
         {...input}
       />
@@ -99,11 +122,13 @@ const CONTROL = "mt-2 block w-full max-w-md rounded-md border-2 border-foregroun
 function Labelled({
   label,
   hint,
+  problem,
   className,
   children,
 }: {
   label: string;
   hint?: React.ReactNode;
+  problem?: string;
   className?: string;
   children: (ids: { id: string; describedBy: string | undefined }) => React.ReactNode;
 }) {
@@ -119,7 +144,8 @@ function Labelled({
           {hint}
         </p>
       )}
-      {children({ id, describedBy: hint ? hintId : undefined })}
+      <FieldProblemText id={`${id}-problem`} problem={problem} />
+      {children({ id, describedBy: describedBy(id, hint, problem) })}
     </div>
   );
 }
@@ -142,18 +168,27 @@ export function TextAreaField({
 export function SelectField({
   label,
   hint,
+  problem,
   className,
   options,
   ...select
 }: React.ComponentProps<"select"> & {
   label: string;
   hint?: React.ReactNode;
+  /** What's wrong with this field; marks it invalid and is read with it. */
+  problem?: string;
   options: readonly { value: string; label: string }[];
 }) {
   return (
-    <Labelled label={label} hint={hint} className={className}>
+    <Labelled label={label} hint={hint} problem={problem} className={className}>
       {({ id, describedBy }) => (
-        <select id={id} aria-describedby={describedBy} className={CONTROL} {...select}>
+        <select
+          id={id}
+          aria-describedby={describedBy}
+          aria-invalid={problem ? true : undefined}
+          className={CONTROL}
+          {...select}
+        >
           {options.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
