@@ -19,8 +19,9 @@
     "test:e2e": "playwright test",
     "db:start": "supabase start",
     "db:reset": "supabase db reset --local",
-    "db:types": "kysely-codegen --dialect postgres --camel-case --date-parser string --include-pattern \"{public,people}.*\" --url postgresql://postgres:postgres@127.0.0.1:54422/postgres --out-file src/server/db/schema.generated.ts",
+    "db:types": "kysely-codegen --dialect postgres --camel-case --date-parser string --include-pattern \"{public,people,staff,staff_console}.*\" --url postgresql://postgres:postgres@127.0.0.1:54422/postgres --out-file src/server/db/schema.generated.ts",
     "seed": "tsx scripts/seed.ts",
+    "staff:add": "tsx scripts/add-staff-member.ts",
     "check": "npm run lint && npm run typecheck && npm run test && npm run test:db && npm run build && npm run test:e2e"
   },
   "dependencies": {

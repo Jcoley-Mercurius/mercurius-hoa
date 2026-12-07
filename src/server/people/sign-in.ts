@@ -4,24 +4,30 @@ import QRCode from "qrcode";
 
 import type { Database } from "@/server/db/database";
 import { normaliseEmail } from "./addresses";
-import type { PeopleAuth } from "./auth";
-import { MIN_PASSWORD_LENGTH } from "./invitations";
+import type { LoginAuth } from "@/server/logins/login-auth";
+import { MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
 import { describeWait, type Throttle, type ThrottledAction } from "./throttle";
 
 /**
- * Signing in to the Workspace with a password and a required second factor
- * (D-126, D-164), and resetting a password. Every step that checks a secret goes
- * through the throttle first: failures slow the next attempt from the same
- * place, and nothing ever locks a login.
+ * Signing in with a password and a required second factor (D-126, D-164), and
+ * resetting a password. Every step that checks a secret goes through the
+ * throttle first: failures slow the next attempt from the same place, and
+ * nothing ever locks a login.
  *
- * Each function takes the request's headers (with its cookies) and returns the
- * Set-Cookie headers Better Auth produced. In a server action the nextCookies
- * plugin has already written those; tests carry them forward themselves.
+ * The steps work for either login instance: People (the Workspace and the Owner
+ * Area) and Staff (the Staff Console). Each function takes the request's headers
+ * (with its cookies) and returns the Set-Cookie headers Better Auth produced. In
+ * a server action the nextCookies plugin has already written those; tests carry
+ * them forward themselves.
  */
 
-export interface PeopleServices {
-  auth: PeopleAuth;
+/** One login instance and its throttle. */
+export interface LoginServices {
+  auth: LoginAuth;
   throttle: Throttle;
+}
+
+export interface PeopleServices extends LoginServices {
   database: Database;
 }
 
@@ -42,7 +48,7 @@ type Outcome<T> = (T & { cookies: Headers }) | Refusal;
 const WRONG_PASSWORD = "That e-mail address and password don't match a login.";
 
 async function throttled<T>(
-  { throttle }: PeopleServices,
+  { throttle }: LoginServices,
   action: ThrottledAction,
   source: string,
   attempt: () => Promise<{ ok: true; value: T } | { ok: false; refusal: Refusal; counts: boolean }>,
@@ -84,11 +90,24 @@ export async function signIn(
   request: Request,
   input: { email: string; password: string },
 ): Promise<SignInResult> {
+  return signInWithPassword(services, request, input, (email) => signInDisabled(services.database, email));
+}
+
+/**
+ * Signs in to either login instance. `refused` names addresses that may never
+ * sign in there, which are answered exactly as a wrong password is.
+ */
+export async function signInWithPassword(
+  services: LoginServices,
+  request: Request,
+  input: { email: string; password: string },
+  refused: (email: string) => Promise<boolean>,
+): Promise<SignInResult> {
   const email = normaliseEmail(input.email);
   if (!email || !input.password) return { kind: "refused", message: "Enter your e-mail address and password." };
 
   return throttled(services, "sign_in", request.source, async () => {
-    if (await signInDisabled(services.database, email)) {
+    if (await refused(email)) {
       return { ok: false, refusal: { kind: "refused", message: WRONG_PASSWORD }, counts: true };
     }
     try {
@@ -136,7 +155,7 @@ export function readCode(raw: string): { kind: "totp" | "backup"; code: string }
 export type SecondFactorResult = Outcome<{ kind: "signed-in" }>;
 
 export async function verifySecondFactor(
-  services: PeopleServices,
+  services: LoginServices,
   request: Request,
   input: { code: string },
 ): Promise<SecondFactorResult> {
@@ -192,7 +211,7 @@ export interface Enrolment {
 
 /** Starts enrolment for the signed-in person. Their password confirms it is them. */
 export async function beginEnrolment(
-  services: PeopleServices,
+  services: LoginServices,
   request: Request,
   input: { password: string },
 ): Promise<Outcome<{ kind: "enrolling"; enrolment: Enrolment }>> {
@@ -229,7 +248,7 @@ async function describeEnrolment(totpUri: string, backupCodes: string[]): Promis
 
 /** Confirms enrolment with a first code from the authenticator app. */
 export async function completeEnrolment(
-  services: PeopleServices,
+  services: LoginServices,
   request: Request,
   input: { code: string },
 ): Promise<Outcome<{ kind: "enrolled" }>> {
@@ -270,7 +289,7 @@ export interface SignedInPerson {
   twoFactorEnabled: boolean;
 }
 
-export async function signedInPerson(services: PeopleServices, headers: Headers): Promise<SignedInPerson | null> {
+export async function signedInPerson(services: Pick<LoginServices, "auth">, headers: Headers): Promise<SignedInPerson | null> {
   const session = await services.auth.api.getSession({ headers });
   if (!session) return null;
   const user = session.user as typeof session.user & { twoFactorEnabled?: boolean | null; signInDisabled?: boolean };
@@ -278,7 +297,7 @@ export async function signedInPerson(services: PeopleServices, headers: Headers)
   return { id: user.id, name: user.name, email: user.email, twoFactorEnabled: user.twoFactorEnabled === true };
 }
 
-export async function signOut(services: PeopleServices, headers: Headers): Promise<Headers> {
+export async function signOut(services: Pick<LoginServices, "auth">, headers: Headers): Promise<Headers> {
   const { headers: cookies } = await services.auth.api.signOut({ headers, returnHeaders: true });
   return cookies;
 }

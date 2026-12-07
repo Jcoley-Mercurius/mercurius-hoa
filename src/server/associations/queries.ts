@@ -136,3 +136,27 @@ export async function listAuditEntries(database: Database, associationId: string
     }));
   });
 }
+
+/**
+ * Mercurius activity (D-114): every Staff Console action touching the
+ * Association, newest first. The Staff Console's functions write these entries
+ * in the same transaction as the change (D-121).
+ */
+export async function listMercuriusActivity(database: Database, associationId: string): Promise<AuditEntry[]> {
+  return database.inAssociation(associationId, async (tx) => {
+    const rows = await tx
+      .selectFrom("auditLog")
+      .select(["occurredAt", "actorKind", "actorId", "actorName", "command", "detail"])
+      .where("associationId", "=", associationId)
+      .where("actorKind", "=", "staff")
+      .orderBy("occurredAt", "desc")
+      .orderBy("id", "desc")
+      .execute();
+    return rows.map((row) => ({
+      occurredAt: row.occurredAt,
+      actor: { kind: row.actorKind as ActorKind, id: row.actorId, name: row.actorName },
+      command: row.command,
+      detail: row.detail,
+    }));
+  });
+}

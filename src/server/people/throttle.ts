@@ -50,14 +50,27 @@ function keyHash(action: ThrottledAction, source: string): string {
   return createHash("sha256").update(`${action}\n${source}`).digest("hex");
 }
 
-export function createThrottle({ database, clock }: { database: Database; clock: Clock }): Throttle {
+/**
+ * A throttle over one attempts table: People sign-ins keep theirs in
+ * people.attempt through the Workspace's role; staff sign-ins keep theirs in
+ * staff.attempt through the Staff Console's.
+ */
+export function createThrottle({
+  database,
+  clock,
+  table = "people.attempt",
+}: {
+  database: Pick<Database, "outsideAssociation">;
+  clock: Clock;
+  table?: "people.attempt" | "staff.attempt";
+}): Throttle {
   return {
     async secondsToWait(action, source) {
       const now = clock.now();
       const since = new Date(now.getTime() - FAILURE_MEMORY_MS);
       const recent = await database.outsideAssociation((tx) =>
         tx
-          .selectFrom("people.attempt")
+          .selectFrom(table)
           .select(["attemptedAt", "succeeded"])
           .where("keyHash", "=", keyHash(action, source))
           .where("attemptedAt", ">", since)
@@ -78,7 +91,7 @@ export function createThrottle({ database, clock }: { database: Database; clock:
     async record(action, source, outcome) {
       await database.outsideAssociation((tx) =>
         tx
-          .insertInto("people.attempt")
+          .insertInto(table)
           .values({ keyHash: keyHash(action, source), attemptedAt: clock.now(), succeeded: outcome === "succeeded" })
           .execute(),
       );

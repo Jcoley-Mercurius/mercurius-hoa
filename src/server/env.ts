@@ -5,6 +5,8 @@ export const LOCAL_DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:5442
 
 /** Signs Better Auth's cookies locally and in tests. Never used in production. */
 const LOCAL_AUTH_SECRET = "local-development-secret-not-for-production-0000";
+/** The same for staff logins: a different secret, so neither instance can read the other's cookies. */
+const LOCAL_STAFF_AUTH_SECRET = "local-development-staff-secret-not-for-production-0000";
 
 function required(name: string, localDefault: string): string {
   const value = process.env[name];
@@ -39,6 +41,13 @@ export function workspaceOrigin(): string {
   return `http://app.${domain}:${process.env.HOA_PORT || "3000"}`;
 }
 
+/** The Staff Console's own origin (D-119). */
+export function staffOrigin(): string {
+  const domain = hoaDomain();
+  if (servedSecurely(domain)) return `https://staff.${domain}`;
+  return `http://staff.${domain}:${process.env.HOA_PORT || "3000"}`;
+}
+
 /** An Association's Public Site origin at its Mercurius subdomain, for links from the Workspace. */
 export function siteOrigin(subdomain: string): string {
   const domain = hoaDomain();
@@ -49,6 +58,15 @@ export function siteOrigin(subdomain: string): string {
 /** Signs and encrypts the People logins' cookies and second factors. */
 export function peopleAuthSecret(): string {
   return required("PEOPLE_AUTH_SECRET", LOCAL_AUTH_SECRET);
+}
+
+/** Signs and encrypts staff logins' cookies and second factors; never the People secret. */
+export function staffAuthSecret(): string {
+  const secret = required("STAFF_AUTH_SECRET", LOCAL_STAFF_AUTH_SECRET);
+  if (process.env.PEOPLE_AUTH_SECRET && secret === process.env.PEOPLE_AUTH_SECRET) {
+    throw new Error("STAFF_AUTH_SECRET must differ from PEOPLE_AUTH_SECRET.");
+  }
+  return secret;
 }
 
 /**

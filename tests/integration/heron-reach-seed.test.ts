@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { sql } from "kysely";
@@ -43,10 +44,15 @@ import {
   LANDSCAPE_SCOPE_DOCUMENT,
   MARJORIE_KEANE,
   MORGAN_REYES,
+  MORGAN_REYES_EMAIL,
   PAST_ANNUAL_MEETING_AGENDA,
   PAST_BOARD_MEETING_CORRECTED_PLACE,
   seedHeronReach,
 } from "@/seed/heron-reach";
+import { MemoryTransport } from "@/server/mail/transport";
+import { createStaffConsoleDatabase } from "@/server/staff-console/database";
+import { createStaffServices, signInStaff } from "@/server/staff-console/services";
+import { listStaffMembers } from "@/server/staff-console/staff-members";
 import { PASSWORD, testServices, uniqueEmail, uniqueSubdomain } from "./support";
 
 const database = createDatabase();
@@ -704,11 +710,36 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       name: "Heron Reach",
       demo: true,
     });
-    const outcome = await signIn(testServices({ database, clock }), { headers: new Headers(), source: "seed-test" }, {
+    const outcome = await signIn(testServices({ database, clock }), { headers: new Headers(), source: `seed-test-${randomUUID()}` }, {
       email: DANA_WHITFIELD_EMAIL,
       password: PASSWORD,
     });
     expect(outcome.kind).toBe("refused");
+  });
+
+  it("makes Morgan Reyes a staff actor, who can't sign in to the Staff Console (D-152)", async () => {
+    const clock = new FakeClock(R);
+    await seedHeronReach({ database, clock, resetMoment: R, subdomain: uniqueSubdomain("heronreach") });
+    const staffDatabase = createStaffConsoleDatabase();
+    try {
+      const services = createStaffServices({ database: staffDatabase, clock, mailer: new MemoryTransport() });
+      expect((await listStaffMembers(services)).filter((member) => member.id === MORGAN_REYES.id)).toEqual([
+        {
+          id: MORGAN_REYES.id,
+          name: "Morgan Reyes",
+          email: MORGAN_REYES_EMAIL,
+          twoFactorEnabled: false,
+          signInDisabled: true,
+        },
+      ]);
+      const outcome = await signInStaff(services, { headers: new Headers(), source: `seed-test-${randomUUID()}` }, {
+        email: MORGAN_REYES_EMAIL,
+        password: PASSWORD,
+      });
+      expect(outcome.kind).toBe("refused");
+    } finally {
+      await staffDatabase.close();
+    }
   });
 
   it("can add a presenter's Manager login, who then signs in and must enrol an authenticator", async () => {
