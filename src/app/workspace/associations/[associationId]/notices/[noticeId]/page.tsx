@@ -8,15 +8,19 @@ import { listParts, MEETING_TYPE_NAMES, meetingName, meetingWhen } from "@/lib/m
 import { listBidRequests } from "@/server/bid-requests/queries";
 import { listBoardPacketVersions, type BoardPacketVersionView } from "@/server/board-packets/queries";
 import { shareLinkExpiryLabel } from "@/server/board-packets/share-link";
-import { localInstant } from "@/server/clock/calendar";
+import { localDate, localInstant } from "@/server/clock/calendar";
 import type { FourteenDayRule } from "@/server/notices/deadline";
+import type { NoticeDuty } from "@/server/notices/duties";
 import {
+  getDutyChecklist,
   getNotice,
   listNotices,
   postedDocumentDeadline,
   workingDeadline,
+  type DutyChecklist,
   type NoticeContent,
 } from "@/server/notices/queries";
+import { CheckboxField, SubmitButton } from "@/components/form";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../session";
 import {
@@ -25,9 +29,11 @@ import {
   CreateShareLinkForm,
   DiscardChangesForm,
   MeetingForm,
+  NoticeDutyNotDoneForm,
   ProduceBoardPacketForm,
   PublishForm,
   RelatedNoticeForm,
+  TickNoticeDutyForm,
   TurnOffShareLinkForm,
   WithdrawForm,
 } from "../forms";
@@ -48,11 +54,12 @@ export default async function NoticePage({ params }: Props) {
   const { associationId, noticeId } = await params;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
-  const [notice, notices, bidRequests, packets] = await Promise.all([
+  const [notice, notices, bidRequests, packets, checklist] = await Promise.all([
     getNotice(database, associationId, noticeId),
     listNotices(database, associationId),
     listBidRequests(database, associationId),
     listBoardPacketVersions(database, associationId, noticeId, clock.now()),
+    getDutyChecklist(database, associationId, noticeId, clock.now()),
   ]);
   if (!notice) notFound();
 
@@ -220,6 +227,17 @@ export default async function NoticePage({ params }: Props) {
         <p className="mt-6 max-w-prose rounded-md border-2 border-border p-4">
           This Notice is the meeting notice only. Election notices and ballots aren&apos;t handled in Mercurius HOA.
         </p>
+      )}
+
+      {checklist && (
+        <NoticeDuties
+          associationId={associationId}
+          noticeId={noticeId}
+          checklist={checklist}
+          noticeKind={notice.meetingKind}
+          today={localDate(now, timeZone)}
+          at={at}
+        />
       )}
 
       {members && (
@@ -641,6 +659,146 @@ function BoardPacketVersionDetail({
         <CreateShareLinkForm associationId={associationId} boardPacketVersionId={packet.id} version={packet.version} />
       )}
     </section>
+  );
+}
+
+/** Short names for the checklist's lines, as their headings. */
+const DUTY_NAMES = {
+  board_posting: "Post or mail the notice",
+  hyperlinked_email: "E-mail the hyperlinked notice",
+  fourteen_day: "Mail and post the notice 14 days ahead",
+  bylaws_rule: "Follow your bylaws' notice rule",
+  actual_notice: "Give actual notice to owners",
+  affidavit: "Upload the notice affidavit",
+} as const satisfies Record<NoticeDuty, string>;
+
+/**
+ * The notice duties outside the app (D-079, D-135): one line each, set by the
+ * notice settings, ticked "done on <date>" or, once overdue, closed as Not done
+ * with a reason. Then the printable Notice and the mailing list to do them with.
+ */
+function NoticeDuties({
+  associationId,
+  noticeId,
+  checklist,
+  noticeKind,
+  today,
+  at,
+}: {
+  associationId: string;
+  noticeId: string;
+  checklist: DutyChecklist;
+  noticeKind: string;
+  today: string;
+  at: (instant: Date) => string;
+}) {
+  const { lines, withdrawn, latest } = checklist;
+  return (
+    <Section id="duties" title="Notice duties outside the app">
+      <p className="max-w-prose">
+        Publishing puts the Notice on the Notices Page. These are the notice duties still done outside the app, set by
+        the notice settings on the Association record. Tick each one when it is done: a tick is a record, not evidence,
+        and never blocks anything. Once a line&apos;s due time has passed, you can close it as Not done with the reason.
+        Due times are the same working reading as the deadline above.
+      </p>
+      {withdrawn && (
+        <p className="mt-4 max-w-prose font-semibold">This Notice was withdrawn, so its notice duties no longer apply.</p>
+      )}
+      {lines.length === 0 ? (
+        <p className="mt-4 max-w-prose font-semibold">
+          {noticeKind === "emergency"
+            ? "No notice duties: the notice periods apply “except in an emergency” (§ 720.303(2)(c)1)."
+            : "No notice duties: the new date, time and place were announced before adjournment (§ 720.306(7))."}
+        </p>
+      ) : (
+        <ul aria-label="Notice duties" className="mt-6 space-y-6">
+          {lines.map((line) => {
+            const { status } = line;
+            const name = DUTY_NAMES[line.duty];
+            return (
+              <li key={line.duty} className="rounded-md border-2 border-border p-4">
+                <h3 className="text-xl font-semibold">{name}</h3>
+                <p className="mt-1 max-w-prose">{line.text}</p>
+                <p className="mt-1">
+                  Due by {at(line.dueAt)} <span className="text-muted-foreground">({line.citation})</span>
+                </p>
+                {status.outcome === "done" && (
+                  <p className="mt-2 font-semibold">
+                    Done on {formatCalendarDate(status.doneOn)}, ticked by {status.recordedBy} {at(status.recordedAt)}
+                  </p>
+                )}
+                {status.outcome === "not_done" && (
+                  <p className="mt-2">
+                    <strong>Not done</strong>, recorded by {status.recordedBy} {at(status.recordedAt)}:{" "}
+                    <span className="whitespace-pre-line">{status.reason}</span>
+                  </p>
+                )}
+                {(status.outcome === "done" || status.outcome === "not_done") && status.noticeVersion < latest.version && (
+                  <p className="mt-1 text-muted-foreground">
+                    Recorded against version {status.noticeVersion}; the Notice has been corrected since.
+                  </p>
+                )}
+                {status.outcome === "uploaded" && (
+                  <p className="mt-2 font-semibold">
+                    Uploaded {at(status.uploadedAt)}: see <a href="#affidavit-heading">Notice affidavit</a>.
+                  </p>
+                )}
+                {status.outcome === "open" && (
+                  <>
+                    <p className="mt-2 font-semibold">{status.overdue ? "Overdue" : "Not ticked yet"}</p>
+                    {!withdrawn && (
+                      <div className="mt-3">
+                        {line.duty === "affidavit" ? (
+                          <p className="max-w-prose">
+                            Upload it under <a href="#affidavit-heading">Notice affidavit</a> once it is signed.
+                          </p>
+                        ) : (
+                          <TickNoticeDutyForm
+                            associationId={associationId}
+                            noticeId={noticeId}
+                            duty={line.duty}
+                            label={name}
+                            today={today}
+                          />
+                        )}
+                        {status.overdue && (
+                          <NoticeDutyNotDoneForm associationId={associationId} noticeId={noticeId} duty={line.duty} label={name} />
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {!withdrawn && (
+        <>
+          <h3 className="mt-8 text-xl font-semibold">Print and mail</h3>
+          <p className="mt-2 max-w-prose">
+            Both are made from version {latest.version} as published, and every download is logged.
+          </p>
+          <form method="post" action={`/associations/${associationId}/notices/${noticeId}/print`} className="mt-4">
+            <SubmitButton>Download the printable Notice</SubmitButton>
+          </form>
+          <form
+            method="post"
+            action={`/associations/${associationId}/notices/${noticeId}/mailing-list`}
+            aria-label="Download the mailing list"
+            className="mt-6"
+          >
+            <CheckboxField
+              name="includeEmails"
+              label="Include consented notice e-mails"
+              hint="Only owners who consented in writing to notice by e-mail have one. Keep the list private: it is Roster data, never posted (§ 720.303(5)(g)6)."
+            />
+            <SubmitButton>Download the mailing list</SubmitButton>
+          </form>
+        </>
+      )}
+    </Section>
   );
 }
 

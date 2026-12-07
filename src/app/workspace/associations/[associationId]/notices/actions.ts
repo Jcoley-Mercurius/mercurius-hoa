@@ -28,6 +28,8 @@ import {
   type AgendaItemDetails,
   type MeetingDetails,
 } from "@/server/notices/commands";
+import type { NoticeDuty } from "@/server/notices/duties";
+import { markNoticeDutyNotDone, tickNoticeDuty } from "@/server/notices/duty-commands";
 import { getPdfRenderer } from "@/server/pdf/runtime";
 import { peopleServices } from "@/server/people/runtime";
 import { publicNoticesTag } from "@/server/site/public-site";
@@ -492,4 +494,40 @@ export async function withdrawNoticeAction(
   refresh();
   updateTag(publicNoticesTag(associationId));
   return { problem: null, saved: "Withdrawn. The Notices Page shows it as withdrawn until the meeting date." };
+}
+
+/** Ticks a notice duty "done on <date>" (D-079): a record, never evidence. */
+export async function tickNoticeDutyAction(
+  associationId: string,
+  noticeId: string,
+  duty: NoticeDuty,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let doneOn = "";
+  const refused = await attempt(async () => {
+    ({ doneOn } = await peopleServices().run(tickNoticeDuty, actor, { associationId, noticeId, duty, doneOn: text(form, "doneOn") }));
+  }, typedValues(form));
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: `Ticked: done on ${formatCalendarDate(doneOn)}.` };
+}
+
+/** Closes an overdue notice duty as Not done, with the reason (D-135). */
+export async function markNoticeDutyNotDoneAction(
+  associationId: string,
+  noticeId: string,
+  duty: NoticeDuty,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () => peopleServices().run(markNoticeDutyNotDone, actor, { associationId, noticeId, duty, reason: text(form, "reason") }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Closed as Not done." };
 }

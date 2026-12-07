@@ -99,6 +99,28 @@ test("a Manager publishes a special Members' Meeting with its purposes, and keep
   await expect(page.getByRole("region", { name: "Publication history" })).toContainText("On time");
   await expect(page.getByRole("region", { name: /^As published/ })).toContainText(PURPOSES);
 
+  // ---- Ticket 28: the notice duties outside the app, set by the notice settings (D-079) ----
+  const duties = page.getByRole("region", { name: "Notice duties outside the app" });
+  const lines = duties.getByRole("list", { name: "Notice duties" }).getByRole("listitem");
+  await expect(lines).toHaveCount(2);
+  await expect(lines.nth(0)).toContainText("Give actual notice to owners");
+  await expect(lines.nth(0)).toContainText("Not ticked yet");
+  await expect(lines.nth(1)).toContainText("Upload the notice affidavit");
+  const tick = lines.nth(0).getByRole("form", { name: "Tick done: Give actual notice to owners" });
+  await tick.getByRole("button", { name: "Tick done" }).click();
+  await expect(tick.getByRole("status")).toHaveText(/^Ticked: done on /);
+  await expect(lines.nth(0)).toContainText("ticked by Sam Egret");
+
+  // The printable Notice and the mailing list download as PDFs.
+  for (const path of ["print", "mailing-list"]) {
+    const action = (await duties.locator(`form[action$="/${path}"]`).getAttribute("action"))!;
+    const response = await page.evaluate(async (url) => {
+      const response = await fetch(url, { method: "POST", body: new FormData() });
+      return { status: response.status, type: response.headers.get("content-type"), start: (await response.text()).slice(0, 5) };
+    }, action);
+    expect(response).toEqual({ status: 200, type: "application/pdf", start: "%PDF-" });
+  }
+
   // ---- The signed affidavit, kept in the Workspace ----
   const affidavitForm = affidavit.getByRole("form", { name: "Upload the signed affidavit" });
   await affidavitForm.getByLabel("Signed affidavit").setInputFiles(pdf("Affidavit of mailing.pdf"));
@@ -108,6 +130,7 @@ test("a Manager publishes a special Members' Meeting with its purposes, and keep
   await expect(kept).toHaveCount(1);
   await expect(kept.first()).toContainText("Affidavit of mailing.pdf (version 1, current): uploaded");
   await expect(kept.first()).toContainText("by Sam Egret");
+  await expect(lines.nth(1)).toContainText("Uploaded");
   await expectAxeClean(page);
 
   // ---- The Notices Page shows the purposes, and nothing of the affidavit ----
