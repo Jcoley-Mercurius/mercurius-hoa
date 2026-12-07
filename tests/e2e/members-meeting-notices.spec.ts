@@ -108,8 +108,9 @@ test("a Manager publishes a special Members' Meeting with its purposes, and keep
   await expect(lines.nth(1)).toContainText("Upload the notice affidavit");
   const tick = lines.nth(0).getByRole("form", { name: "Tick done: Give actual notice to owners" });
   await tick.getByRole("button", { name: "Tick done" }).click();
-  await expect(tick.getByRole("status")).toHaveText(/^Ticked: done on /);
-  await expect(lines.nth(0)).toContainText("ticked by Sam Egret");
+  // Ticked, the line closes: its form goes and it shows the record instead.
+  await expect(lines.nth(0).getByText(/^Done on .+, ticked by Sam Egret/)).toBeVisible();
+  await expect(tick).toHaveCount(0);
 
   // The printable Notice and the mailing list download as PDFs.
   for (const path of ["print", "mailing-list"]) {
