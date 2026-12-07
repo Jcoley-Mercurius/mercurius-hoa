@@ -32,7 +32,8 @@ import { checkPdfAccessibility, type PdfAccessibility } from "@/server/files/pdf
  *   copy or a redacted copy in its place. A flagged Contract's document must be
  *   Published (D-096): the section checklist shows the gap, and nothing here
  *   refuses anything because of it.
- * - Re-bidding a Contract is in bid-requests/commands.ts.
+ * - Re-bidding a Contract is in bid-requests/commands.ts; a Contract signed
+ *   after a Selection is attached in bid-requests/selection.ts.
  */
 
 /** What a Contract says (D-047, D-086, D-096). */
@@ -68,15 +69,33 @@ export const enterContract = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute(context, input) {
-    const details = contractDetails(this.name, input);
-    const signed = await keepSignedFile(this.name, context, input.signedFile);
-
-    const contractId = randomUUID();
-    await context.tx.insertInto("contract").values({ id: contractId, associationId: context.associationId, createdAt: context.now }).execute();
-    await insertVersion(context, contractId, 1, "entered", details, signed);
-    return { output: { contractId }, audit: { contractId, ...details, signedFile: fileAudit(signed.file) } };
+    const { contractId, details, signedFile } = await createContract(this.name, context, input);
+    return { output: { contractId }, audit: { contractId, ...details, signedFile } };
   },
 });
+
+/**
+ * Creates a Contract as entered: its details checked, its signed file kept and
+ * checked (D-159), and its first version. A Contract signed after a Selection
+ * names that Selection (D-047); attaching it is in bid-requests/selection.ts.
+ */
+export async function createContract(
+  command: string,
+  context: CommandContext,
+  input: { signedFile: DocumentUpload } & ContractDetails,
+  selectionId: string | null = null,
+) {
+  const details = contractDetails(command, input);
+  const signed = await keepSignedFile(command, context, input.signedFile);
+
+  const contractId = randomUUID();
+  await context.tx
+    .insertInto("contract")
+    .values({ id: contractId, associationId: context.associationId, createdAt: context.now, selectionId })
+    .execute();
+  await insertVersion(context, contractId, 1, "entered", details, signed);
+  return { contractId, details, signedFile: fileAudit(signed.file) };
+}
 
 /** Corrects a Contract's details, including its j and k flags. Its signed file stays. */
 export const correctContract = defineCommand<

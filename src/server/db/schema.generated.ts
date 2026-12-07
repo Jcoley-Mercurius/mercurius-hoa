@@ -23,7 +23,7 @@ export type BiddingEventKind = "cancelled" | "closed" | "reopened";
 
 export type BidListCause = "bid_corrected" | "bidding_closed" | "cancelled";
 
-export type BidRequestState = "bidding_closed" | "cancelled" | "open";
+export type BidRequestState = "bidding_closed" | "cancelled" | "contracted" | "open" | "selected";
 
 export type BidStatement = "no" | "not_stated" | "yes";
 
@@ -462,6 +462,7 @@ export interface Contract {
   associationId: string;
   createdAt: Timestamp;
   id: string;
+  selectionId: string | null;
 }
 
 export interface ContractPublication {
@@ -841,6 +842,32 @@ export interface ScopeLine {
   position: number | null;
 }
 
+export interface Selection {
+  associationId: string;
+  bidRequestId: string;
+  bidVersionId: string;
+  candidateId: string;
+  firstYearValueCents: Int8;
+  id: string;
+  meetingOn: string;
+  noticeId: string | null;
+  recordedAt: Timestamp;
+  recordedById: string;
+  recordedByName: string;
+  sequence: Generated<Int8>;
+  warning: string | null;
+}
+
+export interface SelectionUndo {
+  associationId: string;
+  bidRequestId: string;
+  reason: string;
+  selectionId: string;
+  undoneAt: Timestamp;
+  undoneById: string;
+  undoneByName: string;
+}
+
 export interface SiteStatusEvent {
   associationId: string;
   authorisingDirector: string;
@@ -936,6 +963,8 @@ export interface DB {
   rosterParcel: RosterParcel;
   rosterRepresentative: RosterRepresentative;
   scopeLine: ScopeLine;
+  selection: Selection;
+  selectionUndo: SelectionUndo;
   siteStatusEvent: SiteStatusEvent;
   storedFile: StoredFile;
   unsortedFile: UnsortedFile;

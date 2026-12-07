@@ -113,6 +113,10 @@ export default async function CandidateBidPage({ params }: Props) {
           <p className="max-w-prose">
             {bidRequest.state === "cancelled" ? (
               "This Bid Request is Cancelled, so no Bid can be added."
+            ) : bidRequest.state === "contracted" ? (
+              "This Bid Request is Contracted, so no Bid can be added."
+            ) : bidRequest.state === "selected" ? (
+              "The Board's Selection is recorded, so no new Bid can be added. Undo the Selection, with a reason, then reopen bidding to record one."
             ) : (
               <>
                 Bidding is closed, so no new Bid can be added. To record one, reopen bidding, with a reason, on the{" "}

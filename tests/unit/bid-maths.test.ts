@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { annualEquivalentCents, isLate, possibleDuplicates } from "@/server/bid-requests/bid-maths";
+import {
+  annualEquivalentCents,
+  futureMeetingWarning,
+  isLate,
+  possibleDuplicates,
+  selectionCloseDate,
+} from "@/server/bid-requests/bid-maths";
 import type { PriceBasis } from "@/server/db/schema.generated";
 
-/** Bid maths: the annual equivalent, the late flag and the possible-duplicate flag (D-043, D-052, D-108). */
+/**
+ * Bid maths: the annual equivalent, the late flag and the possible-duplicate flag
+ * (D-043, D-052, D-108), and a Selection's future-meeting warning and close date
+ * (D-045, D-149).
+ */
 
 describe("annualEquivalentCents", () => {
   it.each<[string, number | null, PriceBasis, number | null]>([
@@ -87,5 +97,26 @@ describe("possibleDuplicates", () => {
     ],
   ])("%s", (_case, versions, flags) => {
     expect([...possibleDuplicates(versions)].sort(([a], [b]) => a - b)).toEqual(flags);
+  });
+});
+
+describe("futureMeetingWarning", () => {
+  it.each([
+    ["a meeting last week: none", "2026-12-01", null],
+    ["a meeting today: none", "2026-12-07", null],
+    ["a meeting tomorrow: warned", "2026-12-08", "This meeting is in the future"],
+    ["a meeting next year: warned", "2027-01-04", "This meeting is in the future"],
+  ])("%s", (_case, meetingOn, warning) => {
+    expect(futureMeetingWarning(meetingOn, "2026-12-07")).toBe(warning);
+  });
+});
+
+describe("selectionCloseDate", () => {
+  it.each([
+    ["a past meeting: its date", "2026-12-01", "2026-12-01"],
+    ["a meeting today: today", "2026-12-07", "2026-12-07"],
+    ["a future meeting: today, since bidding can't close in the future", "2026-12-14", "2026-12-07"],
+  ])("%s", (_case, meetingOn, closedOn) => {
+    expect(selectionCloseDate(meetingOn, "2026-12-07")).toBe(closedOn);
   });
 });

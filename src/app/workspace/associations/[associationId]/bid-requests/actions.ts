@@ -8,6 +8,7 @@ import { attachScopeDocument, recordBid, type BidForm } from "@/server/bid-reque
 import { writeComparisonNote } from "@/server/bid-requests/notes";
 import { cancelBidRequest, closeBidding, reopenBidding } from "@/server/bid-requests/closing";
 import { publishBidList } from "@/server/bid-requests/publish-bid-list";
+import { recordSelection, undoSelection } from "@/server/bid-requests/selection";
 import {
   addCandidate,
   addScopeLine,
@@ -415,4 +416,60 @@ export async function publishBidListAction(
   if (refused) return refused;
   refresh();
   return { problem: null, saved: `Version ${version} of the Bid List is published to the Owner Area.` };
+}
+
+// ---------------------------------------------------------------------------
+// The Selection (D-012, D-045, D-082, D-149)
+// ---------------------------------------------------------------------------
+
+/**
+ * Records the Board's Selection. The meeting arrives as "notice:<id>" for a
+ * Notice the picker offered, or "typed" with the date in meetingOn. On an Open
+ * Bid Request, closeBidding ticked closes bidding in the same step.
+ */
+export async function recordSelectionAction(
+  associationId: string,
+  bidRequestId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const values = typedValues(form);
+  const typedValue = text(form, "firstYearValue").trim();
+  const firstYearValueCents = typedValue === "" ? null : parseDollars(typedValue);
+  if (typedValue !== "" && firstYearValueCents === null) {
+    return { problem: "Enter the first-year Contract value in dollars, such as 58,800.", values };
+  }
+  const meeting = text(form, "meeting");
+  let warning: string | null = null;
+  const refused = await attempt(async () => {
+    ({ warning } = await peopleServices().run(recordSelection, actor, {
+      associationId,
+      bidRequestId,
+      candidateId: text(form, "candidateId"),
+      noticeId: meeting.startsWith("notice:") ? meeting.slice("notice:".length) : null,
+      meetingOn: meeting === "typed" ? text(form, "meetingOn") : null,
+      firstYearValueCents,
+      closeBidding: form.get("closeBidding") === "on" ? { authorisingDirector: text(form, "authorisingDirector") } : null,
+    }));
+  }, values);
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: warning ? `Selection recorded, with the warning: ${warning}.` : "Selection recorded." };
+}
+
+export async function undoSelectionAction(
+  associationId: string,
+  bidRequestId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () => peopleServices().run(undoSelection, actor, { associationId, bidRequestId, reason: text(form, "reason") }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Selection undone. Bidding is closed, and the Board's next Selection can be recorded." };
 }

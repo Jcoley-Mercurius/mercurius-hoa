@@ -18,8 +18,17 @@ import type {
 export const BID_REQUEST_STATE_NAMES: Record<BidRequestState, string> = {
   open: "Open",
   bidding_closed: "Bidding closed",
+  selected: "Selected",
+  contracted: "Contracted",
   cancelled: "Cancelled",
 };
+
+/**
+ * Recorded with a Selection whose meeting date is after today (D-149). It never
+ * stops the Selection: in a demo, and whenever the Manager records ahead, the
+ * meeting is still to come.
+ */
+export const FUTURE_MEETING_WARNING = "This meeting is in the future";
 
 /** Every Candidate shows where it came from (D-021). */
 export const CANDIDATE_SOURCE_NAMES: Record<CandidateSource, string> = {

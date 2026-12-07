@@ -260,6 +260,8 @@ export interface ContractDetail {
   publications: ContractPublicationRecord[];
   /** The Bid Requests opened as re-bids of it, newest first (D-049). */
   rebids: { bidRequestId: string; title: string; state: BidRequestState; createdAt: Date }[];
+  /** The Bid Request whose Selection it was signed after, if any (D-047). */
+  fromBidRequest: { bidRequestId: string; title: string } | null;
   /** Its earliest lawful disposal date, for information only (D-089; L-25). */
   disposal: DisposalDate;
   today: string;
@@ -333,12 +335,20 @@ export async function getContract(
       .where("rebidOfContractId", "=", contractId)
       .orderBy("createdAt", "desc")
       .execute();
+    const from = await tx
+      .selectFrom("contract")
+      .innerJoin("selection", "selection.id", "contract.selectionId")
+      .innerJoin("bidRequest", "bidRequest.id", "selection.bidRequestId")
+      .select(["bidRequest.id", "bidRequest.title"])
+      .where("contract.id", "=", contractId)
+      .executeTakeFirst();
 
     return {
       contract: inWorkspace(contract, today),
       history,
       publications,
       rebids: rebids.map((row) => ({ bidRequestId: row.id, title: row.title, state: row.state, createdAt: new Date(row.createdAt) })),
+      fromBidRequest: from ? { bidRequestId: from.id, title: from.title } : null,
       // A Contract stops being current at its end date (L-25).
       disposal: recordDisposal(contract.endsOn, longerRetentionYears),
       today,
