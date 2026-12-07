@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { internalPath, isOwnerAreaPath, subdomainProblem, surfaceForHost } from "@/lib/routing/address";
+import { internalPath, isOwnerAreaPath, isShareLinkPath, subdomainProblem, surfaceForHost } from "@/lib/routing/address";
 import { surfaceCookie } from "@/lib/routing/surface-cookie";
 
 describe("surfaceForHost", () => {
@@ -87,5 +87,17 @@ describe("isOwnerAreaPath", () => {
     ["/sign-into", false],
   ])("%s", (path, expected) => {
     expect(isOwnerAreaPath(path)).toBe(expected);
+  });
+});
+
+describe("isShareLinkPath", () => {
+  it.each([
+    ["/p/AAAAAAAAAAAAAAAAAAAAAA", true],
+    ["/p/AAAAAAAAAAAAAAAAAAAAAA/pdf", true],
+    ["/p", false],
+    ["/people", false],
+    ["/associations", false],
+  ])("%s", (path, expected) => {
+    expect(isShareLinkPath(path)).toBe(expected);
   });
 });

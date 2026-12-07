@@ -3,11 +3,21 @@
 import { useActionState, useState } from "react";
 
 import { AgendaStatements } from "@/components/agenda-statements";
-import { CheckboxField, Field, FormProblem, SavedStatus, SelectField, SubmitButton, TextAreaField } from "@/components/form";
+import {
+  CheckboxField,
+  Field,
+  FormProblem,
+  RadioGroupField,
+  SavedStatus,
+  SelectField,
+  SubmitButton,
+  TextAreaField,
+} from "@/components/form";
 import { bidRequestItemTitle } from "@/lib/agenda";
 import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import type { BidRequestState, MeetingType } from "@/server/db/schema.generated";
+import { DEFAULT_SHARE_LINK_EXPIRY, SHARE_LINK_EXPIRIES } from "@/server/board-packets/share-link";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import { petitionPlaceBy } from "@/server/notices/deadline";
 import { placementRule, type SettingRule } from "@/server/notices/document-placement";
@@ -23,6 +33,7 @@ import {
   beginAffidavitUploadAction,
   beginAgendaDocumentUploadAction,
   createNoticeAction,
+  createShareLinkAction,
   discardNoticeChangesAction,
   editAgendaItemAction,
   publishAgendaDocumentAction,
@@ -33,8 +44,10 @@ import {
   saveMeetingAction,
   setAgendaDocumentPlacementAction,
   setRelatedNoticeAction,
+  turnOffShareLinkAction,
   uploadNoticeAffidavitAction,
   withdrawNoticeAction,
+  type ShareLinkFormState,
 } from "./actions";
 
 /**
@@ -1150,6 +1163,62 @@ export function ProduceBoardPacketForm({ associationId, noticeId, next }: { asso
       <FormProblem message={state.problem} />
       <SubmitButton>{next === 1 ? "Produce the Board Packet" : `Produce version ${next}`}</SubmitButton>
       <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/**
+ * Creates a share link to one Board Packet version (D-055, D-127), and shows
+ * the link this once: only its token's hash is kept, so it can't be shown again.
+ */
+export function CreateShareLinkForm({
+  associationId,
+  boardPacketVersionId,
+  version,
+}: {
+  associationId: string;
+  boardPacketVersionId: string;
+  version: number;
+}) {
+  const [state, action] = useActionState<ShareLinkFormState, FormData>(
+    createShareLinkAction.bind(null, associationId, boardPacketVersionId),
+    EMPTY,
+  );
+  return (
+    <form action={action} noValidate className="mt-4">
+      <FormProblem message={state.problem} />
+      <RadioGroupField
+        legend="The link expires"
+        hint="It stops working at the end of that day. You can turn it off sooner."
+        name="expiry"
+        options={SHARE_LINK_EXPIRIES.map(({ expiry, label }) => ({ value: expiry, label }))}
+        defaultValue={DEFAULT_SHARE_LINK_EXPIRY}
+      />
+      <SubmitButton>Create a share link to version {version}</SubmitButton>
+      <SavedStatus message={state.saved} />
+      {state.link && (
+        <div className="mt-2 rounded-md border-2 border-foreground/60 p-4">
+          <Field
+            label={`Share link to version ${version}`}
+            hint="Copy it now and send it to the directors. It is shown only this once: the app keeps no copy it can show again. If it is lost, turn it off and create another."
+            value={state.link}
+            readOnly
+            onFocus={(event) => event.currentTarget.select()}
+            className="mb-0"
+          />
+        </div>
+      )}
+    </form>
+  );
+}
+
+/** Turns one share link off (D-055): it stops opening at once. */
+export function TurnOffShareLinkForm({ associationId, shareLinkId }: { associationId: string; shareLinkId: string }) {
+  const [state, action] = useActionState(turnOffShareLinkAction.bind(null, associationId, shareLinkId), EMPTY);
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <SubmitButton>Turn off</SubmitButton>
     </form>
   );
 }

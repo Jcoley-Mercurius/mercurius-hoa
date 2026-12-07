@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { internalPath, isOwnerAreaPath, surfaceForHost } from "@/lib/routing/address";
+import { internalPath, isOwnerAreaPath, isShareLinkPath, surfaceForHost } from "@/lib/routing/address";
 import { surfaceCookie } from "@/lib/routing/surface-cookie";
 
 /**
@@ -22,6 +22,10 @@ export function proxy(request: NextRequest) {
     // Private surfaces, and the Owner Area on an Association's address, are never cached or indexed.
     response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
+  if (surface.kind === "workspace" && isShareLinkPath(request.nextUrl.pathname)) {
+    // A Board Packet share link's token is its only key: never pass it on (D-127).
+    response.headers.set("Referrer-Policy", "no-referrer");
   }
 
   // The Workspace's and the Owner Area's cookies are People sessions, set only at
