@@ -1,0 +1,311 @@
+import { randomUUID } from "node:crypto";
+
+import { sql } from "kysely";
+
+import { subdomainProblem } from "@/lib/routing/address";
+import { defaultTimeZone, floridaCounty } from "@/server/associations/florida-counties";
+import type { SiteStatus } from "@/server/associations/site-status";
+import { CommandRefused } from "@/server/commands/command";
+import type { Tx } from "@/server/db/database";
+import { deliverRecorded, keptCopy, withheldAsDemonstration, type PendingEmail } from "@/server/mail/outbox";
+import { isMercuriusAddress, normaliseEmail } from "@/server/people/addresses";
+import { invitationExpiry, invitationStatus, type InvitationStatus } from "@/server/people/invitation-status";
+import {
+  managerInvitationEmail,
+  newInvitationToken,
+  refuseMercuriusAddressOnLiveAssociation,
+} from "@/server/people/invitations";
+import { isPostgresError, type StaffConsoleDatabase } from "./database";
+import type { SignedInStaff, StaffServices } from "./services";
+
+/**
+ * Setting up Associations from the Staff Console (D-063, D-064). Staff see only
+ * an Association's setup facts: its names, county, Managers, address, demo flag
+ * and live status, read through the staff_console views. Every change goes
+ * through a staff_console function that writes its Mercurius activity entry in
+ * the same transaction (D-114, D-121).
+ */
+
+// ---------------------------------------------------------------------------
+// Reads
+// ---------------------------------------------------------------------------
+
+export interface AssociationSetup {
+  id: string;
+  createdAt: Date;
+  legalName: string;
+  displayName: string | null;
+  county: string;
+  subdomain: string;
+  demo: boolean;
+  siteStatus: SiteStatus;
+}
+
+export interface SetupManager {
+  personId: string;
+  name: string;
+  email: string;
+  grantedAt: Date;
+}
+
+export interface SetupInvitation {
+  id: string;
+  email: string;
+  invitedAt: Date;
+  expiresAt: Date;
+  status: InvitationStatus;
+}
+
+export interface AssociationSetupSummary extends AssociationSetup {
+  managers: SetupManager[];
+}
+
+export interface AssociationSetupDetail extends AssociationSetupSummary {
+  invitations: SetupInvitation[];
+}
+
+/** The name an Association goes by. */
+export function setupName(association: Pick<AssociationSetup, "legalName" | "displayName">): string {
+  return association.displayName ?? association.legalName;
+}
+
+function setupQuery(tx: Tx) {
+  return tx
+    .selectFrom("staffConsole.associationSetup")
+    .select(["id", "createdAt", "legalName", "displayName", "county", "subdomain", "demo", "siteStatus"]);
+}
+
+type SetupRow = Awaited<ReturnType<ReturnType<typeof setupQuery>["execute"]>>[number];
+
+function toSetup(row: SetupRow): AssociationSetup {
+  return {
+    id: row.id!,
+    createdAt: new Date(row.createdAt!),
+    legalName: row.legalName!,
+    displayName: row.displayName,
+    county: row.county!,
+    subdomain: row.subdomain!,
+    demo: row.demo!,
+    siteStatus: row.siteStatus as SiteStatus,
+  };
+}
+
+async function managersOf(tx: Tx, associationIds: string[]): Promise<Map<string, SetupManager[]>> {
+  const byAssociation = new Map<string, SetupManager[]>();
+  if (associationIds.length === 0) return byAssociation;
+  const rows = await tx
+    .selectFrom("staffConsole.associationManager")
+    .select(["associationId", "personId", "name", "email", "grantedAt"])
+    .where("associationId", "in", associationIds)
+    .orderBy("grantedAt")
+    .orderBy("name")
+    .execute();
+  for (const row of rows) {
+    const managers = byAssociation.get(row.associationId!) ?? [];
+    managers.push({ personId: row.personId!, name: row.name!, email: row.email!, grantedAt: new Date(row.grantedAt!) });
+    byAssociation.set(row.associationId!, managers);
+  }
+  return byAssociation;
+}
+
+/** Every Association, by name, with its Managers. */
+export async function listAssociationSetups(database: StaffConsoleDatabase): Promise<AssociationSetupSummary[]> {
+  return database.transaction(async (tx) => {
+    const associations = (await setupQuery(tx).execute()).map(toSetup);
+    const managers = await managersOf(
+      tx,
+      associations.map((a) => a.id),
+    );
+    return associations
+      .map((association) => ({ ...association, managers: managers.get(association.id) ?? [] }))
+      .sort((a, b) => setupName(a).localeCompare(setupName(b)) || a.id.localeCompare(b.id));
+  });
+}
+
+/** One Association's setup facts, Managers and Manager invitations; null if there is none. */
+export async function getAssociationSetup(
+  database: StaffConsoleDatabase,
+  associationId: string,
+  now: Date,
+): Promise<AssociationSetupDetail | null> {
+  return database.transaction(async (tx) => {
+    const row = await setupQuery(tx).where("id", "=", associationId).executeTakeFirst();
+    if (!row) return null;
+    const managers = (await managersOf(tx, [associationId])).get(associationId) ?? [];
+    const invitations = await tx
+      .selectFrom("staffConsole.managerInvitation")
+      .select(["id", "email", "invitedAt", "expiresAt", "accepted", "replaced"])
+      .where("associationId", "=", associationId)
+      .orderBy("invitedAt", "desc")
+      .execute();
+    return {
+      ...toSetup(row),
+      managers,
+      invitations: invitations.map((invitation) => {
+        const expiresAt = new Date(invitation.expiresAt!);
+        return {
+          id: invitation.id!,
+          email: invitation.email!,
+          invitedAt: new Date(invitation.invitedAt!),
+          expiresAt,
+          status: invitationStatus({ expiresAt, accepted: invitation.accepted!, replaced: invitation.replaced! }, now),
+        };
+      }),
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Create an Association and invite its first Manager
+// ---------------------------------------------------------------------------
+
+export interface NewAssociation {
+  legalName: string;
+  county: string;
+  subdomain: string;
+  /** The first Manager's e-mail address (D-064). */
+  managerEmail: string;
+}
+
+const CREATE = "association.create";
+
+/** What is wrong with a new Association's details, field by field; empty when nothing is. */
+export type NewAssociationProblems = Partial<Record<keyof NewAssociation, string>>;
+
+export function checkNewAssociation(input: NewAssociation): NewAssociationProblems {
+  const problems: NewAssociationProblems = {};
+  if (!input.legalName.trim()) problems.legalName = "Enter the Association's legal name.";
+  if (!floridaCounty(input.county)) problems.county = "Choose the Florida county the community is in.";
+
+  const subdomain = input.subdomain.trim().toLowerCase();
+  const problem = subdomainProblem(subdomain);
+  if (!subdomain) problems.subdomain = "Enter the Association's Mercurius subdomain.";
+  else if (problem === "malformed") {
+    problems.subdomain = "Use only lower-case letters, digits and inner hyphens, up to 63 characters.";
+  } else if (problem === "reserved") problems.subdomain = `"${subdomain}" is reserved.`;
+
+  const email = normaliseEmail(input.managerEmail);
+  if (!email) problems.managerEmail = "Enter the first Manager's e-mail address.";
+  // A new Association is never a demo, and a Mercurius address can manage only a demo (D-150, ADR-0001).
+  else if (isMercuriusAddress(email)) {
+    problems.managerEmail = "A Mercurius e-mail address can be a Manager only of a demo Association (ADR-0001).";
+  }
+  return problems;
+}
+
+/**
+ * Creates an Association from its legal name, county and subdomain, and invites
+ * its first Manager through the same invitation, link and e-mail as every other
+ * Manager invitation (D-063, D-064, D-068). Both are written in one transaction,
+ * each with its Mercurius activity entry; the e-mail goes after it commits.
+ */
+export async function createAssociationWithManager(
+  services: StaffServices,
+  staff: SignedInStaff,
+  input: NewAssociation,
+): Promise<{ associationId: string; invitationId: string }> {
+  const problems = Object.values(checkNewAssociation(input));
+  if (problems.length > 0) throw new CommandRefused(CREATE, problems.join(" "));
+
+  const legalName = input.legalName.trim();
+  const county = floridaCounty(input.county)!;
+  const subdomain = input.subdomain.trim().toLowerCase();
+  const email = normaliseEmail(input.managerEmail)!;
+  const associationId = randomUUID();
+  const now = services.clock.now();
+
+  try {
+    const { invitationId, pending } = await services.database.transaction(async (tx) => {
+      const taken = await tx
+        .selectFrom("staffConsole.associationSetup")
+        .select("id")
+        .where("subdomain", "=", subdomain)
+        .executeTakeFirst();
+      if (taken) throw new CommandRefused(CREATE, `The subdomain "${subdomain}" is already in use.`);
+
+      await sql`
+        select staff_console.create_association(
+          ${staff.id}::uuid, ${now}, ${associationId}::uuid, ${legalName}, ${county},
+          ${defaultTimeZone(county)}, ${subdomain}, false
+        )
+      `.execute(tx);
+      return inviteManagerFromConsole(tx, { staffId: staff.id, now, associationId, email });
+    });
+    await deliverFromConsole(services, pending);
+    return { associationId, invitationId };
+  } catch (error) {
+    if (isPostgresError(error, "23505")) {
+      throw new CommandRefused(CREATE, `The subdomain "${subdomain}" is already in use.`);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Invites a Manager inside a Staff Console transaction, with 02's link and
+ * e-mail. Returns the message to send once the transaction commits.
+ */
+async function inviteManagerFromConsole(
+  tx: Tx,
+  { staffId, now, associationId, email }: { staffId: string; now: Date; associationId: string; email: string },
+): Promise<{ invitationId: string; pending: PendingEmail | null }> {
+  const command = "manager.invite";
+  const { rows } = await sql<{
+    associationName: string;
+    timeZone: string;
+    demo: boolean;
+    hasLogin: boolean;
+    alreadyManager: boolean;
+    fictionalPerson: boolean;
+  }>`
+    select association_name as "associationName", time_zone as "timeZone", demo, has_login as "hasLogin",
+      already_manager as "alreadyManager", fictional_person as "fictionalPerson"
+    from staff_console.manager_invitation_facts(${associationId}::uuid, ${email})
+  `.execute(tx);
+  const facts = rows[0];
+  if (!facts) throw new CommandRefused(command, "There is no such Association.");
+  refuseMercuriusAddressOnLiveAssociation(command, email, facts.demo);
+  if (facts.alreadyManager) throw new CommandRefused(command, `${email} is already a Manager of ${facts.associationName}.`);
+  if (facts.fictionalPerson) {
+    throw new CommandRefused(command, `${email} belongs to a fictional demo person, who can't sign in.`);
+  }
+
+  const { token, tokenHash } = newInvitationToken();
+  const expiresAt = invitationExpiry(now);
+  const message = managerInvitationEmail({
+    email,
+    associationName: facts.associationName,
+    timeZone: facts.timeZone,
+    hasLogin: facts.hasLogin,
+    token,
+    expiresAt,
+  });
+  const withheld = withheldAsDemonstration({ demo: facts.demo, to: email, audience: message.audience });
+  const { rows: written } = await sql<{ invitationId: string; messageId: string | null }>`
+    select invitation_id as "invitationId", message_id as "messageId"
+    from staff_console.invite_manager(
+      ${staffId}::uuid, ${now}, ${associationId}::uuid, ${email}, ${tokenHash}, ${expiresAt},
+      ${message.subject}, ${keptCopy(message)}, ${withheld}
+    )
+  `.execute(tx);
+  const { invitationId, messageId } = written[0]!;
+  return {
+    invitationId,
+    pending: messageId
+      ? { messageId, associationId, email: { to: [email], subject: message.subject, text: message.text } }
+      : null,
+  };
+}
+
+async function deliverFromConsole(services: StaffServices, pending: PendingEmail | null) {
+  if (!pending) return;
+  await deliverRecorded({ transport: services.mailer, clock: services.clock }, [pending], (attempt) =>
+    services.database.transaction(async (tx) => {
+      await sql`
+        select staff_console.record_email_delivery(
+          ${attempt.messageId}::uuid, ${attempt.attemptedAt}, ${attempt.outcome}, ${attempt.detail}
+        )
+      `.execute(tx);
+    }),
+  );
+}

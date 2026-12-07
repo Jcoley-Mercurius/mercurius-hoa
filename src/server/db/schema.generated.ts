@@ -879,6 +879,109 @@ export interface SiteStatusEvent {
   sequence: Generated<Int8>;
 }
 
+export interface StaffAccount {
+  accessToken: string | null;
+  accessTokenExpiresAt: Timestamp | null;
+  accountId: string;
+  createdAt: Generated<Timestamp>;
+  id: Generated<string>;
+  idToken: string | null;
+  password: string | null;
+  providerId: string;
+  refreshToken: string | null;
+  refreshTokenExpiresAt: Timestamp | null;
+  scope: string | null;
+  updatedAt: Generated<Timestamp>;
+  userId: string;
+}
+
+export interface StaffAttempt {
+  attemptedAt: Timestamp;
+  id: Generated<Int8>;
+  keyHash: string;
+  succeeded: boolean;
+}
+
+export interface StaffConsoleAssociationManager {
+  associationId: string | null;
+  email: string | null;
+  grantedAt: Timestamp | null;
+  name: string | null;
+  personId: string | null;
+}
+
+export interface StaffConsoleAssociationSetup {
+  county: string | null;
+  createdAt: Timestamp | null;
+  demo: boolean | null;
+  displayName: string | null;
+  id: string | null;
+  legalName: string | null;
+  siteStatus: string | null;
+  subdomain: string | null;
+}
+
+export interface StaffConsoleManagerInvitation {
+  accepted: boolean | null;
+  associationId: string | null;
+  email: string | null;
+  expiresAt: Timestamp | null;
+  id: string | null;
+  invitedAt: Timestamp | null;
+  replaced: boolean | null;
+}
+
+export interface StaffConsoleStaffMember {
+  createdAt: Timestamp | null;
+  email: string | null;
+  id: string | null;
+  name: string | null;
+  signInDisabled: boolean | null;
+  twoFactorEnabled: boolean | null;
+}
+
+export interface StaffSession {
+  createdAt: Generated<Timestamp>;
+  expiresAt: Timestamp;
+  id: Generated<string>;
+  ipAddress: string | null;
+  token: string;
+  updatedAt: Generated<Timestamp>;
+  userAgent: string | null;
+  userId: string;
+}
+
+export interface StaffTwoFactor {
+  backupCodes: string;
+  failedVerificationCount: Generated<number>;
+  id: Generated<string>;
+  lockedUntil: Timestamp | null;
+  secret: string;
+  userId: string;
+  verified: Generated<boolean>;
+}
+
+export interface StaffUser {
+  createdAt: Generated<Timestamp>;
+  email: string;
+  emailVerified: Generated<boolean>;
+  id: Generated<string>;
+  image: string | null;
+  name: string;
+  signInDisabled: Generated<boolean>;
+  twoFactorEnabled: Generated<boolean>;
+  updatedAt: Generated<Timestamp>;
+}
+
+export interface StaffVerification {
+  createdAt: Generated<Timestamp>;
+  expiresAt: Timestamp;
+  id: Generated<string>;
+  identifier: string;
+  updatedAt: Generated<Timestamp>;
+  value: string;
+}
+
 export interface StoredFile {
   associationId: string;
   contentType: string;
@@ -966,6 +1069,16 @@ export interface DB {
   selection: Selection;
   selectionUndo: SelectionUndo;
   siteStatusEvent: SiteStatusEvent;
+  "staff.account": StaffAccount;
+  "staff.attempt": StaffAttempt;
+  "staff.session": StaffSession;
+  "staff.twoFactor": StaffTwoFactor;
+  "staff.user": StaffUser;
+  "staff.verification": StaffVerification;
+  "staffConsole.associationManager": StaffConsoleAssociationManager;
+  "staffConsole.associationSetup": StaffConsoleAssociationSetup;
+  "staffConsole.managerInvitation": StaffConsoleManagerInvitation;
+  "staffConsole.staffMember": StaffConsoleStaffMember;
   storedFile: StoredFile;
   unsortedFile: UnsortedFile;
 }

@@ -76,16 +76,20 @@ test.describe("app. and staff.", () => {
 
     const staff = await page.goto(address("staff"));
     expect(staff?.status()).toBe(200);
-    await expect(page.getByRole("heading", { level: 1, name: "Mercurius HOA Staff Console" })).toBeVisible();
+    expect(staff?.headers()["x-robots-tag"]).toContain("noindex");
+    // Nobody is signed in, so the Staff Console asks for a staff sign-in.
+    await expect(page).toHaveURL(address("staff", "/sign-in"));
+    await expect(page.getByText("Mercurius HOA Staff Console")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
   });
 
   test("cookies never cross addresses", async ({ page, context }) => {
     await page.goto(address("app"));
     await page.goto(address("staff"));
 
-    // The Workspace sets its session cookie only at sign-in (manager-sign-in.spec.ts).
-    const cookies = await context.cookies();
-    expect(cookies.map((c) => [c.name, c.domain]).sort()).toEqual([["hoa-staff-session", "staff.localhost"]]);
+    // Each surface sets its session cookie only at sign-in (manager-sign-in.spec.ts,
+    // staff-console.spec.ts, which also shows the staff cookie stays on staff.).
+    expect(await context.cookies()).toEqual([]);
 
     // allHeaders() includes the Cookie header the browser's network stack adds.
     const cookieSentTo = async (label: string) =>
@@ -97,7 +101,7 @@ test.describe("app. and staff.", () => {
     };
 
     expect(sent["app.localhost"]).toBe("");
-    expect(sent["staff.localhost"]).toMatch(/^hoa-staff-session=[^;]+$/);
+    expect(sent["staff.localhost"]).toBe("");
     expect(sent["heronreach-demo.localhost"]).toBe("");
   });
 });

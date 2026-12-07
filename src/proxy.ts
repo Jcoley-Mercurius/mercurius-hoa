@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { internalPath, isOwnerAreaPath, isShareLinkPath, surfaceForHost } from "@/lib/routing/address";
-import { surfaceCookie } from "@/lib/routing/surface-cookie";
 
 /**
  * The address router (D-119). Rewrites every request to the internal route of
@@ -28,14 +27,8 @@ export function proxy(request: NextRequest) {
     response.headers.set("Referrer-Policy", "no-referrer");
   }
 
-  // The Workspace's and the Owner Area's cookies are People sessions, set only at
-  // sign-in. The Staff Console holds an anonymous id until staff sign-in (ticket 30).
-  if (surface.kind === "staff") {
-    const cookie = surfaceCookie(surface.kind, request.nextUrl.protocol === "https:");
-    if (!request.cookies.has(cookie.name)) {
-      response.cookies.set(cookie.name, crypto.randomUUID(), cookie.options);
-    }
-  }
+  // Every surface's session cookie is set only at sign-in: People sessions for
+  // the Workspace and the Owner Area, staff sessions for the Staff Console.
   return response;
 }
 

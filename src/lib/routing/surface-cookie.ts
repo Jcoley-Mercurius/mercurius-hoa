@@ -9,8 +9,8 @@ import type { Surface } from "./address";
  * The Workspace's, and each Association site's for its Owner Area, is the People
  * login's session cookie (Better Auth names its other cookies hoa-workspace-* and
  * hoa-site-* the same way). The cookie name is the same on every Association's
- * address, but being host-only each address holds its own. The Staff Console's
- * holds an anonymous id until staff sign-in arrives.
+ * address, but being host-only each address holds its own. The Staff Console's is
+ * the staff login's session cookie, from the separate Staff instance (D-126).
  */
 export function surfaceCookie(surface: Exclude<Surface["kind"], "none">, secure: boolean) {
   return {

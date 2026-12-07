@@ -32,6 +32,7 @@ export default defineConfig({
       HOA_DOMAIN: "localhost",
       HOA_PORT: String(E2E_PORT),
       PEOPLE_AUTH_SECRET: "end-to-end-test-secret-not-for-any-deployment",
+      STAFF_AUTH_SECRET: "end-to-end-staff-secret-not-for-any-deployment",
       // The test server has no Resend key; it logs any e-mail it would send.
       HOA_ALLOW_UNSENT_EMAIL: "1",
       // The test server's human check is the fake its own form passes (D-165).

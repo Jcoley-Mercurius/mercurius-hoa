@@ -1,0 +1,147 @@
+import { test, type Page } from "@playwright/test";
+
+import { systemClock } from "@/server/clock/clock";
+import { MemoryTransport } from "@/server/mail/transport";
+import { createAssociationWithManager } from "@/server/staff-console/associations";
+import { createStaffConsoleDatabase } from "@/server/staff-console/database";
+import { addStaffLogin } from "@/server/staff-console/logins";
+import { createStaffServices } from "@/server/staff-console/services";
+import { PASSWORD, uniqueEmail, uniqueSubdomain } from "../integration/support";
+import { totpCode } from "../support/totp";
+import { address } from "./addresses";
+import { acceptAndEnrol, expect, expectAxeClean, pasteInto } from "./workspace";
+
+/**
+ * Ticket 30: Mercurius Staff sign in to the Staff Console with their own login
+ * and authenticator, and set up an Association by inviting its first Manager
+ * (D-063, D-064, D-126). A staff login works nowhere else, and the Manager reads
+ * what staff did as Mercurius activity (D-114).
+ */
+
+test.describe.configure({ timeout: 240_000 });
+
+const staffDatabase = createStaffConsoleDatabase();
+test.afterAll(() => staffDatabase.close());
+
+const staffEmail = () => uniqueEmail("e2e-staff", "mercuriusmarketplace.com");
+
+/** Signs a new staff login in for the first time, enrolling its authenticator. Returns the key. */
+async function firstSignIn(page: Page, email: string): Promise<string> {
+  await page.goto(address("staff"));
+  await expect(page).toHaveURL(address("staff", "/sign-in"));
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
+  await expectAxeClean(page);
+
+  await page.getByLabel("Mercurius e-mail address").fill(email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  await expect(page.getByRole("heading", { name: "Set up your authenticator app" })).toBeVisible();
+  await expect(page.getByText("Mercurius Staff sign in with a password and a code")).toBeVisible();
+  const setupKey = (await page.getByTestId("setup-key").textContent())!.trim();
+  await expectAxeClean(page);
+  await pasteInto(page, "Authentication code", totpCode(setupKey));
+  await page.getByRole("button", { name: "Finish setting up" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Associations" })).toBeVisible();
+  return setupKey;
+}
+
+test("staff sign in, enrol, and set up an Association by inviting its first Manager", async ({ page, context }) => {
+  const email = staffEmail();
+  await addStaffLogin({ name: "Avery Staff", email, password: PASSWORD });
+  const setupKey = await firstSignIn(page, email);
+
+  // Setup facts only: the seeded demo is listed with its status, nothing more.
+  const heronReach = page.getByRole("row", { name: /Heron Reach/ });
+  await expect(heronReach).toContainText("Demo");
+  await expect(heronReach).toContainText("heronreach-demo.localhost");
+  await expect(heronReach).toContainText("Live");
+  await expectAxeClean(page);
+
+  await page.getByRole("link", { name: "Set up an Association" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Set up an Association" })).toBeVisible();
+  await expectAxeClean(page);
+
+  // Problems are shown beside their fields.
+  await page.getByRole("button", { name: "Set up the Association and invite the Manager" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Check the details below.");
+  await expect(page.getByText("Choose the Florida county the community is in.")).toBeVisible();
+  await expectAxeClean(page);
+
+  const subdomain = uniqueSubdomain("e2e-staff");
+  const managerEmail = uniqueEmail("e2e-first");
+  await page.getByLabel("Legal name").fill("Spoonbill Landing Homeowners' Association, Inc.");
+  await page.getByLabel("County").selectOption("Charlotte");
+  await page.getByLabel("Mercurius subdomain").fill(subdomain);
+  await page.getByLabel("First Manager's e-mail address").fill(managerEmail);
+  await page.getByRole("button", { name: "Set up the Association and invite the Manager" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Spoonbill Landing Homeowners' Association, Inc." }),
+  ).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("its first Manager has been sent an invitation");
+  await expect(page.getByRole("row", { name: new RegExp(managerEmail) })).toContainText("Waiting");
+  await expect(page.getByText(`${subdomain}.localhost`)).toBeVisible();
+  await expect(page.getByText("Not launched")).toBeVisible();
+  await expectAxeClean(page);
+
+  // Morgan Reyes is a staff actor who can't sign in (D-152).
+  await page.getByRole("link", { name: "Staff", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Staff" })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "Morgan Reyes" })).toContainText("can't sign in");
+  await expectAxeClean(page);
+
+  // The staff session is the Staff Console's alone (D-119).
+  const cookies = await context.cookies();
+  expect(cookies.filter((c) => c.name === "hoa-staff-session").map((c) => c.domain)).toEqual(["staff.localhost"]);
+  expect(cookies.some((c) => c.domain !== "staff.localhost")).toBe(false);
+
+  // A staff login doesn't sign in to the Workspace (D-126).
+  await page.goto(address("app", "/sign-in"));
+  await page.getByLabel("E-mail address").fill(email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("alert")).toHaveText("That e-mail address and password don't match a login.");
+
+  // Signing out and back in asks for the code.
+  await page.goto(address("staff"));
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(address("staff", "/sign-in"));
+  await page.getByLabel("Mercurius e-mail address").fill(email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Enter your code" })).toBeVisible();
+  await expectAxeClean(page);
+  await pasteInto(page, "Authentication code", totpCode(setupKey, new Date(), 1));
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Associations" })).toBeVisible();
+});
+
+test("the first Manager reads what staff did as Mercurius activity", async ({ page }) => {
+  const mailer = new MemoryTransport();
+  const services = createStaffServices({ database: staffDatabase, clock: systemClock, mailer });
+  const staffId = await addStaffLogin({ name: "Blair Staff", email: staffEmail(), password: PASSWORD });
+  const managerEmail = uniqueEmail("e2e-activity");
+  const { associationId } = await createAssociationWithManager(
+    services,
+    { id: staffId, name: "Blair Staff", email: "", twoFactorEnabled: true },
+    {
+      legalName: "Wood Stork Hammock Homeowners' Association, Inc.",
+      county: "Lee",
+      subdomain: uniqueSubdomain("e2e-activity"),
+      managerEmail,
+    },
+  );
+  const link = mailer.linksTo(managerEmail).find((url) => url.includes("/invitation/"))!;
+
+  await acceptAndEnrol(page, link, "Morgan Stork");
+  await expect(page).toHaveURL(address("app", `/associations/${associationId}`));
+
+  await page.getByRole("link", { name: "Mercurius activity" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Mercurius activity" })).toBeVisible();
+  const entries = page.getByRole("listitem").filter({ hasText: "Blair Staff, Mercurius Staff" });
+  await expect(entries).toHaveCount(2);
+  await expect(entries.nth(0)).toContainText(`Invited ${managerEmail} to be a Manager`);
+  await expect(entries.nth(1)).toContainText("Set up the Association");
+  await expectAxeClean(page);
+});

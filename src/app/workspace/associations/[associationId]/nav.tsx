@@ -17,6 +17,7 @@ export function WorkspaceNav({ associationId }: { associationId: string }) {
     { href: `${base}/notices`, label: "Notices", within: true },
     { href: `${base}/contracts`, label: "Contracts", within: true },
     { href: `${base}/bid-requests`, label: "Bid Requests", within: true },
+    { href: `${base}/mercurius-activity`, label: "Mercurius activity" },
   ];
   return (
     <nav aria-label="Workspace" className="border-t border-border">

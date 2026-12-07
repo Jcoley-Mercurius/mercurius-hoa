@@ -60,8 +60,7 @@ export async function recordEmail(
   { associationId, demo, now, email }: { associationId: string | null; demo: boolean; now: Date; email: EmailToSend },
 ): Promise<PendingEmail | null> {
   const withheld = withheldAsDemonstration({ demo, to: email.to, audience: email.audience });
-  let copy = email.text;
-  for (const link of email.oneTimeLinks ?? []) copy = copy.split(link).join(ONE_TIME_LINK_PLACEHOLDER);
+  const copy = keptCopy(email);
 
   const { id } = await tx
     .insertInto("emailMessage")
@@ -81,28 +80,51 @@ export async function recordEmail(
   return { messageId: id, associationId, email: { to: [email.to], subject: email.subject, text: email.text } };
 }
 
+/** The body as the app keeps it: every one-time link replaced, so the copy grants nothing. */
+export function keptCopy(email: Pick<EmailToSend, "text" | "oneTimeLinks">): string {
+  let copy = email.text;
+  for (const link of email.oneTimeLinks ?? []) copy = copy.split(link).join(ONE_TIME_LINK_PLACEHOLDER);
+  return copy;
+}
+
+/** One hand-over to the mail service, as recorded. */
+export interface DeliveryAttempt {
+  messageId: string;
+  associationId: string | null;
+  attemptedAt: Date;
+  outcome: "sent" | "failed";
+  detail: string | null;
+}
+
 /** Hands recorded messages to the transport and records each outcome. Never throws for a failed send. */
 export async function deliverEmails(
   { database, transport, clock }: { database: Database; transport: MailTransport; clock: Clock },
   pending: readonly PendingEmail[],
 ): Promise<void> {
+  await deliverRecorded({ transport, clock }, pending, async (attempt) => {
+    const record = (tx: Tx) => tx.insertInto("emailDelivery").values(attempt).execute();
+    await (attempt.associationId
+      ? database.inAssociation(attempt.associationId, record)
+      : database.outsideAssociation(record));
+  });
+}
+
+/** The same, recording each outcome through `record`, for a caller with its own database role. */
+export async function deliverRecorded(
+  { transport, clock }: { transport: MailTransport; clock: Clock },
+  pending: readonly PendingEmail[],
+  record: (attempt: DeliveryAttempt) => Promise<void>,
+): Promise<void> {
   for (const message of pending) {
     const result = await transport.send(message.email);
     if (result.outcome === "failed") console.error(`E-mail ${message.messageId} was not sent: ${result.detail}`);
-    const record = (tx: Tx) =>
-      tx
-        .insertInto("emailDelivery")
-        .values({
-          messageId: message.messageId,
-          associationId: message.associationId,
-          attemptedAt: clock.now(),
-          outcome: result.outcome,
-          detail: result.detail,
-        })
-        .execute();
-    await (message.associationId
-      ? database.inAssociation(message.associationId, record)
-      : database.outsideAssociation(record));
+    await record({
+      messageId: message.messageId,
+      associationId: message.associationId,
+      attemptedAt: clock.now(),
+      outcome: result.outcome,
+      detail: result.detail,
+    });
   }
 }
 

@@ -5,7 +5,9 @@ import { sql } from "kysely";
 
 import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
 import type { Database, Tx } from "@/server/db/database";
+import type { EmailToSend } from "@/server/mail/outbox";
 import { workspaceOrigin } from "@/server/env";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
 import { isFictionalAddress, isMercuriusAddress, normaliseEmail } from "./addresses";
 import { invitationExpiry, invitationStatus, type InvitationStatus } from "./invitation-status";
 
@@ -18,8 +20,7 @@ import { invitationExpiry, invitationStatus, type InvitationStatus } from "./inv
  * adds the Manager role to it.
  */
 
-export const MIN_PASSWORD_LENGTH = 12;
-export const MAX_PASSWORD_LENGTH = 128;
+export { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
 
 export function hashInvitationToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -86,35 +87,73 @@ async function issueInvitation(command: string, { tx, now, associationId, sendEm
     throw new CommandRefused(command, `${email} belongs to a fictional demo person, who can't sign in.`);
   }
 
-  const token = randomBytes(32).toString("base64url");
+  const { token, tokenHash } = newInvitationToken();
   const expiresAt = invitationExpiry(now);
   const { id: invitationId } = await tx
     .insertInto("managerInvitation")
-    .values({ associationId, email, tokenHash: hashInvitationToken(token), invitedAt: now, expiresAt })
+    .values({ associationId, email, tokenHash, invitedAt: now, expiresAt })
     .returning("id")
     .executeTakeFirstOrThrow();
 
+  await sendEmail(
+    managerInvitationEmail({
+      email,
+      associationName: association.name,
+      timeZone: association.timeZone,
+      hasLogin: login !== null,
+      token,
+      expiresAt,
+    }),
+  );
+  return { invitationId, expiresAt };
+}
+
+/** A fresh invitation link's token, and the hash that is all the database keeps. */
+export function newInvitationToken(): { token: string; tokenHash: string } {
+  const token = randomBytes(32).toString("base64url");
+  return { token, tokenHash: hashInvitationToken(token) };
+}
+
+/**
+ * The Manager invitation e-mail, whoever sends it: a Manager or Mercurius Staff
+ * from the Workspace, or Mercurius Staff from the Staff Console.
+ */
+export function managerInvitationEmail({
+  email,
+  associationName,
+  timeZone,
+  hasLogin,
+  token,
+  expiresAt,
+}: {
+  email: string;
+  associationName: string;
+  timeZone: string;
+  /** Whether the address already has a login, which accepting adds the role to. */
+  hasLogin: boolean;
+  token: string;
+  expiresAt: Date;
+}): EmailToSend {
   const link = invitationLink(token);
-  await sendEmail({
+  return {
     kind: "manager_invitation",
     to: email,
     audience: "manager",
-    subject: `You're invited to manage ${association.name} on Mercurius HOA`,
+    subject: `You're invited to manage ${associationName} on Mercurius HOA`,
     text: [
-      `You have been invited to be a Manager of ${association.name} on Mercurius HOA.`,
+      `You have been invited to be a Manager of ${associationName} on Mercurius HOA.`,
       "",
-      login
+      hasLogin
         ? "You already have a Mercurius HOA login. Open this link and sign in to accept:"
         : "Open this link to accept. You'll set a password and an authenticator app:",
       link,
       "",
-      `The link works once and expires on ${formatExpiry(expiresAt, association.timeZone)}. If it expires, ask for a new one.`,
+      `The link works once and expires on ${formatExpiry(expiresAt, timeZone)}. If it expires, ask for a new one.`,
       "",
       "If you weren't expecting this, you can ignore this e-mail.",
     ].join("\n"),
     oneTimeLinks: [link],
-  });
-  return { invitationId, expiresAt };
+  };
 }
 
 /** "November 23, 2026 at 10:00 AM EST", in the Association's time zone (D-069). */
@@ -237,7 +276,7 @@ function refuseUnlessOpen(command: string, status: InvitationStatus) {
   }
 }
 
-function refuseMercuriusAddressOnLiveAssociation(command: string, email: string, demo: boolean) {
+export function refuseMercuriusAddressOnLiveAssociation(command: string, email: string, demo: boolean) {
   if (!demo && isMercuriusAddress(email)) {
     throw new CommandRefused(
       command,

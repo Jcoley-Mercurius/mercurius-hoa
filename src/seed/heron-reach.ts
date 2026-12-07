@@ -51,6 +51,7 @@ import { suspendOwnerLogin } from "@/server/owner-area/logins";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
 import { retentionRulesDraft } from "@/server/retention/draft";
 import { applyRosterUpload } from "@/server/roster/commands";
+import { addFictionalStaffMember } from "@/server/staff-console/logins";
 import { getRoster, getRosterOwner } from "@/server/roster/queries";
 import {
   fictionalEmail,
@@ -118,12 +119,17 @@ export interface Presenter {
   camLicenceNumber?: string;
 }
 
-/** The fictional Mercurius Staff member (D-152). An actor only; can never sign in. */
+/**
+ * The fictional Mercurius Staff member (D-152): a staff identity with no password
+ * and sign-in disabled, so an actor only. Like every fictional address, hers is
+ * at example.com (D-151), which no staff login can sign in with either.
+ */
 export const MORGAN_REYES: Actor = {
   kind: "staff",
   id: "6d0a3c55-1f7e-4c1e-9a52-0d1a1d5e0002",
   name: "Morgan Reyes",
 };
+export const MORGAN_REYES_EMAIL = "morgan.reyes@mercurius.example.com";
 
 /** The President, the usual typed authorising director (D-153). */
 export const MARJORIE_KEANE = "Marjorie Keane";
@@ -462,6 +468,7 @@ export async function seedHeronReach({
   const year = new TZDate(resetMoment, HERON_REACH_TIME_ZONE).getFullYear();
 
   at(HERON_REACH_TIMELINE.created);
+  await addFictionalStaffMember(database, { ...MORGAN_REYES, email: MORGAN_REYES_EMAIL }, clock.now());
   const { associationId } = await run(createAssociation, MORGAN_REYES, {
     legalName: HERON_REACH.legalName,
     county: HERON_REACH.county,
