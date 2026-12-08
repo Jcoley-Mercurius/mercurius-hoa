@@ -7,6 +7,7 @@ import {
   createAssociation,
   editAssociationRecord,
   launchSite,
+  tickLaunchContracts,
   recordBudget,
   setHomepagePhoto,
 } from "@/server/associations/commands";
@@ -33,6 +34,7 @@ import {
 } from "@/server/association-documents/commands";
 import { addCalendarDays, addCalendarYears } from "@/lib/calendar-date";
 import { financialReportDueOn } from "@/server/associations/fiscal-year";
+import { getLaunchChecklist } from "@/server/associations/launch-checklist";
 import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/server/bid-requests/bids";
 import { addCandidate, rebidContract } from "@/server/bid-requests/commands";
 import { enterContract, publishContractDocument } from "@/server/contracts/commands";
@@ -593,7 +595,14 @@ export async function seedHeronReach({
     files: [{ uploadId: scan.uploadId, fileName: HERON_REACH_UNSORTED_FILE.fileName }],
   });
 
+  // On launch day Dana ticks the contracts line, and the launch checklist is
+  // complete, L1 included (D-153). Nothing she uploaded is Published yet.
   at(HERON_REACH_TIMELINE.launched);
+  await run(tickLaunchContracts, DANA_WHITFIELD, { associationId });
+  const checklist = await getLaunchChecklist(database, associationId, clock.now());
+  if (checklist?.gaps !== 0) {
+    throw new Error(`Heron Reach should launch with its checklist complete, but ${checklist?.gaps} lines are open.`);
+  }
   await run(launchSite, DANA_WHITFIELD, {
     associationId,
     authorisingDirector: MARJORIE_KEANE,
