@@ -11,11 +11,11 @@ import { FileRefused } from "@/server/files/file-store";
 import { MAX_PHOTO_BYTES, PHOTO_TYPES } from "@/server/files/file-types";
 import { defaultTimeZone, floridaCounty, type FloridaCounty } from "./florida-counties";
 import { monthName } from "./fiscal-year";
+import { contractsTicked, missingHomepageFields } from "./launch-checklist";
 import { siteStatus } from "./site-status";
 
 /**
  * Setting up and launching an Association (D-063, D-065, D-069, D-071, D-072).
- * These commands have no UI yet; the Staff Console and Workspace tickets add it.
  */
 
 // ---------------------------------------------------------------------------
@@ -452,19 +452,27 @@ export const takeSiteOffline = defineCommand<
   },
 });
 
-/** The homepage fields a launch requires (D-071) that are empty. */
-function missingHomepageFields(homepage: {
-  displayName: string | null;
-  firmName: string | null;
-  firmPhone: string | null;
-  firmEmail: string | null;
-}): string[] {
-  return [
-    !homepage.displayName && "the name on the website",
-    !homepage.firmName && "the Management Firm's name",
-    !homepage.firmPhone && !homepage.firmEmail && "a Management Firm telephone or e-mail",
-  ].filter((field): field is string => Boolean(field));
-}
+/**
+ * Ticks the launch checklist's contracts line (L1): "Current contracts entered
+ * (including the management agreement)" (D-099, D-139). It never blocks
+ * launch, may be ticked before or after it, and is ticked once.
+ */
+export const tickLaunchContracts = defineCommand<{ associationId: string }, void>({
+  name: "association.tick_launch_contracts",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId }) {
+    const ticked = await contractsTicked(tx, associationId);
+    if (ticked) {
+      throw new CommandRefused(this.name, `${ticked.recordedByName} already ticked that the current contracts are entered.`);
+    }
+    await tx
+      .insertInto("launchContractsTicked")
+      .values({ associationId, recordedAt: now, recordedById: actor.id, recordedByName: actor.name })
+      .execute();
+    return { output: undefined, audit: {} };
+  },
+});
 
 function previousWebsiteValue(command: string, previous: PreviousWebsite | undefined): string | null {
   if (!previous) return null;

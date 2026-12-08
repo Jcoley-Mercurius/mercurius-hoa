@@ -578,6 +578,13 @@ export interface FormerSubdomain {
   subdomain: string;
 }
 
+export interface LaunchContractsTicked {
+  associationId: string;
+  recordedAt: Timestamp;
+  recordedById: string;
+  recordedByName: string;
+}
+
 export interface LoginEmailChange {
   associationId: string;
   confirmedAt: Timestamp | null;
@@ -1135,6 +1142,7 @@ export interface DB {
   emailDelivery: EmailDelivery;
   emailMessage: EmailMessage;
   formerSubdomain: FormerSubdomain;
+  launchContractsTicked: LaunchContractsTicked;
   loginEmailChange: LoginEmailChange;
   managementFirmChange: ManagementFirmChange;
   managerInvitation: ManagerInvitation;

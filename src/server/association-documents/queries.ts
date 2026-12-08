@@ -183,12 +183,39 @@ export interface WorkspaceDocuments {
    */
   waitingToPublish: WorkspaceDocument[];
   sections: WorkspaceSection[];
-  checklist: { section: ChecklistSection; heading: string; status: SectionStatus }[];
+  checklist: ChecklistLine[];
+  /**
+   * The same checklist as it will stand once everything uploaded is Published:
+   * a document waiting to be Published counts as there. The launch checklist
+   * reads it, since nothing can be Published before launch (D-071).
+   */
+  checklistAtLaunch: ChecklistLine[];
   /** Section i's entries: serving directors first, by name, then those no longer serving. */
   directors: WorkspaceDirector[];
   /** Copy-or-notice duties (D-097): open ones first by due date, then those done. */
   duties: WorkspaceDuty[];
 }
+
+/** One required section on the section checklist (D-094). */
+export interface ChecklistLine {
+  section: ChecklistSection;
+  heading: string;
+  status: SectionStatus;
+}
+
+/** What the section status rules read of a document. */
+type CountedDocument = Pick<
+  PostedDocument,
+  | "section"
+  | "amendsDocumentId"
+  | "proposed"
+  | "fiscalYear"
+  | "directorEntryId"
+  | "certificateKind"
+  | "title"
+  | "documentDate"
+  | "expiresOn"
+>;
 
 /** A document as owners see it now: the version on show and when it was Published. */
 export interface PostedDocument {
@@ -360,8 +387,10 @@ export async function listAssociationDocuments(
       flagged.set(section, await flaggedContractsShown(tx, section, today));
     }
 
-    const statusOf = (section: ChecklistSection) => {
-      const inSection = posted.filter((document) => document.section === section);
+    // What counts for a section: what owners see now or, before launch, what
+    // will be there once it is published too.
+    const statusOf = (section: ChecklistSection, counted: readonly CountedDocument[] = posted) => {
+      const inSection = counted.filter((document) => document.section === section);
       // A base governing document is what counts for a–c, and an adopted budget for f (D-094).
       const counting = inSection.filter(
         (document) =>
@@ -412,6 +441,19 @@ export async function listAssociationDocuments(
       heading: SECTIONS.find((info) => info.section === section)!.heading,
       status: statusOf(section),
     }));
+    // Nothing can be Published before launch, so the launch checklist counts an
+    // uploaded document waiting to be Published as there (D-071, D-094).
+    const serving = new Set(servingDirectors.map((director) => director.id));
+    const waiting = documents.filter(
+      (document) =>
+        document.ownerArea.kind === "not_published" &&
+        (document.directorEntryId === null || serving.has(document.directorEntryId)),
+    );
+    const checklistAtLaunch = CHECKLIST_SECTIONS.map((section) => ({
+      section,
+      heading: SECTIONS.find((info) => info.section === section)!.heading,
+      status: statusOf(section, [...posted, ...waiting]),
+    }));
     const duties = (await copyOrNoticeDuties(tx, documents, calendar)).toSorted(
       (a, b) => Number(a.done !== null) - Number(b.done !== null) || a.dueOn.localeCompare(b.dueOn) || a.title.localeCompare(b.title),
     );
@@ -420,7 +462,7 @@ export async function listAssociationDocuments(
         (document) => document.publication === null,
       ),
     );
-    return { unsorted: await unsortedFiles(tx), waitingToPublish, sections, checklist, directors, duties };
+    return { unsorted: await unsortedFiles(tx), waitingToPublish, sections, checklist, checklistAtLaunch, directors, duties };
   });
 }
 

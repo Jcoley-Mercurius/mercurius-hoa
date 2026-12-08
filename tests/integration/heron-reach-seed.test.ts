@@ -112,6 +112,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       ["association.record_budget", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
       ["association.record_budget", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
       ["roster.apply_upload", DANA_WHITFIELD.name, "2026-07-20T18:00:00.000Z"],
+      // The seed checks the launch checklist is complete before it launches (D-153).
+      ["association.tick_launch_contracts", DANA_WHITFIELD.name, "2026-08-18T18:00:00.000Z"],
       ["association.launch", DANA_WHITFIELD.name, "2026-08-18T18:00:00.000Z"],
     ]);
     expect(audit.at(-1)?.detail).toEqual({ authorisingDirector: "Marjorie Keane", previousWebsite: "none" });

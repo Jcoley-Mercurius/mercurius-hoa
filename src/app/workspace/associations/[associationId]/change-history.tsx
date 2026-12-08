@@ -21,10 +21,19 @@ function describe(entry: AuditEntry): string {
       return detail.photo ? "Changed the homepage photo" : "Changed the homepage photo's description";
     case "association.remove_homepage_photo":
       return "Removed the homepage photo";
-    case "association.launch":
-      return "Launched the Public Site and Owner Area";
+    case "association.launch": {
+      const previous =
+        detail.previousWebsite === "none"
+          ? "; no previous website"
+          : typeof detail.previousWebsite === "string"
+            ? `; previous website ${detail.previousWebsite}`
+            : "";
+      return `Launched the Public Site and Owner Area, authorised by ${String(detail.authorisingDirector)}${previous}`;
+    }
     case "association.take_offline":
-      return "Took the Public Site and Owner Area offline";
+      return `Took the Public Site and Owner Area offline, authorised by ${String(detail.authorisingDirector)}: ${String(detail.reason)}`;
+    case "association.tick_launch_contracts":
+      return "Ticked that the current contracts are entered, including the management agreement";
     default:
       return entry.command;
   }
