@@ -1,5 +1,6 @@
 "use server";
 
+import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { launchSite, takeSiteOffline, tickLaunchContracts, type PreviousWebsite } from "@/server/associations/commands";
@@ -67,5 +68,8 @@ export async function tickLaunchContractsAction(associationId: string): Promise<
   const actor = await managerActor(associationId);
   const refused = await attempt(() => peopleServices().run(tickLaunchContracts, actor, { associationId }));
   if (refused) return refused;
-  redirect(`/associations/${associationId}#launch-checklist`);
+  // The checklist is on this page: re-render it in place. A redirect to the
+  // same page with only a #fragment is a scroll, not a fresh render.
+  refresh();
+  return { problem: null };
 }

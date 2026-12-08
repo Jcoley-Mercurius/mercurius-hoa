@@ -62,32 +62,35 @@ function LaunchFields({ values }: { values: Record<string, string> | undefined }
 
 /** Takes the live site offline with a reason and a typed director, after a warning (D-071). */
 export function TakeSiteOfflineForm({ associationId }: { associationId: string }) {
-  const [state, action] = useActionState(takeSiteOfflineAction.bind(null, associationId), EMPTY);
+  const [state, action] = useRoundedAction(takeSiteOfflineAction.bind(null, associationId));
   return (
     <form action={action} noValidate>
       <FormProblem message={state.problem} />
-      <Field
-        label="Why the site is going offline"
-        hint="Logged with the change, such as “A document was posted by mistake”."
-        name="reason"
-        autoComplete="off"
-        defaultValue={state.values?.reason}
-        required
-      />
-      <Field
-        label="Authorising director"
-        hint="The director who authorised taking it offline."
-        name="authorisingDirector"
-        autoComplete="off"
-        defaultValue={state.values?.authorisingDirector}
-        required
-      />
-      <CheckboxField
-        label="Take the Public Site and Owner Area offline"
-        hint="Owners and the public see nothing of the Association until a Manager launches it again, and nothing can be published meanwhile."
-        name="confirm"
-        value="yes"
-      />
+      {/* Remounted each round, so what was typed survives a problem. */}
+      <div key={state.round}>
+        <Field
+          label="Why the site is going offline"
+          hint="Logged with the change, such as “A document was posted by mistake”."
+          name="reason"
+          autoComplete="off"
+          defaultValue={state.values?.reason}
+          required
+        />
+        <Field
+          label="Authorising director"
+          hint="The director who authorised taking it offline."
+          name="authorisingDirector"
+          autoComplete="off"
+          defaultValue={state.values?.authorisingDirector}
+          required
+        />
+        <CheckboxField
+          label="Take the Public Site and Owner Area offline"
+          hint="Owners and the public see nothing of the Association until a Manager launches it again, and nothing can be published meanwhile."
+          name="confirm"
+          value="yes"
+        />
+      </div>
       <SubmitButton>Take the site offline now</SubmitButton>
     </form>
   );
