@@ -140,7 +140,14 @@ export async function resetSecondFactorAction(memberId: string): Promise<FormSta
 // ---------------------------------------------------------------------------
 
 /** What each address action shows once done, keyed by the ?done= it redirects with. */
-export type AddressDone = "subdomain" | "connected" | "configured" | "not-configured" | "released" | "left";
+export type AddressDone =
+  | "subdomain"
+  | "connected"
+  | "configured"
+  | "not-configured"
+  | "released"
+  | "left"
+  | "left-domain-on-hosting";
 
 async function addressAction(
   associationId: string,
@@ -210,7 +217,7 @@ export async function recordDepartureAction(associationId: string, _previous: Fo
   }
   if (!confirmed) return { problem: "Tick the box to confirm. This can't be undone.", values };
   return addressAction(associationId, values, async (staff) => {
-    await recordDeparture(staffServices(), staff, associationId, input);
-    return "left";
+    const { hostingFailure } = await recordDeparture(staffServices(), staff, associationId, input);
+    return hostingFailure ? "left-domain-on-hosting" : "left";
   });
 }

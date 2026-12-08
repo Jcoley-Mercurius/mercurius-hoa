@@ -35,6 +35,8 @@ const DONE: Record<AddressDone, string> = {
     "The DNS records aren't set yet. Check again once the Association has set them; a DNS change can take a few hours to show.",
   released: "The domain is released. The Mercurius address serves the website again.",
   left: "Recorded. The website is offline, its own domain is released and its records are read-only.",
+  "left-domain-on-hosting":
+    "Recorded. The website is offline and its records are read-only. Vercel couldn't remove its own domain just now: it serves nothing, but remove it from the Vercel project by hand.",
 };
 
 /** One Association's setup facts, Managers and Manager invitations (D-063). */
@@ -187,13 +189,16 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
                     </tr>
                   </thead>
                   <tbody>
-                    {ownDomain.dnsRecords.map((record) => (
+                    {/* Once it works, the verification record has done its job. */}
+                    {ownDomain.dnsRecords
+                      .filter((record) => !(ownDomain.configured && record.type === "TXT"))
+                      .map((record) => (
                       <tr key={`${record.type} ${record.name} ${record.value}`} className="border-b border-border align-top">
                         <td className="py-3 pr-4">{record.type}</td>
                         <td className="py-3 pr-4 font-mono break-all">{record.name}</td>
                         <td className="py-3 font-mono break-all">{record.value}</td>
                       </tr>
-                    ))}
+                      ))}
                   </tbody>
                 </table>
                 {!ownDomain.configured && <CheckDomainForm associationId={association.id} />}

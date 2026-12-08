@@ -209,7 +209,7 @@ describe("leaving Mercurius HOA", () => {
         authorisingDirector: "Dana Director",
         writtenInstruction: "Letter of 1 December 2026, e-mailed to support",
       }),
-    ).toEqual({ releasedDomain: domain });
+    ).toEqual({ releasedDomain: domain, hostingFailure: null });
 
     // Its addresses serve nothing: not the site, and not a redirect.
     expect(hosting.released).toEqual([domain]);
@@ -249,6 +249,24 @@ describe("leaving Mercurius HOA", () => {
 
     const entry = (await listMercuriusActivity(database, associationId)).find((e) => e.command === "association.leave");
     expect(entry?.detail).toMatchObject({ authorisingDirector: "Dana Director", tookSiteOffline: true, releasedDomain: domain });
+  });
+
+  it("doesn't wait on hosting: the Association leaves even when Vercel can't release the domain", async () => {
+    const world = await setUp();
+    const { services, staff, hosting, associationId } = world;
+    await launch(world);
+    const domain = `${uniqueSubdomain("own")}.example`;
+    await connectOwnDomain(services, staff, associationId, domain);
+
+    hosting.failNext = "Vercel couldn't remove it (503).";
+    expect(
+      await recordDeparture(services, staff, associationId, {
+        authorisingDirector: "Dana Director",
+        writtenInstruction: "Letter of 1 December 2026",
+      }),
+    ).toEqual({ releasedDomain: domain, hostingFailure: "Vercel couldn't remove it (503)." });
+    expect(await getDeparture(database, associationId)).not.toBeNull();
+    expect(await route({ domain })).toEqual({ kind: "none" });
   });
 
   it("needs the director and the written instruction", async () => {

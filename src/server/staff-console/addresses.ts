@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 
 import { normaliseOwnDomain, ownDomainProblem, subdomainProblem } from "@/lib/routing/address";
-import { CommandRefused } from "@/server/commands/command";
+import { CommandRefused, READ_ONLY } from "@/server/commands/command";
 import type { Tx } from "@/server/db/database";
 import { HostingFailed } from "@/server/domains/hosting";
 import { hoaDomain } from "@/server/env";
@@ -57,26 +57,31 @@ async function addressFacts(tx: Tx, command: string, associationId: string) {
     .where("id", "=", associationId)
     .executeTakeFirst();
   if (!row) throw new CommandRefused(command, "There is no such Association.");
-  if (row.leftAt) {
-    throw new CommandRefused(command, "This Association has left Mercurius HOA, so its records are read-only.");
-  }
+  if (row.leftAt) throw new CommandRefused(command, READ_ONLY);
   return { subdomain: row.subdomain!, ownDomain: row.ownDomain, configured: row.ownDomainConfigured === true };
 }
 
-/** Runs a staff_console function, turning its refusals into the command's. */
-async function record(services: StaffServices, command: string, work: (tx: Tx) => Promise<unknown>) {
+/**
+ * Runs a staff_console function. The checks above refuse every ordinary case
+ * with their own message; the function refuses again only when someone else
+ * changed the same Association or address in between.
+ */
+async function recordWithStaffFunction(services: StaffServices, command: string, work: (tx: Tx) => Promise<unknown>) {
   try {
     await services.database.transaction(work);
   } catch (error) {
-    for (const code of ["P0002", "23505", "23514"]) {
-      if (isPostgresError(error, code)) throw new CommandRefused(command, `${error.message}.`);
+    if (isPostgresError(error, "23505")) {
+      throw new CommandRefused(command, "Another Association has just taken that address. Reload the page and try again.");
+    }
+    if (isPostgresError(error, "23514") || isPostgresError(error, "P0002")) {
+      throw new CommandRefused(command, "Someone else has just changed this Association. Reload the page and try again.");
     }
     throw error;
   }
 }
 
-/** Calls hosting, turning its failure into the command's refusal. */
-async function onHosting<T>(command: string, work: () => Promise<T>): Promise<T> {
+/** Calls hosting, turning its failure into the command's refusal: nothing is recorded. */
+async function callHosting<T>(command: string, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
@@ -106,7 +111,7 @@ export async function changeSubdomain(
   const subdomain = input.trim().toLowerCase();
 
   let from = "";
-  await record(services, CHANGE_SUBDOMAIN, async (tx) => {
+  await recordWithStaffFunction(services, CHANGE_SUBDOMAIN, async (tx) => {
     const facts = await addressFacts(tx, CHANGE_SUBDOMAIN, associationId);
     from = facts.subdomain;
     if (subdomain === from) throw new CommandRefused(CHANGE_SUBDOMAIN, `The subdomain is already "${subdomain}".`);
@@ -163,8 +168,8 @@ export async function connectOwnDomain(
     if (held) throw new CommandRefused(CONNECT_DOMAIN, `${domain} is another Association's own domain.`);
   });
 
-  const setup = await onHosting(CONNECT_DOMAIN, () => services.hosting.connect(domain));
-  await record(services, CONNECT_DOMAIN, (tx) =>
+  const setup = await callHosting(CONNECT_DOMAIN, () => services.hosting.connect(domain));
+  await recordWithStaffFunction(services, CONNECT_DOMAIN, (tx) =>
     sql`
       select staff_console.connect_own_domain(
         ${staff.id}::uuid, ${services.clock.now()}, ${associationId}::uuid, ${domain},
@@ -190,8 +195,8 @@ export async function checkOwnDomain(
     return facts.ownDomain;
   });
 
-  const setup = await onHosting(CHECK_DOMAIN, () => services.hosting.check(domain));
-  await record(services, CHECK_DOMAIN, (tx) =>
+  const setup = await callHosting(CHECK_DOMAIN, () => services.hosting.check(domain));
+  await recordWithStaffFunction(services, CHECK_DOMAIN, (tx) =>
     sql`
       select staff_console.record_own_domain_check(
         ${staff.id}::uuid, ${services.clock.now()}, ${associationId}::uuid, ${domain}, ${setup.configured}
@@ -216,8 +221,8 @@ export async function releaseOwnDomain(
     return facts.ownDomain;
   });
 
-  await onHosting(RELEASE_DOMAIN, () => services.hosting.release(domain));
-  await record(services, RELEASE_DOMAIN, (tx) =>
+  await callHosting(RELEASE_DOMAIN, () => services.hosting.release(domain));
+  await recordWithStaffFunction(services, RELEASE_DOMAIN, (tx) =>
     sql`
       select staff_console.release_own_domain(${staff.id}::uuid, ${services.clock.now()}, ${associationId}::uuid, ${domain})
     `.execute(tx),
@@ -249,24 +254,24 @@ export function checkDeparture(input: Departure): DepartureProblems {
 
 /**
  * Records that an Association has left Mercurius HOA, on a director's written
- * instruction (D-071, D-073). Its own domain is released from hosting; its
- * Public Site and Owner Area go offline; its records become read-only. Nothing
- * is deleted, and it can't be undone in the first release.
+ * instruction (D-071, D-073). Its Public Site and Owner Area go offline, its
+ * records become read-only and its own domain is released, recorded first and
+ * then removed from hosting. Nothing is deleted, and it can't be undone in the
+ * first release.
  */
 export async function recordDeparture(
   services: StaffServices,
   staff: SignedInStaff,
   associationId: string,
   input: Departure,
-): Promise<{ releasedDomain: string | null }> {
+): Promise<{ releasedDomain: string | null; hostingFailure: string | null }> {
   const problems = Object.values(checkDeparture(input));
   if (problems.length > 0) throw new CommandRefused(LEAVE, problems.join(" "));
 
   const domain = await services.database.transaction(
     async (tx) => (await addressFacts(tx, LEAVE, associationId)).ownDomain,
   );
-  if (domain) await onHosting(LEAVE, () => services.hosting.release(domain));
-  await record(services, LEAVE, (tx) =>
+  await recordWithStaffFunction(services, LEAVE, (tx) =>
     sql`
       select staff_console.record_departure(
         ${staff.id}::uuid, ${services.clock.now()}, ${associationId}::uuid,
@@ -274,5 +279,14 @@ export async function recordDeparture(
       )
     `.execute(tx),
   );
-  return { releasedDomain: domain };
+  // Leaving never waits on hosting: the app already serves nothing at the
+  // domain. If hosting can't release it now, staff remove it there by hand.
+  if (!domain) return { releasedDomain: null, hostingFailure: null };
+  try {
+    await services.hosting.release(domain);
+    return { releasedDomain: domain, hostingFailure: null };
+  } catch (error) {
+    if (error instanceof HostingFailed) return { releasedDomain: domain, hostingFailure: error.message };
+    throw error;
+  }
 }

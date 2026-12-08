@@ -33,10 +33,15 @@ export function subdomainProblem(label: string): SubdomainProblem | null {
   return null;
 }
 
+/** A host name as addresses compare it: lower case, with no final dot. */
+function normaliseHost(name: string): string {
+  return name.trim().toLowerCase().replace(/\.$/, "");
+}
+
 export function surfaceForHost(host: string | null | undefined, hoaDomain: string): Surface {
   if (!host) return { kind: "none" };
-  const hostname = host.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
-  const domain = hoaDomain.trim().toLowerCase().replace(/\.$/, "");
+  const hostname = normaliseHost(host.trim().replace(/:\d+$/, ""));
+  const domain = normaliseHost(hoaDomain);
   const suffix = `.${domain}`;
   if (!hostname.endsWith(suffix)) {
     return hostname !== domain && isHostName(hostname) ? { kind: "own-domain", domain: hostname } : { kind: "none" };
@@ -63,7 +68,7 @@ function isHostName(name: string): boolean {
 
 /** An own domain as staff typed it, in the form it is kept: lower case, no final dot. */
 export function normaliseOwnDomain(input: string): string {
-  return input.trim().toLowerCase().replace(/\.$/, "");
+  return normaliseHost(input);
 }
 
 export type OwnDomainProblem = "malformed" | "mercurius";
@@ -74,7 +79,7 @@ export type OwnDomainProblem = "malformed" | "mercurius";
  */
 export function ownDomainProblem(domain: string, hoaDomain: string): OwnDomainProblem | null {
   if (!isHostName(domain)) return "malformed";
-  const mercurius = hoaDomain.trim().toLowerCase().replace(/\.$/, "");
+  const mercurius = normaliseHost(hoaDomain);
   if (domain === mercurius || domain.endsWith(`.${mercurius}`)) return "mercurius";
   return null;
 }
