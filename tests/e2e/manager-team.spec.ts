@@ -94,7 +94,9 @@ test("staff record a change of Management Firm on a director's written instructi
     newLogin: { name: "Outgoing Owen", camLicenceNumber: "CAM 1", password: PASSWORD },
   });
 
-  await firstStaffSignIn(page, staffEmail());
+  const email = staffEmail();
+  await addStaffLogin({ name: "Casey Staff", email, password: PASSWORD });
+  await firstStaffSignIn(page, email);
   await page.goto(address("staff", `/associations/${associationId}`));
   await expect(page.getByRole("heading", { level: 1, name: "Anhinga Point Homeowners' Association, Inc." })).toBeVisible();
   await expect(page.getByRole("region", { name: "Managers" })).toContainText(managerEmail);
