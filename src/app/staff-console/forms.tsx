@@ -3,10 +3,13 @@
 import { useActionState } from "react";
 
 import { EnrolStep } from "@/components/enrol-step";
+import { withUploadedFile } from "@/components/upload-file";
 import { CheckboxField, CodeField, Field, FormProblem, SavedStatus, SelectField, SubmitButton } from "@/components/form";
 import type { Enrolment } from "@/server/people/sign-in";
 import {
   beginEnrolmentAction,
+  beginInstructionUploadAction,
+  changeFirmAction,
   changeSubdomainAction,
   checkDomainAction,
   completeEnrolmentAction,
@@ -14,6 +17,7 @@ import {
   createAssociationAction,
   recordDepartureAction,
   releaseDomainAction,
+  resetManagerFactorAction,
   resetSecondFactorAction,
   secondFactorAction,
   signInAction,
@@ -261,6 +265,133 @@ export function RecordDepartureForm({ associationId }: { associationId: string }
         value="yes"
       />
       <SubmitButton>Record that the Association has left</SubmitButton>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// An Association's Managers
+// ---------------------------------------------------------------------------
+
+/** Resets a Manager's lost second factor once the Management Firm has confirmed it by phone (D-126). */
+export function ResetManagerFactorForm({
+  associationId,
+  personId,
+  name,
+}: {
+  associationId: string;
+  personId: string;
+  name: string;
+}) {
+  const [state, action] = useActionState(resetManagerFactorAction.bind(null, associationId, personId), EMPTY);
+  if (state.done) return <SavedStatus message={state.done} />;
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <Field
+        label={`Phone check for ${name}`}
+        hint="Whom you phoned at the Management Firm, on which number, and what they confirmed. It is logged with the reset."
+        name="phoneCheck"
+        autoComplete="off"
+        defaultValue={state.values?.phoneCheck}
+        required
+        problem={state.fieldProblems?.phoneCheck}
+      />
+      <SubmitButton className="px-4 py-2 text-base">Reset {name}&apos;s second factor</SubmitButton>
+    </form>
+  );
+}
+
+/**
+ * Records a change of Management Firm on a director's written instruction
+ * (D-067): the instruction is uploaded, the current Managers are removed and the
+ * incoming Manager is invited.
+ */
+export function ChangeFirmForm({ associationId }: { associationId: string }) {
+  const [state, action] = useActionState(
+    (previous: FormState, form: FormData) =>
+      withUploadedFile(
+        form,
+        {
+          fileField: "instruction",
+          uploadField: "instructionUploadId",
+          what: "The written instruction",
+          begin: () => beginInstructionUploadAction(associationId),
+        },
+        (sent) => changeFirmAction(associationId, previous, sent),
+      ),
+    EMPTY,
+  );
+  const problems = state.fieldProblems ?? {};
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <Field
+        label="Authorising director"
+        hint="The director whose written instruction this is."
+        name="authorisingDirector"
+        autoComplete="off"
+        defaultValue={state.values?.authorisingDirector}
+        required
+        problem={problems.authorisingDirector}
+      />
+      <Field
+        label="Written instruction"
+        hint="The director's letter or e-mail, as a file of at most 50 MB. It is kept with the Association's records, and its Managers can open it."
+        name="instruction"
+        type="file"
+        required
+        problem={problems.instructionUploadId}
+      />
+      <Field
+        label="Incoming Management Firm"
+        hint="It replaces the firm's name and business contact on the Association record and homepage."
+        name="firmName"
+        autoComplete="off"
+        defaultValue={state.values?.firmName}
+        required
+        problem={problems.firmName}
+      />
+      <Field
+        label="Firm's business address (optional)"
+        name="firmAddress"
+        autoComplete="off"
+        defaultValue={state.values?.firmAddress}
+      />
+      <Field
+        label="Firm's business telephone (optional)"
+        name="firmPhone"
+        type="tel"
+        autoComplete="off"
+        defaultValue={state.values?.firmPhone}
+      />
+      <Field
+        label="Firm's business e-mail address (optional)"
+        name="firmEmail"
+        type="email"
+        autoComplete="off"
+        spellCheck={false}
+        defaultValue={state.values?.firmEmail}
+        problem={problems.firmEmail}
+      />
+      <Field
+        label="Incoming Manager's e-mail address"
+        hint="They are e-mailed an invitation that lasts 7 days."
+        name="managerEmail"
+        type="email"
+        autoComplete="off"
+        spellCheck={false}
+        defaultValue={state.values?.managerEmail}
+        required
+        problem={problems.managerEmail}
+      />
+      <CheckboxField
+        label="Remove every current Manager and withdraw their unaccepted invitations"
+        hint="They lose access at once. Their names stay on what they did."
+        name="confirm"
+        value="yes"
+      />
+      <SubmitButton>Record the change of Management Firm</SubmitButton>
     </form>
   );
 }

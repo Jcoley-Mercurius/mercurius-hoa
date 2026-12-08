@@ -24,7 +24,7 @@ import { placementRule, type SettingRule } from "@/server/notices/document-place
 import type { NoticeAgendaDocument, NoticeAgendaItem } from "@/server/notices/queries";
 import type { FormState } from "../act";
 import { RedactionChecklist } from "../redaction-checklist";
-import { withUploadedFile } from "../upload-file";
+import { withUploadedFile } from "@/components/upload-file";
 import { EMPTY, typed, useRoundedAction } from "../rounded-action";
 import {
   addAgendaItemAction,

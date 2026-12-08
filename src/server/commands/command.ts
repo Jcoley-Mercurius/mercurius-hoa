@@ -186,8 +186,9 @@ async function hasLeft(tx: Tx, associationId: string): Promise<boolean> {
 }
 
 async function holdsManagerRole(tx: Tx, associationId: string, personId: string): Promise<boolean> {
+  // A removed Manager has no role now (D-067).
   const role = await tx
-    .selectFrom("managerRole")
+    .selectFrom("currentManagerRole")
     .select("id")
     .where("associationId", "=", associationId)
     .where("personId", "=", personId)

@@ -104,8 +104,10 @@ test("staff rename the subdomain, connect an own domain, and record that the Ass
   await expect(page.getByRole("main").getByRole("alert")).toHaveText(
     "Check the details below, and tick the box to confirm.",
   );
-  await page.getByLabel("Authorising director").fill("Dana Director");
-  await page.getByLabel("Written instruction").fill("Letter of 1 December 2026, e-mailed to support");
+  // The change-of-firm form has the same labels, so look only in this section.
+  const leaving = page.getByRole("region", { name: "Leaving Mercurius HOA" });
+  await leaving.getByLabel("Authorising director").fill("Dana Director");
+  await leaving.getByLabel("Written instruction").fill("Letter of 1 December 2026, e-mailed to support");
   await page.getByLabel("Take the website offline, release its own domain and make its records read-only").check();
   await page.getByRole("button", { name: "Record that the Association has left" }).click();
   await expect(status).toHaveText(

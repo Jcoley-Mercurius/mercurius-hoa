@@ -10,7 +10,11 @@ import { CommandRefused } from "@/server/commands/command";
 import type { Tx } from "@/server/db/database";
 import { deliverRecorded, keptCopy, withheldAsDemonstration, type PendingEmail } from "@/server/mail/outbox";
 import { isMercuriusAddress, normaliseEmail } from "@/server/people/addresses";
-import { invitationExpiry, invitationStatus, type InvitationStatus } from "@/server/people/invitation-status";
+import {
+  invitationExpiry,
+  managerInvitationStatus,
+  type ManagerInvitationStatus,
+} from "@/server/people/invitation-status";
 import {
   managerInvitationEmail,
   newInvitationToken,
@@ -44,6 +48,8 @@ export interface AssociationSetup {
   ownDomain: SetupOwnDomain | null;
   /** When and on whose instruction it left Mercurius HOA, if it has (D-073). */
   departure: SetupDeparture | null;
+  /** The Management Firm on file: the contact staff phone before resetting a Manager's second factor (D-126). */
+  firm: { name: string | null; phone: string | null };
 }
 
 export interface SetupOwnDomain {
@@ -71,6 +77,8 @@ export interface SetupManager {
   name: string;
   email: string;
   grantedAt: Date;
+  /** Whether they have an authenticator app that staff could reset (D-126). */
+  twoFactorEnabled: boolean;
 }
 
 export interface SetupInvitation {
@@ -78,7 +86,18 @@ export interface SetupInvitation {
   email: string;
   invitedAt: Date;
   expiresAt: Date;
-  status: InvitationStatus;
+  status: ManagerInvitationStatus;
+}
+
+/** A change of Management Firm recorded on a director's written instruction (D-067). */
+export interface SetupFirmChange {
+  id: string;
+  changedAt: Date;
+  authorisingDirector: string;
+  instructionFileName: string | null;
+  outgoingFirmName: string | null;
+  incomingFirmName: string;
+  incomingManagerEmail: string;
 }
 
 export interface AssociationSetupSummary extends AssociationSetup {
@@ -89,6 +108,8 @@ export interface AssociationSetupDetail extends AssociationSetupSummary {
   invitations: SetupInvitation[];
   /** Subdomains it has given up, newest first; each redirects to its current address. */
   formerSubdomains: FormerSubdomain[];
+  /** Changes of Management Firm, newest first. */
+  firmChanges: SetupFirmChange[];
 }
 
 /** The name an Association goes by. */
@@ -115,6 +136,8 @@ function setupQuery(tx: Tx) {
       "leftAt",
       "leftAuthorisingDirector",
       "leftWrittenInstruction",
+      "firmName",
+      "firmPhone",
     ]);
 }
 
@@ -145,6 +168,7 @@ function toSetup(row: SetupRow): AssociationSetup {
           writtenInstruction: row.leftWrittenInstruction!,
         }
       : null,
+    firm: { name: row.firmName, phone: row.firmPhone },
   };
 }
 
@@ -153,14 +177,20 @@ async function managersOf(tx: Tx, associationIds: string[]): Promise<Map<string,
   if (associationIds.length === 0) return byAssociation;
   const rows = await tx
     .selectFrom("staffConsole.associationManager")
-    .select(["associationId", "personId", "name", "email", "grantedAt"])
+    .select(["associationId", "personId", "name", "email", "grantedAt", "twoFactorEnabled"])
     .where("associationId", "in", associationIds)
     .orderBy("grantedAt")
     .orderBy("name")
     .execute();
   for (const row of rows) {
     const managers = byAssociation.get(row.associationId!) ?? [];
-    managers.push({ personId: row.personId!, name: row.name!, email: row.email!, grantedAt: new Date(row.grantedAt!) });
+    managers.push({
+      personId: row.personId!,
+      name: row.name!,
+      email: row.email!,
+      grantedAt: new Date(row.grantedAt!),
+      twoFactorEnabled: row.twoFactorEnabled!,
+    });
     byAssociation.set(row.associationId!, managers);
   }
   return byAssociation;
@@ -192,7 +222,7 @@ export async function getAssociationSetup(
     const managers = (await managersOf(tx, [associationId])).get(associationId) ?? [];
     const invitations = await tx
       .selectFrom("staffConsole.managerInvitation")
-      .select(["id", "email", "invitedAt", "expiresAt", "accepted", "replaced"])
+      .select(["id", "email", "invitedAt", "expiresAt", "accepted", "replaced", "withdrawn"])
       .where("associationId", "=", associationId)
       .orderBy("invitedAt", "desc")
       .execute();
@@ -203,10 +233,33 @@ export async function getAssociationSetup(
       .orderBy("retiredAt", "desc")
       .orderBy("subdomain")
       .execute();
+    const firmChanges = await tx
+      .selectFrom("staffConsole.managementFirmChange")
+      .select([
+        "id",
+        "changedAt",
+        "authorisingDirector",
+        "instructionFileName",
+        "outgoingFirmName",
+        "incomingFirmName",
+        "incomingManagerEmail",
+      ])
+      .where("associationId", "=", associationId)
+      .orderBy("changedAt", "desc")
+      .execute();
     return {
       ...toSetup(row),
       managers,
       formerSubdomains: former.map((f) => ({ subdomain: f.subdomain!, retiredAt: new Date(f.retiredAt!) })),
+      firmChanges: firmChanges.map((change) => ({
+        id: change.id!,
+        changedAt: new Date(change.changedAt!),
+        authorisingDirector: change.authorisingDirector!,
+        instructionFileName: change.instructionFileName,
+        outgoingFirmName: change.outgoingFirmName,
+        incomingFirmName: change.incomingFirmName!,
+        incomingManagerEmail: change.incomingManagerEmail!,
+      })),
       invitations: invitations.map((invitation) => {
         const expiresAt = new Date(invitation.expiresAt!);
         return {
@@ -214,7 +267,10 @@ export async function getAssociationSetup(
           email: invitation.email!,
           invitedAt: new Date(invitation.invitedAt!),
           expiresAt,
-          status: invitationStatus({ expiresAt, accepted: invitation.accepted!, replaced: invitation.replaced! }, now),
+          status: managerInvitationStatus(
+            { expiresAt, accepted: invitation.accepted!, replaced: invitation.replaced!, withdrawn: invitation.withdrawn! },
+            now,
+          ),
         };
       }),
     };
@@ -319,15 +375,30 @@ export async function subdomainHeld(tx: Tx, subdomain: string): Promise<boolean>
   return current !== undefined || former !== undefined;
 }
 
+/** A Manager invitation's link, e-mail and kept copy, ready for a staff_console function to record. */
+export interface ConsoleInvitation {
+  email: string;
+  tokenHash: string;
+  expiresAt: Date;
+  subject: string;
+  /** The copy kept, with the one-time link left out. */
+  keptBody: string;
+  /** Withheld as a demonstration's (D-151), so never sent. */
+  withheld: boolean;
+  /** What to send once the transaction commits. */
+  send: { to: string[]; subject: string; text: string };
+}
+
 /**
- * Invites a Manager inside a Staff Console transaction, with 02's link and
- * e-mail. Returns the message to send once the transaction commits.
+ * Checks that an address can be invited to manage the Association and makes the
+ * invitation's link and e-mail, with 02's wording, inside a Staff Console
+ * transaction. The staff_console function then records it.
  */
-async function inviteManagerFromConsole(
+export async function prepareConsoleInvitation(
   tx: Tx,
-  { staffId, now, associationId, email }: { staffId: string; now: Date; associationId: string; email: string },
-): Promise<{ invitationId: string; pending: PendingEmail | null }> {
-  const command = "manager.invite";
+  command: string,
+  { now, associationId, email }: { now: Date; associationId: string; email: string },
+): Promise<ConsoleInvitation> {
   const { rows } = await sql<{
     associationName: string;
     timeZone: string;
@@ -358,24 +429,38 @@ async function inviteManagerFromConsole(
     token,
     expiresAt,
   });
-  const withheld = withheldAsDemonstration({ demo: facts.demo, to: email, audience: message.audience });
-  const { rows: written } = await sql<{ invitationId: string; messageId: string | null }>`
-    select invitation_id as "invitationId", message_id as "messageId"
-    from staff_console.invite_manager(
-      ${staffId}::uuid, ${now}, ${associationId}::uuid, ${email}, ${tokenHash}, ${expiresAt},
-      ${message.subject}, ${keptCopy(message)}, ${withheld}
-    )
-  `.execute(tx);
-  const { invitationId, messageId } = written[0]!;
   return {
-    invitationId,
-    pending: messageId
-      ? { messageId, associationId, email: { to: [email], subject: message.subject, text: message.text } }
-      : null,
+    email,
+    tokenHash,
+    expiresAt,
+    subject: message.subject,
+    keptBody: keptCopy(message),
+    withheld: withheldAsDemonstration({ demo: facts.demo, to: email, audience: message.audience }),
+    send: { to: [email], subject: message.subject, text: message.text },
   };
 }
 
-async function deliverFromConsole(services: StaffServices, pending: PendingEmail | null) {
+/**
+ * Invites a Manager inside a Staff Console transaction, with 02's link and
+ * e-mail. Returns the message to send once the transaction commits.
+ */
+async function inviteManagerFromConsole(
+  tx: Tx,
+  { staffId, now, associationId, email }: { staffId: string; now: Date; associationId: string; email: string },
+): Promise<{ invitationId: string; pending: PendingEmail | null }> {
+  const invitation = await prepareConsoleInvitation(tx, "manager.invite", { now, associationId, email });
+  const { rows: written } = await sql<{ invitationId: string; messageId: string | null }>`
+    select invitation_id as "invitationId", message_id as "messageId"
+    from staff_console.invite_manager(
+      ${staffId}::uuid, ${now}, ${associationId}::uuid, ${email}, ${invitation.tokenHash}, ${invitation.expiresAt},
+      ${invitation.subject}, ${invitation.keptBody}, ${invitation.withheld}
+    )
+  `.execute(tx);
+  const { invitationId, messageId } = written[0]!;
+  return { invitationId, pending: messageId ? { messageId, associationId, email: invitation.send } : null };
+}
+
+export async function deliverFromConsole(services: StaffServices, pending: PendingEmail | null) {
   if (!pending) return;
   await deliverRecorded({ transport: services.mailer, clock: services.clock }, [pending], (attempt) =>
     services.database.transaction(async (tx) => {

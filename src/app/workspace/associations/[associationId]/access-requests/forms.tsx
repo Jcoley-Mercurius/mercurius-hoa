@@ -6,7 +6,7 @@ import { Field, FormProblem, RadioGroupField, SelectField, SubmitButton, TextAre
 import { REFUSAL_REASON_ORDER, REFUSAL_REASONS } from "@/lib/access-requests";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import { EMPTY, typed, useRoundedAction } from "../rounded-action";
-import { withUploadedFile } from "../upload-file";
+import { withUploadedFile } from "@/components/upload-file";
 import {
   beginAccessRequestUploadAction,
   grantAccessRequestAction,

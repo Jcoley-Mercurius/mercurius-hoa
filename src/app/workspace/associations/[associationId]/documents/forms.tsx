@@ -27,7 +27,7 @@ import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import type { FormState } from "../act";
 import { RedactionChecklist } from "../redaction-checklist";
 import { EMPTY, typed, useRoundedAction } from "../rounded-action";
-import { withUploadedFile } from "../upload-file";
+import { withUploadedFile } from "@/components/upload-file";
 import {
   addAmendmentAction,
   addCertificateAction,

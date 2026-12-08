@@ -8,7 +8,7 @@ import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import type { FormState } from "../act";
 import { DetailsFields } from "../bid-requests/forms";
 import { typed, useRoundedAction } from "../rounded-action";
-import { withUploadedFile } from "../upload-file";
+import { withUploadedFile } from "@/components/upload-file";
 import {
   beginContractUploadAction,
   correctContractAction,

@@ -524,6 +524,14 @@ export interface CopyOrNoticeDone {
   recordedByName: string;
 }
 
+export interface CurrentManagerRole {
+  associationId: string | null;
+  grantedAt: Timestamp | null;
+  id: string | null;
+  invitationId: string | null;
+  personId: string | null;
+}
+
 export interface DirectorDeparture {
   associationId: string;
   directorEntryId: string;
@@ -582,6 +590,18 @@ export interface LoginEmailChange {
   tokenHash: string;
 }
 
+export interface ManagementFirmChange {
+  associationId: string;
+  authorisingDirector: string;
+  changedAt: Timestamp;
+  id: Generated<string>;
+  incomingFirmName: string;
+  incomingInvitationId: string;
+  instructionFileId: string;
+  outgoingFirmName: string | null;
+  recordedByStaffId: string;
+}
+
 export interface ManagerInvitation {
   associationId: string;
   email: string;
@@ -590,6 +610,14 @@ export interface ManagerInvitation {
   invitedAt: Timestamp;
   sequence: Generated<Int8>;
   tokenHash: string;
+}
+
+export interface ManagerRemoval {
+  associationId: string;
+  firmChangeId: string | null;
+  managerRoleId: string;
+  reason: string;
+  removedAt: Timestamp;
 }
 
 export interface ManagerRole {
@@ -942,6 +970,7 @@ export interface StaffConsoleAssociationManager {
   grantedAt: Timestamp | null;
   name: string | null;
   personId: string | null;
+  twoFactorEnabled: boolean | null;
 }
 
 export interface StaffConsoleAssociationSetup {
@@ -949,6 +978,8 @@ export interface StaffConsoleAssociationSetup {
   createdAt: Timestamp | null;
   demo: boolean | null;
   displayName: string | null;
+  firmName: string | null;
+  firmPhone: string | null;
   id: string | null;
   leftAt: Timestamp | null;
   leftAuthorisingDirector: string | null;
@@ -968,6 +999,17 @@ export interface StaffConsoleFormerSubdomain {
   subdomain: string | null;
 }
 
+export interface StaffConsoleManagementFirmChange {
+  associationId: string | null;
+  authorisingDirector: string | null;
+  changedAt: Timestamp | null;
+  id: string | null;
+  incomingFirmName: string | null;
+  incomingManagerEmail: string | null;
+  instructionFileName: string | null;
+  outgoingFirmName: string | null;
+}
+
 export interface StaffConsoleManagerInvitation {
   accepted: boolean | null;
   associationId: string | null;
@@ -976,6 +1018,7 @@ export interface StaffConsoleManagerInvitation {
   id: string | null;
   invitedAt: Timestamp | null;
   replaced: boolean | null;
+  withdrawn: boolean | null;
 }
 
 export interface StaffConsoleStaffMember {
@@ -1086,13 +1129,16 @@ export interface DB {
   contractPublication: ContractPublication;
   contractVersion: ContractVersion;
   copyOrNoticeDone: CopyOrNoticeDone;
+  currentManagerRole: CurrentManagerRole;
   directorDeparture: DirectorDeparture;
   directorEntry: DirectorEntry;
   emailDelivery: EmailDelivery;
   emailMessage: EmailMessage;
   formerSubdomain: FormerSubdomain;
   loginEmailChange: LoginEmailChange;
+  managementFirmChange: ManagementFirmChange;
   managerInvitation: ManagerInvitation;
+  managerRemoval: ManagerRemoval;
   managerRole: ManagerRole;
   notice: Notice;
   noticeAffidavit: NoticeAffidavit;
@@ -1129,6 +1175,7 @@ export interface DB {
   "staffConsole.associationManager": StaffConsoleAssociationManager;
   "staffConsole.associationSetup": StaffConsoleAssociationSetup;
   "staffConsole.formerSubdomain": StaffConsoleFormerSubdomain;
+  "staffConsole.managementFirmChange": StaffConsoleManagementFirmChange;
   "staffConsole.managerInvitation": StaffConsoleManagerInvitation;
   "staffConsole.staffMember": StaffConsoleStaffMember;
   storedFile: StoredFile;

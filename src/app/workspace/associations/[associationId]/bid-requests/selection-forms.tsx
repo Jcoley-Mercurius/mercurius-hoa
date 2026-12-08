@@ -8,7 +8,7 @@ import type { FormState } from "../act";
 import { attachSignedContractAction, beginContractUploadAction } from "../contracts/actions";
 import { DetailFields, SignedFileField } from "../contracts/forms";
 import { typed, useRoundedAction } from "../rounded-action";
-import { withUploadedFile } from "../upload-file";
+import { withUploadedFile } from "@/components/upload-file";
 import { recordSelectionAction, undoSelectionAction } from "./actions";
 
 /**

@@ -20,7 +20,7 @@ import type { PriceBasis } from "@/server/db/schema.generated";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import type { FormState } from "../act";
 import { EMPTY, typed, useRoundedAction } from "../rounded-action";
-import { withUploadedFile } from "../upload-file";
+import { withUploadedFile } from "@/components/upload-file";
 import { attachScopeDocumentAction, beginBidRequestUploadAction, recordBidAction } from "./actions";
 
 /**

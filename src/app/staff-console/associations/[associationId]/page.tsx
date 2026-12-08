@@ -8,11 +8,13 @@ import { staffServices } from "@/server/staff-console/runtime";
 import type { AddressDone } from "../../actions";
 import { INVITATION_STATUS_NAMES, setupStatusName, STAFF_TIME_ZONE } from "../../describe";
 import {
+  ChangeFirmForm,
   ChangeSubdomainForm,
   CheckDomainForm,
   ConnectDomainForm,
   RecordDepartureForm,
   ReleaseDomainForm,
+  ResetManagerFactorForm,
 } from "../../forms";
 import { PageFrame } from "../../page-frame";
 import { requireStaff } from "../../session";
@@ -28,6 +30,8 @@ type Props = {
 
 /** What the page says after an address action (D-065, D-073). */
 const DONE: Record<AddressDone, string> = {
+  "firm-changed":
+    "Recorded. The outgoing Managers are removed and the incoming Manager has been sent an invitation.",
   subdomain: "The subdomain is changed. The old address redirects to the new one.",
   connected: "The domain is connected. Give the Association the DNS records below, then check them.",
   configured: "The domain works. The Mercurius address now redirects to it.",
@@ -49,6 +53,7 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
   const association = await getAssociationSetup(services.database, associationId, services.clock.now());
   if (!association) notFound();
   const waiting = association.invitations.filter((invitation) => invitation.status !== "accepted");
+  const { firm } = association;
   const doneMessage = done && Object.hasOwn(DONE, done) ? DONE[done as AddressDone] : null;
   const { ownDomain, departure } = association;
 
@@ -92,13 +97,44 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
         {association.managers.length === 0 ? (
           <p>No Manager has accepted an invitation yet.</p>
         ) : (
-          <ul className="space-y-2">
-            {association.managers.map((manager) => (
-              <li key={manager.personId}>
-                <span className="font-semibold">{manager.name}</span>, {manager.email}
-              </li>
-            ))}
-          </ul>
+          <>
+            <p className="mb-6 max-w-prose">
+              If a Manager loses their authenticator app, phone the Management Firm&apos;s contact on file to confirm
+              it first:{" "}
+              {firm.phone ? (
+                <strong>
+                  {firm.name ?? "the firm"}, {firm.phone}
+                </strong>
+              ) : (
+                "no telephone is on file, so find the firm's number from its own records, never from the request"
+              )}
+              . Resetting removes their authenticator and backup codes and signs them out; they set up a new one at
+              their next sign-in.
+            </p>
+            <ul className="space-y-6">
+              {association.managers.map((manager) => (
+                <li key={manager.personId} className="border-l-4 border-border pl-4">
+                  <p>
+                    <span className="font-semibold">{manager.name}</span>, {manager.email}
+                  </p>
+                  <p className="mt-1 text-muted-foreground">
+                    {manager.twoFactorEnabled
+                      ? "Authenticator app set up"
+                      : "Sets up an authenticator app at next sign-in"}
+                  </p>
+                  {manager.twoFactorEnabled && !departure && (
+                    <div className="mt-3">
+                      <ResetManagerFactorForm
+                        associationId={association.id}
+                        personId={manager.personId}
+                        name={manager.name}
+                      />
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
         )}
 
         {waiting.length > 0 && (
@@ -125,6 +161,40 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
                 ))}
               </tbody>
             </table>
+          </>
+        )}
+      </section>
+
+      <section aria-labelledby="firm-heading" className="mt-12 border-t border-border pt-8">
+        <h2 id="firm-heading" className="mb-4 text-2xl font-semibold">
+          Management Firm
+        </h2>
+        <p className="mb-6 max-w-prose">On file: {firm.name ?? "not set by a Manager yet"}.</p>
+        {association.firmChanges.length > 0 && (
+          <>
+            <h3 className="mb-3 text-xl font-semibold">Changes of Management Firm</h3>
+            <ul className="mb-8 space-y-3">
+              {association.firmChanges.map((change) => (
+                <li key={change.id} className="border-l-4 border-border pl-4">
+                  <p>
+                    {formatInstant(change.changedAt, STAFF_TIME_ZONE)}: from {change.outgoingFirmName ?? "no firm on file"}{" "}
+                    to {change.incomingFirmName}, on {change.authorisingDirector}&apos;s written instruction
+                    {change.instructionFileName ? ` (${change.instructionFileName})` : ""}.
+                  </p>
+                  <p className="text-muted-foreground">Incoming Manager invited: {change.incomingManagerEmail}</p>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {!departure && (
+          <>
+            <h3 className="mb-3 text-xl font-semibold">Record a change of Management Firm</h3>
+            <p className="mb-6 max-w-prose">
+              Only on a director&apos;s written instruction. Every current Manager is removed, invitations they sent
+              are withdrawn, the firm on file is replaced and the incoming Manager is invited.
+            </p>
+            <ChangeFirmForm associationId={association.id} />
           </>
         )}
       </section>
