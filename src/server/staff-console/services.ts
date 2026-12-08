@@ -1,4 +1,5 @@
 import type { Clock } from "@/server/clock/clock";
+import { defaultDomainHosting, type DomainHosting } from "@/server/domains/hosting";
 import type { MailTransport } from "@/server/mail/transport";
 import { isMercuriusAddress } from "@/server/people/addresses";
 import {
@@ -15,30 +16,34 @@ import type { StaffConsoleDatabase } from "./database";
 
 /**
  * What the Staff Console runs on: the Staff login instance, its throttle, the
- * Staff Console's database role, the clock and the mail transport. Nothing here
- * reaches the Workspace's role (D-121).
+ * Staff Console's database role, the clock, the mail transport and the hosting
+ * that serves own domains. Nothing here reaches the Workspace's role (D-121).
  */
 export interface StaffServices extends LoginServices {
   database: StaffConsoleDatabase;
   clock: Clock;
   mailer: MailTransport;
+  hosting: DomainHosting;
 }
 
 export function createStaffServices({
   database,
   clock,
   mailer,
+  hosting = defaultDomainHosting(),
   connectionString,
 }: {
   database: StaffConsoleDatabase;
   clock: Clock;
   mailer: MailTransport;
+  hosting?: DomainHosting;
   connectionString?: string;
 }): StaffServices {
   return {
     database,
     clock,
     mailer,
+    hosting,
     auth: createStaffAuth({ connectionString }),
     // Staff attempts are kept in staff.attempt, through the Staff Console's own role.
     throttle: createThrottle({

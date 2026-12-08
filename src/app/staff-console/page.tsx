@@ -4,7 +4,7 @@ import Link from "next/link";
 import { siteOrigin } from "@/server/env";
 import { listAssociationSetups, setupName } from "@/server/staff-console/associations";
 import { staffServices } from "@/server/staff-console/runtime";
-import { SITE_STATUS_NAMES } from "./describe";
+import { setupStatusName } from "./describe";
 import { PageFrame } from "./page-frame";
 import { requireStaff } from "./session";
 
@@ -49,13 +49,16 @@ export default async function Associations() {
                   {association.demo && <span className="mt-1 block text-muted-foreground">Demo</span>}
                 </th>
                 <td className="py-3 pr-4">{association.county}</td>
-                <td className="py-3 pr-4 break-all">{new URL(siteOrigin(association.subdomain)).host}</td>
+                <td className="py-3 pr-4 break-all">
+                  {new URL(siteOrigin(association.subdomain)).host}
+                  {association.ownDomain && <span className="block">{association.ownDomain.domain}</span>}
+                </td>
                 <td className="py-3 pr-4">
                   {association.managers.length === 0
                     ? "None yet"
                     : association.managers.map((manager) => manager.name).join(", ")}
                 </td>
-                <td className="py-3">{SITE_STATUS_NAMES[association.siteStatus]}</td>
+                <td className="py-3">{setupStatusName(association)}</td>
               </tr>
             ))}
           </tbody>

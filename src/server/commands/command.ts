@@ -63,6 +63,11 @@ export interface Command<Input, Output> {
   actors: readonly ActorKind[];
   /** The Association the command acts on. */
   associationId(input: Input): string;
+  /**
+   * It writes nothing but its audit entry, such as an export, so it still runs
+   * once the Association's records are read-only (D-073).
+   */
+  readsOnly?: boolean;
   execute(context: CommandContext, input: Input): Promise<CommandResult<Output>>;
 }
 
@@ -111,6 +116,9 @@ export function createCommandRunner({
     const output = await database.inAssociation(associationId, async (tx) => {
       if (actor.kind === "manager" && !(await holdsManagerRole(tx, associationId, actor.id))) {
         throw new CommandRefused(command.name, `${actor.name} is not a Manager of this Association.`);
+      }
+      if (!command.readsOnly && (await hasLeft(tx, associationId))) {
+        throw new CommandRefused(command.name, READ_ONLY);
       }
 
       const sendEmail = async (email: EmailToSend) => {
@@ -163,6 +171,18 @@ export function createCommandRunner({
     if (mailer && pending.length > 0) await deliverEmails({ database, transport: mailer, clock }, pending);
     return output;
   };
+}
+
+/** Why nothing changes for an Association that has left (D-073). Row-level security refuses it too. */
+export const READ_ONLY = "This Association has left Mercurius HOA, so its records are read-only.";
+
+async function hasLeft(tx: Tx, associationId: string): Promise<boolean> {
+  const departure = await tx
+    .selectFrom("associationDeparture")
+    .select("associationId")
+    .where("associationId", "=", associationId)
+    .executeTakeFirst();
+  return departure !== undefined;
 }
 
 async function holdsManagerRole(tx: Tx, associationId: string, personId: string): Promise<boolean> {

@@ -1,5 +1,8 @@
 import Link from "next/link";
 
+import { formatInstant } from "@/lib/format";
+import { getDeparture } from "@/server/associations/queries";
+import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../session";
 import { SignOutButton } from "../../sign-out-button";
 import { WorkspaceNav } from "./nav";
@@ -11,6 +14,7 @@ export default async function AssociationLayout({ params, children }: Props) {
   const { associationId } = await params;
   const { person, association, associations } = await requireManagerOf(associationId);
   const others = associations.filter((a) => a.id !== association.id);
+  const departure = await getDeparture(peopleServices().database, association.id);
 
   return (
     <>
@@ -47,6 +51,13 @@ export default async function AssociationLayout({ params, children }: Props) {
         </div>
         <WorkspaceNav associationId={association.id} />
       </header>
+      {departure && (
+        <p role="status" className="mx-auto mt-6 max-w-5xl rounded-md border-2 border-foreground px-6 py-4">
+          <strong>This Association left Mercurius HOA on {formatInstant(departure.leftAt, departure.timeZone)}.</strong>{" "}
+          Its website is offline and its records are kept read-only: you can read and export them, but nothing can be
+          changed.
+        </p>
+      )}
       {children}
     </>
   );

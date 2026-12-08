@@ -1,17 +1,43 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { internalPath, isOwnerAreaPath, isShareLinkPath, surfaceForHost } from "@/lib/routing/address";
+import {
+  addressRedirect,
+  internalPath,
+  isOwnerAreaPath,
+  isShareLinkPath,
+  siteRoute,
+  surfaceForHost,
+  type Surface,
+} from "@/lib/routing/address";
+import { getDatabase } from "@/server/db/database";
 
 /**
- * The address router (D-119). Rewrites every request to the internal route of
- * the surface its host names; an unrecognised host serves nothing.
+ * The address router (D-065, D-119). Rewrites every request to the internal
+ * route of the surface its host names; an unrecognised host serves nothing. An
+ * Association's address is looked up: a former subdomain redirects to its
+ * current address, a subdomain to a configured own domain, and an Association
+ * that has left serves nothing.
  */
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   // X-Forwarded-Host first: Vercel's edge sets it to the address the browser
   // asked for, and Next sets it from Host before rendering a server action's
   // redirect target through an internal request whose own Host has no surface.
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  const surface = surfaceForHost(host, hoaDomain());
+  const domain = hoaDomain();
+  let surface: Surface = surfaceForHost(host, domain);
+  if (surface.kind === "site" || surface.kind === "own-domain") {
+    const address = await getDatabase().siteAddress(
+      surface.kind === "site" ? { subdomain: surface.subdomain } : { domain: surface.domain },
+    );
+    const route = siteRoute(address, domain);
+    if (route.kind === "redirect") {
+      // Temporary, so a browser never keeps a redirect that a later change undoes.
+      const response = NextResponse.redirect(addressRedirect(publicUrl(request, host), route.host), 307);
+      response.headers.set("Cache-Control", "private, no-store");
+      return response;
+    }
+    surface = route.kind === "serve" ? { kind: "site", subdomain: route.subdomain } : { kind: "none" };
+  }
   const url = request.nextUrl.clone();
   url.pathname = internalPath(surface, request.nextUrl.pathname);
   const response = NextResponse.rewrite(url);
@@ -30,6 +56,15 @@ export function proxy(request: NextRequest) {
   // Every surface's session cookie is set only at sign-in: People sessions for
   // the Workspace and the Owner Area, staff sessions for the Staff Console.
   return response;
+}
+
+/** The address the browser asked for, which a redirect keeps all but the host of. */
+function publicUrl(request: NextRequest, host: string | null): URL {
+  const url = new URL(request.nextUrl.href);
+  if (host) url.host = host;
+  const protocol = request.headers.get("x-forwarded-proto");
+  if (protocol === "https" || protocol === "http") url.protocol = `${protocol}:`;
+  return url;
 }
 
 function hoaDomain(): string {

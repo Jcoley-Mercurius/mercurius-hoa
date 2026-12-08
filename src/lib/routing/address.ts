@@ -2,15 +2,19 @@
  * The address router's rules (D-065, D-119). One deployment serves every
  * surface; the request's host decides which one:
  *
- *   <subdomain>.<HOA domain>  an Association's Public Site
+ *   <subdomain>.<HOA domain>  an Association's Public Site, or a redirect from a
+ *                             former subdomain
  *   app.<HOA domain>          the Workspace
  *   staff.<HOA domain>        the Staff Console
+ *   any other host name       an Association's own domain, if one holds it
  *
- * Anything else serves nothing. Pure, so the proxy and the tests share it.
+ * Anything else serves nothing. Pure, so the proxy and the tests share it; the
+ * proxy looks up which Association a subdomain or own domain names.
  */
 
 export type Surface =
   | { kind: "site"; subdomain: string }
+  | { kind: "own-domain"; domain: string }
   | { kind: "workspace" }
   | { kind: "staff" }
   | { kind: "none" };
@@ -29,18 +33,95 @@ export function subdomainProblem(label: string): SubdomainProblem | null {
   return null;
 }
 
+/** A host name as addresses compare it: lower case, with no final dot. */
+function normaliseHost(name: string): string {
+  return name.trim().toLowerCase().replace(/\.$/, "");
+}
+
 export function surfaceForHost(host: string | null | undefined, hoaDomain: string): Surface {
   if (!host) return { kind: "none" };
-  const hostname = host.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
-  const domain = hoaDomain.trim().toLowerCase().replace(/\.$/, "");
+  const hostname = normaliseHost(host.trim().replace(/:\d+$/, ""));
+  const domain = normaliseHost(hoaDomain);
   const suffix = `.${domain}`;
-  if (!hostname.endsWith(suffix)) return { kind: "none" };
+  if (!hostname.endsWith(suffix)) {
+    return hostname !== domain && isHostName(hostname) ? { kind: "own-domain", domain: hostname } : { kind: "none" };
+  }
 
   const label = hostname.slice(0, -suffix.length);
   if (label === "app") return { kind: "workspace" };
   if (label === "staff") return { kind: "staff" };
   if (subdomainProblem(label) === null) return { kind: "site", subdomain: label };
   return { kind: "none" };
+}
+
+// ---------------------------------------------------------------------------
+// Own domains (D-065)
+// ---------------------------------------------------------------------------
+
+const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+/** Two or more labels, the last starting with a letter, so never an IP address. */
+const HOST_NAME_PATTERN = new RegExp(`^(?:${LABEL}\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`);
+
+function isHostName(name: string): boolean {
+  return name.length <= 253 && HOST_NAME_PATTERN.test(name);
+}
+
+/** An own domain as staff typed it, in the form it is kept: lower case, no final dot. */
+export function normaliseOwnDomain(input: string): string {
+  return normaliseHost(input);
+}
+
+export type OwnDomainProblem = "malformed" | "mercurius";
+
+/**
+ * Why a host name can't be an Association's own domain, or null when it can. A
+ * name under the HOA domain is Mercurius's, never an own domain.
+ */
+export function ownDomainProblem(domain: string, hoaDomain: string): OwnDomainProblem | null {
+  if (!isHostName(domain)) return "malformed";
+  const mercurius = normaliseHost(hoaDomain);
+  if (domain === mercurius || domain.endsWith(`.${mercurius}`)) return "mercurius";
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Serving or redirecting an Association's address (D-065, D-073)
+// ---------------------------------------------------------------------------
+
+/** What the database says about the Association an address names. */
+export interface SiteAddress {
+  /** How the address named it. */
+  matched: "subdomain" | "former_subdomain" | "own_domain";
+  /** Its current subdomain. */
+  subdomain: string;
+  /** Its own domain, if one is connected, and whether hosting has found it configured. */
+  ownDomain: string | null;
+  ownDomainConfigured: boolean;
+  /** It has left Mercurius HOA. */
+  readOnly: boolean;
+}
+
+export type SiteRoute = { kind: "serve"; subdomain: string } | { kind: "redirect"; host: string } | { kind: "none" };
+
+/**
+ * What an Association's address does. Its current subdomain and its own domain
+ * serve the site; a former subdomain redirects to its current address, and the
+ * subdomain to the own domain once hosting has found that configured. An
+ * Association that has left serves nothing at any of its addresses.
+ */
+export function siteRoute(address: SiteAddress | null, hoaDomain: string): SiteRoute {
+  if (!address || address.readOnly) return { kind: "none" };
+  if (address.matched === "own_domain") return { kind: "serve", subdomain: address.subdomain };
+  if (address.ownDomain && address.ownDomainConfigured) return { kind: "redirect", host: address.ownDomain };
+  if (address.matched === "former_subdomain") return { kind: "redirect", host: `${address.subdomain}.${hoaDomain}` };
+  return { kind: "serve", subdomain: address.subdomain };
+}
+
+/** The same request at another host: scheme, port, path and query kept. */
+export function addressRedirect(url: URL, host: string): URL {
+  const target = new URL(url.href);
+  target.hostname = host;
+  return target;
 }
 
 /**
@@ -56,6 +137,8 @@ export function internalPath(surface: Surface, pathname: string): string {
       return `/workspace${path}`;
     case "staff":
       return `/staff-console${path}`;
+    // The proxy resolves an own domain to its Association's site first.
+    case "own-domain":
     case "none":
       return `/no-site${path}`;
   }

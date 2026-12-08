@@ -1,0 +1,137 @@
+import { test } from "@playwright/test";
+
+import { editAssociationRecord, launchSite } from "@/server/associations/commands";
+import { systemClock } from "@/server/clock/clock";
+import { createCommandRunner } from "@/server/commands/command";
+import { createDatabase } from "@/server/db/database";
+import { MemoryTransport } from "@/server/mail/transport";
+import { inviteManager } from "@/server/people/invitations";
+import { addStaffLogin } from "@/server/staff-console/logins";
+import { createTestAssociation, invitedManager, PASSWORD, STAFF, uniqueEmail, uniqueSubdomain } from "../integration/support";
+import { address, E2E_PORT } from "./addresses";
+import { firstStaffSignIn } from "./staff";
+import { acceptAndEnrol, expect, expectAxeClean } from "./workspace";
+
+/**
+ * Ticket 31: Mercurius Staff rename an Association's subdomain, connect its own
+ * domain, and record that it has left (D-065, D-071, D-073, D-119). The test
+ * server's hosting is the fake, whose checks find a domain configured; Chromium
+ * sends the .example own domain to the test server.
+ */
+
+test.describe.configure({ timeout: 240_000 });
+
+const database = createDatabase();
+test.afterAll(() => database.close());
+
+/** An own domain's address on the test server. */
+const ownDomain = (domain: string, path = "/") => `http://${domain}:${E2E_PORT}${path}`;
+
+test("staff rename the subdomain, connect an own domain, and record that the Association has left", async ({
+  page,
+  browser,
+}) => {
+  // A live Association with a Manager signed in to the Workspace.
+  const mailer = new MemoryTransport();
+  const run = createCommandRunner({ database, clock: systemClock, mailer });
+  const { associationId, subdomain } = await createTestAssociation(run);
+  const launcher = await invitedManager({ run, mailer }, associationId);
+  await run(editAssociationRecord, launcher, {
+    associationId,
+    changes: { displayName: "Limpkin Point", firmName: "Limpkin Management", firmPhone: "(239) 555-0142" },
+  });
+  await run(launchSite, launcher, { associationId, authorisingDirector: "A Director" });
+  const managerEmail = uniqueEmail("e2e-domains");
+  await run(inviteManager, STAFF, { associationId, email: managerEmail });
+  const managerPage = await (await browser.newContext()).newPage();
+  await acceptAndEnrol(managerPage, mailer.linksTo(managerEmail).find((url) => url.includes("/invitation/"))!, "Lee Limpkin");
+
+  const staffEmail = uniqueEmail("e2e-domains-staff", "mercuriusmarketplace.com");
+  await addStaffLogin({ name: "Quinn Staff", email: staffEmail, password: PASSWORD });
+  await firstStaffSignIn(page, staffEmail);
+  await page.goto(address("staff", `/associations/${associationId}`));
+  await expect(page.getByRole("heading", { level: 2, name: "Addresses" })).toBeVisible();
+  await expectAxeClean(page);
+  const status = page.getByRole("main").getByRole("status");
+
+  // Renamed, the old subdomain redirects to the new one (D-065).
+  const renamed = uniqueSubdomain("e2e-renamed");
+  await page.getByLabel("New subdomain").fill(renamed);
+  await page.getByRole("button", { name: "Change the subdomain" }).click();
+  await expect(status).toHaveText("The subdomain is changed. The old address redirects to the new one.");
+  await expect(page.getByText(`${subdomain}.localhost:${E2E_PORT}, until`)).toBeVisible();
+  await expectAxeClean(page);
+
+  const site = await browser.newPage();
+  await site.goto(address(subdomain, "/notices"));
+  await expect(site).toHaveURL(address(renamed, "/notices"));
+  await expect(site.getByRole("heading", { level: 1, name: "Notices" })).toBeVisible();
+
+  // Connected, the own domain's DNS records are shown and it serves the site at once.
+  const domain = `${uniqueSubdomain("limpkin")}.example`;
+  await page.getByLabel("The Association's own domain").fill(domain);
+  await page.getByRole("button", { name: "Connect the domain" }).click();
+  await expect(status).toHaveText("The domain is connected. Give the Association the DNS records below, then check them.");
+  const records = page.getByRole("table", { name: new RegExp(`DNS records for ${domain}`) });
+  const pointing = records.getByRole("row").filter({ hasText: "76.76.21.21" });
+  await expect(pointing.getByRole("cell")).toHaveText(["A", domain, "76.76.21.21"]);
+  await expect(records.getByRole("row").filter({ hasText: `_vercel.${domain}` }).getByRole("cell").first()).toHaveText(
+    "TXT",
+  );
+  await expectAxeClean(page);
+
+  await site.goto(ownDomain(domain));
+  await expect(site).toHaveURL(ownDomain(domain));
+  await expect(site.getByRole("heading", { level: 1, name: "Limpkin Point" })).toBeVisible();
+  // Until a check finds it configured, the subdomain still serves the site.
+  await site.goto(address(renamed));
+  await expect(site).toHaveURL(address(renamed));
+
+  // Configured, the subdomain and the former one redirect to it.
+  await page.getByRole("button", { name: "Check the DNS records" }).click();
+  await expect(status).toHaveText("The domain works. The Mercurius address now redirects to it.");
+  await expectAxeClean(page);
+
+  await site.goto(address(renamed, "/notices"));
+  await expect(site).toHaveURL(ownDomain(domain, "/notices"));
+  await expect(site.getByRole("heading", { level: 1, name: "Notices" })).toBeVisible();
+  await site.goto(address(subdomain));
+  await expect(site).toHaveURL(ownDomain(domain));
+  await expect(site.getByRole("heading", { level: 1, name: "Limpkin Point" })).toBeVisible();
+
+  // Leaving takes the site offline at every address and releases the domain (D-071, D-073).
+  await page.getByRole("button", { name: "Record that the Association has left" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+    "Check the details below, and tick the box to confirm.",
+  );
+  await page.getByLabel("Authorising director").fill("Dana Director");
+  await page.getByLabel("Written instruction").fill("Letter of 1 December 2026, e-mailed to support");
+  await page.getByLabel("Take the website offline, release its own domain and make its records read-only").check();
+  await page.getByRole("button", { name: "Record that the Association has left" }).click();
+  await expect(status).toHaveText(
+    "Recorded. The website is offline, its own domain is released and its records are read-only.",
+  );
+  await expect(page.getByText("on Dana Director's written instruction: Letter of 1 December 2026")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Change the subdomain" })).toHaveCount(0);
+  await expectAxeClean(page);
+
+  for (const url of [ownDomain(domain), address(renamed), address(subdomain, "/notices")]) {
+    const response = await site.goto(url);
+    expect(response?.status()).toBe(404);
+    await expect(site).toHaveURL(url);
+    await expect(site.getByRole("heading", { name: "No website here" })).toBeVisible();
+  }
+
+  // The Manager can still read the records, says the Workspace, and sees what staff did.
+  await managerPage.goto(address("app", `/associations/${associationId}`));
+  await expect(managerPage.getByRole("status").filter({ hasText: "This Association left Mercurius HOA" })).toContainText(
+    "its records are kept read-only",
+  );
+  await managerPage.getByRole("link", { name: "Mercurius activity" }).click();
+  const entries = managerPage.getByRole("listitem").filter({ hasText: "Quinn Staff, Mercurius Staff" });
+  await expect(entries.nth(0)).toContainText("Recorded that the Association has left Mercurius HOA");
+  await expect(entries.nth(1)).toContainText(`Checked ${domain}: it works`);
+  await expect(entries.nth(2)).toContainText(`Connected the Association's own domain, ${domain}`);
+  await expect(entries.nth(3)).toContainText(`Changed the website's Mercurius subdomain from ${subdomain} to ${renamed}`);
+  await expectAxeClean(managerPage);
+});

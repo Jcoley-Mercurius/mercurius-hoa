@@ -2,10 +2,18 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { formatInstant } from "@/lib/format";
-import { siteOrigin } from "@/server/env";
+import { hoaDomain, siteOrigin } from "@/server/env";
 import { getAssociationSetup, setupName } from "@/server/staff-console/associations";
 import { staffServices } from "@/server/staff-console/runtime";
-import { INVITATION_STATUS_NAMES, SITE_STATUS_NAMES, STAFF_TIME_ZONE } from "../../describe";
+import type { AddressDone } from "../../actions";
+import { INVITATION_STATUS_NAMES, setupStatusName, STAFF_TIME_ZONE } from "../../describe";
+import {
+  ChangeSubdomainForm,
+  CheckDomainForm,
+  ConnectDomainForm,
+  RecordDepartureForm,
+  ReleaseDomainForm,
+} from "../../forms";
 import { PageFrame } from "../../page-frame";
 import { requireStaff } from "../../session";
 
@@ -15,25 +23,45 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Props = {
   params: Promise<{ associationId: string }>;
-  searchParams: Promise<{ created?: string }>;
+  searchParams: Promise<{ created?: string; done?: string }>;
+};
+
+/** What the page says after an address action (D-065, D-073). */
+const DONE: Record<AddressDone, string> = {
+  subdomain: "The subdomain is changed. The old address redirects to the new one.",
+  connected: "The domain is connected. Give the Association the DNS records below, then check them.",
+  configured: "The domain works. The Mercurius address now redirects to it.",
+  "not-configured":
+    "The DNS records aren't set yet. Check again once the Association has set them; a DNS change can take a few hours to show.",
+  released: "The domain is released. The Mercurius address serves the website again.",
+  left: "Recorded. The website is offline, its own domain is released and its records are read-only.",
+  "left-domain-on-hosting":
+    "Recorded. The website is offline and its records are read-only. Vercel couldn't remove its own domain just now: it serves nothing, but remove it from the Vercel project by hand.",
 };
 
 /** One Association's setup facts, Managers and Manager invitations (D-063). */
 export default async function AssociationSetupPage({ params, searchParams }: Props) {
   const staff = await requireStaff();
   const { associationId } = await params;
-  const { created } = await searchParams;
+  const { created, done } = await searchParams;
   if (!UUID.test(associationId)) notFound();
   const services = staffServices();
   const association = await getAssociationSetup(services.database, associationId, services.clock.now());
   if (!association) notFound();
   const waiting = association.invitations.filter((invitation) => invitation.status !== "accepted");
+  const doneMessage = done && Object.hasOwn(DONE, done) ? DONE[done as AddressDone] : null;
+  const { ownDomain, departure } = association;
 
   return (
     <PageFrame title={setupName(association)} staff={staff}>
       {created && (
         <p role="status" className="mb-8 rounded-md border-2 border-primary p-4">
           The Association is set up, and its first Manager has been sent an invitation.
+        </p>
+      )}
+      {doneMessage && (
+        <p role="status" className="mb-8 rounded-md border-2 border-primary p-4">
+          {doneMessage}
         </p>
       )}
 
@@ -48,12 +76,10 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
           <dd>{association.displayName ?? "Not set by a Manager yet"}</dd>
           <dt className="font-semibold">County</dt>
           <dd>{association.county}</dd>
-          <dt className="font-semibold">Address</dt>
-          <dd className="break-all">{new URL(siteOrigin(association.subdomain)).host}</dd>
           <dt className="font-semibold">Demo</dt>
           <dd>{association.demo ? "Yes: a demonstration, not a real association" : "No"}</dd>
           <dt className="font-semibold">Status</dt>
-          <dd>{SITE_STATUS_NAMES[association.siteStatus]}</dd>
+          <dd>{setupStatusName(association)}</dd>
           <dt className="font-semibold">Set up</dt>
           <dd>{formatInstant(association.createdAt, STAFF_TIME_ZONE)}</dd>
         </dl>
@@ -99,6 +125,106 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
                 ))}
               </tbody>
             </table>
+          </>
+        )}
+      </section>
+
+      <section aria-labelledby="addresses-heading" className="mt-12 border-t border-border pt-8">
+        <h2 id="addresses-heading" className="mb-4 text-2xl font-semibold">
+          Addresses
+        </h2>
+        <dl className="grid max-w-3xl grid-cols-[minmax(10rem,auto)_1fr] gap-x-6 gap-y-3">
+          <dt className="font-semibold">Mercurius address</dt>
+          <dd className="break-all">{new URL(siteOrigin(association.subdomain)).host}</dd>
+          <dt className="font-semibold">Former addresses</dt>
+          <dd>
+            {association.formerSubdomains.length === 0 ? (
+              "None"
+            ) : (
+              <ul>
+                {association.formerSubdomains.map((former) => (
+                  <li key={former.subdomain} className="break-all">
+                    {new URL(siteOrigin(former.subdomain)).host}, until{" "}
+                    {formatInstant(former.retiredAt, STAFF_TIME_ZONE)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </dd>
+          <dt className="font-semibold">Own domain</dt>
+          <dd className="break-all">
+            {ownDomain
+              ? `${ownDomain.domain}: ${ownDomain.configured ? "working; the Mercurius address redirects to it" : "waiting for its DNS records"}`
+              : "None"}
+          </dd>
+        </dl>
+
+        {!departure && (
+          <>
+            <h3 className="mt-8 mb-3 text-xl font-semibold">Change the subdomain</h3>
+            <ChangeSubdomainForm associationId={association.id} hoaDomain={hoaDomain()} />
+
+            <h3 className="mt-8 mb-3 text-xl font-semibold">Own domain</h3>
+            {!ownDomain ? (
+              <ConnectDomainForm associationId={association.id} />
+            ) : (
+              <>
+                <p className="mb-4 max-w-prose">
+                  {ownDomain.configured
+                    ? `${ownDomain.domain} serves the website, and the Mercurius address redirects to it.`
+                    : `${ownDomain.domain} serves the website once these records are set. The Mercurius address redirects to it once a check finds them.`}
+                </p>
+                <table className="mb-6 w-full max-w-3xl border-collapse text-left">
+                  <caption className="mb-2 text-left font-semibold">
+                    DNS records for {ownDomain.domain}, connected{" "}
+                    {formatInstant(ownDomain.connectedAt, STAFF_TIME_ZONE)}
+                  </caption>
+                  <thead>
+                    <tr className="border-b-2 border-foreground/60">
+                      <th scope="col" className="py-2 pr-4">Type</th>
+                      <th scope="col" className="py-2 pr-4">Name</th>
+                      <th scope="col" className="py-2">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {/* Once it works, the verification record has done its job. */}
+                    {ownDomain.dnsRecords
+                      .filter((record) => !(ownDomain.configured && record.type === "TXT"))
+                      .map((record) => (
+                      <tr key={`${record.type} ${record.name} ${record.value}`} className="border-b border-border align-top">
+                        <td className="py-3 pr-4">{record.type}</td>
+                        <td className="py-3 pr-4 font-mono break-all">{record.name}</td>
+                        <td className="py-3 font-mono break-all">{record.value}</td>
+                      </tr>
+                      ))}
+                  </tbody>
+                </table>
+                {!ownDomain.configured && <CheckDomainForm associationId={association.id} />}
+                <h4 className="mt-8 mb-3 text-lg font-semibold">Release the domain</h4>
+                <ReleaseDomainForm associationId={association.id} domain={ownDomain.domain} />
+              </>
+            )}
+          </>
+        )}
+      </section>
+
+      <section aria-labelledby="leaving-heading" className="mt-12 border-t border-border pt-8">
+        <h2 id="leaving-heading" className="mb-4 text-2xl font-semibold">
+          Leaving Mercurius HOA
+        </h2>
+        {departure ? (
+          <p className="max-w-prose">
+            Left on {formatInstant(departure.leftAt, STAFF_TIME_ZONE)}, on {departure.authorisingDirector}&apos;s
+            written instruction: {departure.writtenInstruction}. Its website is offline, its own domain is released and
+            its records are read-only.
+          </p>
+        ) : (
+          <>
+            <p className="mb-6 max-w-prose">
+              Only on a director&apos;s written instruction. The website goes offline, its own domain is released and
+              its records become read-only. Nothing is deleted.
+            </p>
+            <RecordDepartureForm associationId={association.id} />
           </>
         )}
       </section>

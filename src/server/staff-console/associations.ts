@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
 
 import { subdomainProblem } from "@/lib/routing/address";
+import type { DnsRecord } from "@/server/domains/hosting";
 import { defaultTimeZone, floridaCounty } from "@/server/associations/florida-counties";
 import type { SiteStatus } from "@/server/associations/site-status";
 import { CommandRefused } from "@/server/commands/command";
@@ -39,6 +40,30 @@ export interface AssociationSetup {
   subdomain: string;
   demo: boolean;
   siteStatus: SiteStatus;
+  /** Its own domain, if one is connected (D-065). */
+  ownDomain: SetupOwnDomain | null;
+  /** When and on whose instruction it left Mercurius HOA, if it has (D-073). */
+  departure: SetupDeparture | null;
+}
+
+export interface SetupOwnDomain {
+  domain: string;
+  /** Hosting found it configured, so the subdomain redirects to it. */
+  configured: boolean;
+  /** The DNS records hosting asked for when it was connected. */
+  dnsRecords: DnsRecord[];
+  connectedAt: Date;
+}
+
+export interface SetupDeparture {
+  leftAt: Date;
+  authorisingDirector: string;
+  writtenInstruction: string;
+}
+
+export interface FormerSubdomain {
+  subdomain: string;
+  retiredAt: Date;
 }
 
 export interface SetupManager {
@@ -62,6 +87,8 @@ export interface AssociationSetupSummary extends AssociationSetup {
 
 export interface AssociationSetupDetail extends AssociationSetupSummary {
   invitations: SetupInvitation[];
+  /** Subdomains it has given up, newest first; each redirects to its current address. */
+  formerSubdomains: FormerSubdomain[];
 }
 
 /** The name an Association goes by. */
@@ -72,7 +99,23 @@ export function setupName(association: Pick<AssociationSetup, "legalName" | "dis
 function setupQuery(tx: Tx) {
   return tx
     .selectFrom("staffConsole.associationSetup")
-    .select(["id", "createdAt", "legalName", "displayName", "county", "subdomain", "demo", "siteStatus"]);
+    .select([
+      "id",
+      "createdAt",
+      "legalName",
+      "displayName",
+      "county",
+      "subdomain",
+      "demo",
+      "siteStatus",
+      "ownDomain",
+      "ownDomainConfigured",
+      "ownDomainDnsRecords",
+      "ownDomainConnectedAt",
+      "leftAt",
+      "leftAuthorisingDirector",
+      "leftWrittenInstruction",
+    ]);
 }
 
 type SetupRow = Awaited<ReturnType<ReturnType<typeof setupQuery>["execute"]>>[number];
@@ -87,6 +130,21 @@ function toSetup(row: SetupRow): AssociationSetup {
     subdomain: row.subdomain!,
     demo: row.demo!,
     siteStatus: row.siteStatus as SiteStatus,
+    ownDomain: row.ownDomain
+      ? {
+          domain: row.ownDomain,
+          configured: row.ownDomainConfigured!,
+          dnsRecords: row.ownDomainDnsRecords as unknown as DnsRecord[],
+          connectedAt: new Date(row.ownDomainConnectedAt!),
+        }
+      : null,
+    departure: row.leftAt
+      ? {
+          leftAt: new Date(row.leftAt),
+          authorisingDirector: row.leftAuthorisingDirector!,
+          writtenInstruction: row.leftWrittenInstruction!,
+        }
+      : null,
   };
 }
 
@@ -138,9 +196,17 @@ export async function getAssociationSetup(
       .where("associationId", "=", associationId)
       .orderBy("invitedAt", "desc")
       .execute();
+    const former = await tx
+      .selectFrom("staffConsole.formerSubdomain")
+      .select(["subdomain", "retiredAt"])
+      .where("associationId", "=", associationId)
+      .orderBy("retiredAt", "desc")
+      .orderBy("subdomain")
+      .execute();
     return {
       ...toSetup(row),
       managers,
+      formerSubdomains: former.map((f) => ({ subdomain: f.subdomain!, retiredAt: new Date(f.retiredAt!) })),
       invitations: invitations.map((invitation) => {
         const expiresAt = new Date(invitation.expiresAt!);
         return {
@@ -216,12 +282,9 @@ export async function createAssociationWithManager(
 
   try {
     const { invitationId, pending } = await services.database.transaction(async (tx) => {
-      const taken = await tx
-        .selectFrom("staffConsole.associationSetup")
-        .select("id")
-        .where("subdomain", "=", subdomain)
-        .executeTakeFirst();
-      if (taken) throw new CommandRefused(CREATE, `The subdomain "${subdomain}" is already in use.`);
+      if (await subdomainHeld(tx, subdomain)) {
+        throw new CommandRefused(CREATE, `The subdomain "${subdomain}" is already in use.`);
+      }
 
       await sql`
         select staff_console.create_association(
@@ -239,6 +302,21 @@ export async function createAssociationWithManager(
     }
     throw error;
   }
+}
+
+/** Whether any Association holds a subdomain now or held it before (D-065). */
+export async function subdomainHeld(tx: Tx, subdomain: string): Promise<boolean> {
+  const current = await tx
+    .selectFrom("staffConsole.associationSetup")
+    .select("id")
+    .where("subdomain", "=", subdomain)
+    .executeTakeFirst();
+  const former = await tx
+    .selectFrom("staffConsole.formerSubdomain")
+    .select("associationId")
+    .where("subdomain", "=", subdomain)
+    .executeTakeFirst();
+  return current !== undefined || former !== undefined;
 }
 
 /**

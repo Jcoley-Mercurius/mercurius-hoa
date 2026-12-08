@@ -3,12 +3,17 @@
 import { useActionState } from "react";
 
 import { EnrolStep } from "@/components/enrol-step";
-import { CodeField, Field, FormProblem, SavedStatus, SelectField, SubmitButton } from "@/components/form";
+import { CheckboxField, CodeField, Field, FormProblem, SavedStatus, SelectField, SubmitButton } from "@/components/form";
 import type { Enrolment } from "@/server/people/sign-in";
 import {
   beginEnrolmentAction,
+  changeSubdomainAction,
+  checkDomainAction,
   completeEnrolmentAction,
+  connectDomainAction,
   createAssociationAction,
+  recordDepartureAction,
+  releaseDomainAction,
   resetSecondFactorAction,
   secondFactorAction,
   signInAction,
@@ -149,6 +154,113 @@ export function ResetSecondFactorForm({ memberId, name }: { memberId: string; na
     <form action={action}>
       <FormProblem message={state.problem} />
       <SubmitButton className="px-4 py-2 text-base">Reset {name}&apos;s second factor</SubmitButton>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// An Association's addresses and its leaving
+// ---------------------------------------------------------------------------
+
+export function ChangeSubdomainForm({ associationId, hoaDomain }: { associationId: string; hoaDomain: string }) {
+  const [state, action] = useActionState(changeSubdomainAction.bind(null, associationId), EMPTY);
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <Field
+        label="New subdomain"
+        hint={`The part before .${hoaDomain}. The old address keeps redirecting to the new one, and no other Association can take it.`}
+        name="subdomain"
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        defaultValue={state.values?.subdomain}
+        required
+        problem={state.fieldProblems?.subdomain}
+      />
+      <SubmitButton>Change the subdomain</SubmitButton>
+    </form>
+  );
+}
+
+export function ConnectDomainForm({ associationId }: { associationId: string }) {
+  const [state, action] = useActionState(connectDomainAction.bind(null, associationId), EMPTY);
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <Field
+        label="The Association's own domain"
+        hint="Such as heronreach.org or www.heronreach.org. You'll be shown the DNS records the Association's DNS provider must hold."
+        name="domain"
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        defaultValue={state.values?.domain}
+        required
+        problem={state.fieldProblems?.domain}
+      />
+      <SubmitButton>Connect the domain</SubmitButton>
+    </form>
+  );
+}
+
+export function CheckDomainForm({ associationId }: { associationId: string }) {
+  const [state, action] = useActionState(checkDomainAction.bind(null, associationId), EMPTY);
+  return (
+    <form action={action}>
+      <FormProblem message={state.problem} />
+      <SubmitButton>Check the DNS records</SubmitButton>
+    </form>
+  );
+}
+
+export function ReleaseDomainForm({ associationId, domain }: { associationId: string; domain: string }) {
+  const [state, action] = useActionState(releaseDomainAction.bind(null, associationId), EMPTY);
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <CheckboxField
+        label={`Stop serving the website at ${domain}`}
+        hint="The Mercurius address serves it again. The Association should point its DNS somewhere else."
+        name="confirm"
+        value="yes"
+      />
+      <SubmitButton>Release the domain</SubmitButton>
+    </form>
+  );
+}
+
+export function RecordDepartureForm({ associationId }: { associationId: string }) {
+  const [state, action] = useActionState(recordDepartureAction.bind(null, associationId), EMPTY);
+  const problems = state.fieldProblems ?? {};
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <Field
+        label="Authorising director"
+        hint="The director whose written instruction this is."
+        name="authorisingDirector"
+        autoComplete="off"
+        defaultValue={state.values?.authorisingDirector}
+        required
+        problem={problems.authorisingDirector}
+      />
+      <Field
+        label="Written instruction"
+        hint="What it was and how it reached Mercurius, such as: Letter of 1 December 2026, e-mailed to support."
+        name="writtenInstruction"
+        autoComplete="off"
+        defaultValue={state.values?.writtenInstruction}
+        required
+        problem={problems.writtenInstruction}
+      />
+      <CheckboxField
+        label="Take the website offline, release its own domain and make its records read-only"
+        hint="Nothing is deleted. Its Managers can still read and export the records. This can't be undone."
+        name="confirm"
+        value="yes"
+      />
+      <SubmitButton>Record that the Association has left</SubmitButton>
     </form>
   );
 }

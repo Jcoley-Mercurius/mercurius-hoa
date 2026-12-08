@@ -65,6 +65,8 @@ export type MeetingType = "board_meeting" | "members_meeting";
 
 export type NoticeDuty = "actual_notice" | "affidavit" | "board_posting" | "bylaws_rule" | "fourteen_day" | "hyperlinked_email";
 
+export type OwnDomainChange = "configured" | "connected" | "released";
+
 export type PriceBasis = "one_time" | "per_month" | "per_year" | "unit_rates";
 
 export type ScopeLineMark = "excluded" | "extra_cost" | "included" | "not_stated";
@@ -199,6 +201,14 @@ export interface AssociationBudget {
   id: Generated<string>;
   recordedAt: Timestamp;
   sequence: Generated<Int8>;
+}
+
+export interface AssociationDeparture {
+  associationId: string;
+  authorisingDirector: string;
+  leftAt: Timestamp;
+  recordedByStaffId: string;
+  writtenInstruction: string;
 }
 
 export interface AssociationDocument {
@@ -554,6 +564,12 @@ export interface EmailMessage {
   withheld: string | null;
 }
 
+export interface FormerSubdomain {
+  associationId: string;
+  retiredAt: Timestamp;
+  subdomain: string;
+}
+
 export interface LoginEmailChange {
   associationId: string;
   confirmedAt: Timestamp | null;
@@ -676,6 +692,24 @@ export interface NoticeWithdrawal {
   withdrawnAt: Timestamp;
   withdrawnById: string;
   withdrawnByName: string;
+}
+
+export interface OwnDomainCurrent {
+  associationId: string | null;
+  configured: boolean | null;
+  connectedAt: Timestamp | null;
+  dnsRecords: Json | null;
+  domain: string | null;
+}
+
+export interface OwnDomainEvent {
+  associationId: string;
+  change: OwnDomainChange;
+  dnsRecords: Json | null;
+  domain: string;
+  id: Generated<string>;
+  occurredAt: Timestamp;
+  sequence: Generated<Int8>;
 }
 
 export interface OwnerAccess {
@@ -916,8 +950,21 @@ export interface StaffConsoleAssociationSetup {
   demo: boolean | null;
   displayName: string | null;
   id: string | null;
+  leftAt: Timestamp | null;
+  leftAuthorisingDirector: string | null;
+  leftWrittenInstruction: string | null;
   legalName: string | null;
+  ownDomain: string | null;
+  ownDomainConfigured: boolean | null;
+  ownDomainConnectedAt: Timestamp | null;
+  ownDomainDnsRecords: Json | null;
   siteStatus: string | null;
+  subdomain: string | null;
+}
+
+export interface StaffConsoleFormerSubdomain {
+  associationId: string | null;
+  retiredAt: Timestamp | null;
   subdomain: string | null;
 }
 
@@ -1013,6 +1060,7 @@ export interface DB {
   agendaItemDocumentVersion: AgendaItemDocumentVersion;
   association: Association;
   associationBudget: AssociationBudget;
+  associationDeparture: AssociationDeparture;
   associationDocument: AssociationDocument;
   associationDocumentNone: AssociationDocumentNone;
   associationDocumentPublication: AssociationDocumentPublication;
@@ -1042,6 +1090,7 @@ export interface DB {
   directorEntry: DirectorEntry;
   emailDelivery: EmailDelivery;
   emailMessage: EmailMessage;
+  formerSubdomain: FormerSubdomain;
   loginEmailChange: LoginEmailChange;
   managerInvitation: ManagerInvitation;
   managerRole: ManagerRole;
@@ -1051,6 +1100,8 @@ export interface DB {
   noticeVersion: NoticeVersion;
   noticeVersionAgendaItem: NoticeVersionAgendaItem;
   noticeWithdrawal: NoticeWithdrawal;
+  ownDomainCurrent: OwnDomainCurrent;
+  ownDomainEvent: OwnDomainEvent;
   ownerAccess: OwnerAccess;
   ownerInvitation: OwnerInvitation;
   ownerLoginSuspension: OwnerLoginSuspension;
@@ -1077,6 +1128,7 @@ export interface DB {
   "staff.verification": StaffVerification;
   "staffConsole.associationManager": StaffConsoleAssociationManager;
   "staffConsole.associationSetup": StaffConsoleAssociationSetup;
+  "staffConsole.formerSubdomain": StaffConsoleFormerSubdomain;
   "staffConsole.managerInvitation": StaffConsoleManagerInvitation;
   "staffConsole.staffMember": StaffConsoleStaffMember;
   storedFile: StoredFile;
