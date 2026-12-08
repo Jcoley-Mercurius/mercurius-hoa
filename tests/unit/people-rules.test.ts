@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { withheldAsDemonstration } from "@/server/mail/outbox";
 import { isFictionalAddress, isMercuriusAddress, normaliseEmail } from "@/server/people/addresses";
-import { invitationExpiry, invitationStatus } from "@/server/people/invitation-status";
+import { invitationExpiry, invitationStatus, managerInvitationStatus } from "@/server/people/invitation-status";
 import { readCode } from "@/server/people/sign-in";
 import { describeWait, secondsToWait } from "@/server/people/throttle";
 
@@ -66,6 +66,14 @@ describe("invitation status (D-068)", () => {
   it("is accepted or replaced whatever the time", () => {
     expect(invitationStatus({ expiresAt, accepted: true, replaced: false }, seconds(30 * 86400))).toBe("accepted");
     expect(invitationStatus({ expiresAt, accepted: false, replaced: true }, T)).toBe("replaced");
+  });
+
+  it("for a Manager, is withdrawn by a later change of Management Firm unless already accepted (D-067)", () => {
+    const facts = { expiresAt, accepted: false, replaced: false, withdrawn: true };
+    expect(managerInvitationStatus(facts, T)).toBe("withdrawn");
+    expect(managerInvitationStatus({ ...facts, replaced: true }, seconds(30 * 86400))).toBe("withdrawn");
+    expect(managerInvitationStatus({ ...facts, accepted: true }, T)).toBe("accepted");
+    expect(managerInvitationStatus({ ...facts, withdrawn: false }, seconds(7 * 86400))).toBe("expired");
   });
 });
 

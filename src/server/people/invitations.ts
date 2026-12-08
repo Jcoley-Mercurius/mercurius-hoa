@@ -9,7 +9,7 @@ import type { EmailToSend } from "@/server/mail/outbox";
 import { workspaceOrigin } from "@/server/env";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
 import { isFictionalAddress, isMercuriusAddress, normaliseEmail } from "./addresses";
-import { invitationExpiry, invitationStatus, type InvitationStatus } from "./invitation-status";
+import { invitationExpiry, managerInvitationStatus, type ManagerInvitationStatus } from "./invitation-status";
 
 /**
  * Manager invitations and roles (D-067, D-068, D-150).
@@ -263,10 +263,15 @@ function checkNewLogin(command: string, login: NewLogin): NewLogin {
   return { name, camLicenceNumber, password: login.password };
 }
 
-function refuseUnlessOpen(command: string, status: InvitationStatus) {
+function refuseUnlessOpen(command: string, status: ManagerInvitationStatus) {
   switch (status) {
     case "open":
       return;
+    case "withdrawn":
+      throw new CommandRefused(
+        command,
+        "This invitation was withdrawn when the Association changed its Management Firm. Ask a Manager of the Association for a new one.",
+      );
     case "accepted":
       throw new CommandRefused(command, "This invitation has already been accepted. Sign in instead.");
     case "replaced":
@@ -346,9 +351,10 @@ export async function loginForEmail(tx: Tx, email: string): Promise<Login | null
   return rows[0] ?? null;
 }
 
+/** Whether a person is a Manager of the Association now: a removed Manager isn't (D-067). */
 async function holdsRole(tx: Tx, associationId: string, personId: string): Promise<boolean> {
   const row = await tx
-    .selectFrom("managerRole")
+    .selectFrom("currentManagerRole")
     .select("id")
     .where("associationId", "=", associationId)
     .where("personId", "=", personId)
@@ -369,7 +375,7 @@ interface InvitationFacts {
   id: string;
   email: string;
   expiresAt: Date;
-  status: InvitationStatus;
+  status: ManagerInvitationStatus;
 }
 
 /** An Association's invitations with whether each was accepted or replaced. */
@@ -396,6 +402,7 @@ function invitationsWithFacts(tx: Tx, associationId: string) {
         )
         .$castTo<boolean>()
         .as("replaced"),
+      sql<boolean>`public.manager_invitation_withdrawn(i.id)`.as("withdrawn"),
     ])
     .where("i.associationId", "=", associationId);
 }
@@ -409,7 +416,7 @@ async function invitationByToken(tx: Tx, associationId: string, token: string, n
     id: row.id,
     email: row.email,
     expiresAt: row.expiresAt,
-    status: invitationStatus(row, now),
+    status: managerInvitationStatus(row, now),
   };
   return facts;
 }
@@ -420,7 +427,7 @@ export interface InvitationView {
   associationName: string;
   demo: boolean;
   email: string;
-  status: InvitationStatus;
+  status: ManagerInvitationStatus;
   /** The login the address already has, if any: accepting then adds the role to it. */
   existingLoginId: string | null;
 }
@@ -462,7 +469,7 @@ export async function listManagerInvitations(database: Database, associationId: 
       email: row.email,
       invitedAt: row.invitedAt,
       expiresAt: row.expiresAt,
-      status: invitationStatus(row, now),
+      status: managerInvitationStatus(row, now),
     }));
   });
 }

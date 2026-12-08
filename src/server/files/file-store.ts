@@ -95,6 +95,11 @@ export interface FileStore {
   beginUpload(associationId: string): Promise<Upload>;
   /** Checks a quarantined upload, moves it into records under a new key and records it. */
   keep(tx: Tx, request: KeepRequest): Promise<StoredFile>;
+  /**
+   * As keep, but leaves recording the file to the caller, for a Staff Console
+   * function that records it in the same transaction as the change using it.
+   */
+  keepUnrecorded(request: KeepRequest): Promise<StoredFile & { storageKey: string }>;
   /** Writes a file the app made into records under a new key and records it. */
   keepMade(tx: Tx, file: MadeFile): Promise<StoredFile>;
   /** A kept file of the transaction's Association, with its bytes, or null. */
@@ -107,6 +112,50 @@ export function createFileStore(
   storage: ObjectStorage = supabaseObjectStorage(),
   scanner: FileScanner = NO_SCANNER,
 ): FileStore {
+  async function keepUnrecorded({
+    associationId,
+    uploadId,
+    types,
+    maxBytes,
+    now,
+    fileName,
+    inspect,
+  }: KeepRequest): Promise<StoredFile & { storageKey: string }> {
+    if (!new RegExp(`^${associationId}/${UUID}$`).test(uploadId)) {
+      throw new FileRefused("That upload doesn't belong to this Association.");
+    }
+    const bytes = await storage.read("quarantine", uploadId);
+    if (!bytes) throw new FileRefused("The upload didn't arrive, or was already used. Choose the file again.");
+    if (bytes.length === 0) throw new FileRefused("The file is empty.");
+    const limit = Math.min(maxBytes, MAX_FILE_BYTES);
+    if (bytes.length > limit) {
+      throw new FileRefused(
+        `The file is ${megabytes(bytes.length, "up")}; the most allowed is ${megabytes(limit, "down")}.`,
+      );
+    }
+    const type = detectFileType(bytes) ?? "other";
+    if (!types.includes(type)) throw new FileRefused(`The file must be ${describeTypes(types)}.`);
+    // A file the scanner refuses stays in quarantine and is never kept.
+    const scan = await scanner.scan(bytes);
+    if (scan.verdict === "infected") {
+      throw new FileRefused("The virus check found a problem in this file, so it wasn't kept. Ask the sender for a clean copy.");
+    }
+
+    const file: StoredFile = {
+      id: randomUUID(),
+      associationId,
+      contentType: CONTENT_TYPES[type],
+      sizeBytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      storedAt: now,
+      fileName: keptName(fileName),
+    };
+    inspect?.(bytes);
+    const storageKey = `${associationId}/${file.id}`;
+    await storage.move({ bucket: "quarantine", key: uploadId }, { bucket: "records", key: storageKey });
+    return { ...file, storageKey };
+  }
+
   return {
     async beginUpload(associationId) {
       // The quarantine key names the Association, so an upload can only ever be
@@ -115,42 +164,13 @@ export function createFileStore(
       return { uploadId, url: await storage.signUpload("quarantine", uploadId) };
     },
 
-    async keep(tx, { associationId, uploadId, types, maxBytes, now, fileName, inspect }) {
-      if (!new RegExp(`^${associationId}/${UUID}$`).test(uploadId)) {
-        throw new FileRefused("That upload doesn't belong to this Association.");
-      }
-      const bytes = await storage.read("quarantine", uploadId);
-      if (!bytes) throw new FileRefused("The upload didn't arrive, or was already used. Choose the file again.");
-      if (bytes.length === 0) throw new FileRefused("The file is empty.");
-      const limit = Math.min(maxBytes, MAX_FILE_BYTES);
-      if (bytes.length > limit) {
-        throw new FileRefused(
-          `The file is ${megabytes(bytes.length, "up")}; the most allowed is ${megabytes(limit, "down")}.`,
-        );
-      }
-      const type = detectFileType(bytes) ?? "other";
-      if (!types.includes(type)) throw new FileRefused(`The file must be ${describeTypes(types)}.`);
-      // A file the scanner refuses stays in quarantine and is never kept.
-      const scan = await scanner.scan(bytes);
-      if (scan.verdict === "infected") {
-        throw new FileRefused("The virus check found a problem in this file, so it wasn't kept. Ask the sender for a clean copy.");
-      }
-
-      const file: StoredFile = {
-        id: randomUUID(),
-        associationId,
-        contentType: CONTENT_TYPES[type],
-        sizeBytes: bytes.length,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        storedAt: now,
-        fileName: keptName(fileName),
-      };
-      inspect?.(bytes);
-      const storageKey = `${associationId}/${file.id}`;
-      await storage.move({ bucket: "quarantine", key: uploadId }, { bucket: "records", key: storageKey });
+    async keep(tx, request) {
+      const { storageKey, ...file } = await keepUnrecorded(request);
       await tx.insertInto("storedFile").values({ ...file, storageKey }).execute();
       return file;
     },
+
+    keepUnrecorded,
 
     async keepMade(tx, { associationId, bytes, type, now, fileName }) {
       if (bytes.length === 0 || bytes.length > MAX_FILE_BYTES) throw new Error(`A made file must hold 1 byte to ${MAX_FILE_BYTES}.`);

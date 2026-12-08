@@ -36,6 +36,20 @@ function describe(entry: AuditEntry): string {
         : `Checked ${String(detail.domain)}: its DNS records aren't set yet`;
     case "domain.release":
       return `Released the Association's own domain, ${String(detail.domain)}`;
+    case "association.change_firm": {
+      const from = (detail.from ?? {}) as Detail;
+      const to = (detail.to ?? {}) as Detail;
+      const removed = ((detail.removedManagers ?? []) as Detail[]).map((manager) => String(manager.name));
+      return [
+        `Recorded a change of Management Firm${from.name ? ` from ${String(from.name)}` : ""} to ${String(to.name)}, on ${String(detail.authorisingDirector)}'s written instruction.`,
+        removed.length > 0 ? `Removed ${removed.join(", ")} as Managers.` : null,
+        `Invited ${String(detail.email)} to be a Manager.`,
+      ]
+        .filter(Boolean)
+        .join(" ");
+    }
+    case "manager.reset_second_factor":
+      return `Reset ${String(detail.name)}'s second factor after a phone check with the Management Firm: ${String(detail.phoneCheck)}`;
     case "association.leave":
       return `Recorded that the Association has left Mercurius HOA, on ${String(detail.authorisingDirector)}'s written instruction: the website is offline${detail.releasedDomain ? `, ${String(detail.releasedDomain)} is released` : ""} and the records are read-only`;
     default:
@@ -61,8 +75,8 @@ export default async function MercuriusActivityPage({ params }: Props) {
       <h1 className="text-3xl font-semibold">Mercurius activity</h1>
       <p className="mt-4 mb-8 max-w-prose">
         Everything Mercurius Staff have done for this Association, newest first. Mercurius Staff see only its setup
-        facts (names, county, Managers, address, demo flag and whether the site is live), never its budget, Roster,
-        Owner Area or Bids.
+        facts (names, county, Managers, address, demo flag, whether the site is live and the Management Firm&apos;s
+        name and telephone), never its budget, Roster, Owner Area or Bids.
       </p>
       {entries.length === 0 ? (
         <p>Mercurius Staff haven&apos;t done anything for this Association yet.</p>
@@ -71,6 +85,16 @@ export default async function MercuriusActivityPage({ params }: Props) {
           {entries.map((entry, i) => (
             <li key={i} className="border-l-4 border-border pl-4">
               <p className="font-semibold">{describe(entry)}</p>
+              {entry.command === "association.change_firm" && (
+                <p>
+                  <a href={`/associations/${associationId}/files/${String((entry.detail as Detail).instructionFileId)}`}>
+                    Open the written instruction
+                    {(entry.detail as Detail).instructionFileName
+                      ? ` (${String((entry.detail as Detail).instructionFileName)})`
+                      : ""}
+                  </a>
+                </p>
+              )}
               <p className="text-muted-foreground">
                 {entry.actor.name}, Mercurius Staff, {formatInstant(entry.occurredAt, record.timeZone)}
               </p>

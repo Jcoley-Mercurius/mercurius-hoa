@@ -1,6 +1,7 @@
 import "server-only";
 
 import { systemClock } from "@/server/clock/clock";
+import { getFileStore } from "@/server/files/runtime";
 import { defaultTransport } from "@/server/mail/transport";
 import { getStaffConsoleDatabase } from "./database";
 import { createStaffServices, type StaffServices } from "./services";
@@ -14,6 +15,7 @@ export function staffServices(): StaffServices {
     database: getStaffConsoleDatabase(),
     clock: systemClock,
     mailer: defaultTransport(),
+    files: getFileStore(),
   });
   return globalForStaff.__hoaStaffServices;
 }

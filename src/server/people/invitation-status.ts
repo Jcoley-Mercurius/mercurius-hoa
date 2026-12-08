@@ -26,3 +26,21 @@ export function invitationStatus(
   if (now.getTime() >= invitation.expiresAt.getTime()) return "expired";
   return "open";
 }
+
+/**
+ * A Manager invitation's status: as any invitation's, except that a change of
+ * Management Firm withdraws one sent before it (D-067).
+ */
+export type ManagerInvitationStatus = InvitationStatus | "withdrawn";
+
+export function managerInvitationStatus(
+  invitation: Parameters<typeof invitationStatus>[0] & {
+    /** Whether a change of Management Firm since it was sent withdrew it. */
+    withdrawn: boolean;
+  },
+  now: Date,
+): ManagerInvitationStatus {
+  if (invitation.accepted) return "accepted";
+  if (invitation.withdrawn) return "withdrawn";
+  return invitationStatus(invitation, now);
+}

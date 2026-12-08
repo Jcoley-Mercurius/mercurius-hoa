@@ -20,6 +20,12 @@ import {
   type Departure,
 } from "@/server/staff-console/addresses";
 import { checkNewAssociation, createAssociationWithManager, type NewAssociation } from "@/server/staff-console/associations";
+import {
+  changeManagementFirm,
+  checkFirmChange,
+  resetManagerSecondFactor,
+  type FirmChange,
+} from "@/server/staff-console/managers";
 import { staffServices } from "@/server/staff-console/runtime";
 import { signInStaff } from "@/server/staff-console/services";
 import { resetStaffSecondFactor } from "@/server/staff-console/staff-members";
@@ -141,6 +147,7 @@ export async function resetSecondFactorAction(memberId: string): Promise<FormSta
 
 /** What each address action shows once done, keyed by the ?done= it redirects with. */
 export type AddressDone =
+  | "firm-changed"
   | "subdomain"
   | "connected"
   | "configured"
@@ -220,4 +227,74 @@ export async function recordDepartureAction(associationId: string, _previous: Fo
     const { hostingFailure } = await recordDeparture(staffServices(), staff, associationId, input);
     return hostingFailure ? "left-domain-on-hosting" : "left";
   });
+}
+
+// ---------------------------------------------------------------------------
+// An Association's Managers: a change of Management Firm and second-factor
+// resets (D-067, D-126)
+// ---------------------------------------------------------------------------
+
+/** A one-time address in quarantine for the director's written instruction (D-123). */
+export async function beginInstructionUploadAction(associationId: string): Promise<{ uploadId: string; url: string }> {
+  await requireStaff();
+  return staffServices().files.beginUpload(associationId);
+}
+
+export async function changeFirmAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const input: FirmChange = {
+    authorisingDirector: text(form, "authorisingDirector"),
+    instructionUploadId: text(form, "instructionUploadId") || null,
+    instructionFileName: text(form, "instructionUploadIdName") || null,
+    firmName: text(form, "firmName"),
+    firmAddress: text(form, "firmAddress"),
+    firmPhone: text(form, "firmPhone"),
+    firmEmail: text(form, "firmEmail"),
+    managerEmail: text(form, "managerEmail"),
+  };
+  const values = {
+    authorisingDirector: input.authorisingDirector,
+    firmName: input.firmName,
+    firmAddress: input.firmAddress,
+    firmPhone: input.firmPhone,
+    firmEmail: input.firmEmail,
+    managerEmail: input.managerEmail,
+  };
+  const fieldProblems = checkFirmChange(input) as Record<string, string>;
+  const confirmed = form.get("confirm") === "yes";
+  if (Object.keys(fieldProblems).length > 0) {
+    const problem = confirmed ? "Check the details below." : "Check the details below, and tick the box to confirm.";
+    return { problem, fieldProblems, values };
+  }
+  if (!confirmed) return { problem: "Tick the box to confirm. The current Managers lose access at once.", values };
+  return addressAction(associationId, values, async (staff) => {
+    await changeManagementFirm(staffServices(), staff, associationId, input);
+    return "firm-changed";
+  });
+}
+
+export async function resetManagerFactorAction(
+  associationId: string,
+  personId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const staff = await requireStaff();
+  const phoneCheck = text(form, "phoneCheck");
+  if (!phoneCheck.trim()) {
+    return {
+      problem: "Record the phone check first.",
+      fieldProblems: { phoneCheck: "Say whom you phoned at the Management Firm, on which number, and what they confirmed." },
+    };
+  }
+  try {
+    await resetManagerSecondFactor(staffServices(), staff, personId, phoneCheck);
+  } catch (error) {
+    if (error instanceof CommandRefused) return { problem: error.message, values: { phoneCheck } };
+    throw error;
+  }
+  revalidatePath(`/associations/${associationId}`);
+  return {
+    problem: null,
+    done: "Reset, and logged as Mercurius activity on each Association they manage. They set up a new authenticator app at their next sign-in.",
+  };
 }

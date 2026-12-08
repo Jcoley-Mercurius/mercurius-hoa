@@ -62,6 +62,15 @@ export default async function Invitation({ params }: Props) {
           <p className="max-w-prose">Use the link in the latest invitation e-mail for {name}.</p>
         </PageFrame>
       );
+    case "withdrawn":
+      return (
+        <PageFrame title="This invitation was withdrawn">
+          <p className="max-w-prose">
+            {name} has changed its Management Firm since this invitation was sent. Ask a Manager of {name} to send a
+            new one.
+          </p>
+        </PageFrame>
+      );
     case "accepted":
       return (
         <PageFrame title="This invitation has been accepted">

@@ -134,10 +134,15 @@ select columns_are('staff_console', 'association_setup',
   array['id', 'created_at', 'legal_name', 'display_name', 'county', 'subdomain', 'demo', 'site_status',
     -- Its addresses and its leaving (ticket 31).
     'own_domain', 'own_domain_configured', 'own_domain_dns_records', 'own_domain_connected_at',
-    'left_at', 'left_authorising_director', 'left_written_instruction'],
-  'the setup view shows no budget, record or homepage field');
+    'left_at', 'left_authorising_director', 'left_written_instruction',
+    -- The Management Firm's name and telephone, already public on the homepage,
+    -- for the phone check before a Manager's second factor is reset (ticket 32).
+    'firm_name', 'firm_phone'],
+  'the setup view shows no budget, and no record or homepage field but the firm''s public contact');
 select columns_are('staff_console', 'association_manager',
-  array['association_id', 'person_id', 'name', 'email', 'granted_at'],
+  array['association_id', 'person_id', 'name', 'email', 'granted_at',
+    -- Whether there is an authenticator to reset (ticket 32).
+    'two_factor_enabled'],
   'the Managers view shows names and addresses, never a CAM licence number');
 set local role hoa_staff;
 

@@ -1,5 +1,5 @@
 import type { SiteStatus } from "@/server/associations/site-status";
-import type { InvitationStatus } from "@/server/people/invitation-status";
+import type { ManagerInvitationStatus } from "@/server/people/invitation-status";
 
 /** How the Staff Console names an Association's live status (D-071). */
 export const SITE_STATUS_NAMES: Record<SiteStatus, string> = {
@@ -8,11 +8,12 @@ export const SITE_STATUS_NAMES: Record<SiteStatus, string> = {
   offline: "Offline",
 };
 
-export const INVITATION_STATUS_NAMES: Record<InvitationStatus, string> = {
+export const INVITATION_STATUS_NAMES: Record<ManagerInvitationStatus, string> = {
   open: "Waiting",
   accepted: "Accepted",
   replaced: "Replaced by a newer invitation",
   expired: "Expired",
+  withdrawn: "Withdrawn by a change of Management Firm",
 };
 
 /** An Association's status as the Staff Console shows it: its site's, or that it has left (D-073). */
