@@ -36,6 +36,8 @@ export default defineConfig({
       HOA_PORT: String(E2E_PORT),
       PEOPLE_AUTH_SECRET: "end-to-end-test-secret-not-for-any-deployment",
       STAFF_AUTH_SECRET: "end-to-end-staff-secret-not-for-any-deployment",
+      // Referral Request alerts go here (D-109); the test server only logs them.
+      MERCURIUS_STAFF_EMAIL: "referrals@mercurius-hoa.localhost",
       // The test server has no Resend key; it logs any e-mail it would send.
       HOA_ALLOW_UNSENT_EMAIL: "1",
       // The test server's human check is the fake its own form passes (D-165).
