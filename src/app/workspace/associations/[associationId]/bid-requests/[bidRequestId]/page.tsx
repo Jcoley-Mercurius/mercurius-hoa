@@ -19,11 +19,14 @@ import {
   type SelectionView,
 } from "@/server/bid-requests/queries";
 import { peopleServices } from "@/server/people/runtime";
+import { getReferralSide, type ReferralSide } from "@/server/referrals/referral-requests";
+import { NOT_RESPONDED } from "@/server/referrals/response";
 import { bidDisposal, describeDisposal } from "@/server/retention/disposal-dates";
 import { requireManagerOf } from "../../../../session";
 import { AttachScopeDocumentForm } from "../bid-forms";
 import { CancelBidRequestForm, CloseBiddingForm, PublishBidListForm, ReopenBiddingForm } from "../closing-forms";
 import { AddCandidateForm, CandidateList, EditDetailsForm, ScopeLinesEditor } from "../forms";
+import { MakeReferralRequestForm, WithdrawReferralRequestForm } from "../referral-forms";
 import { AttachContractForm, RecordSelectionForm, UndoSelectionForm } from "../selection-forms";
 
 type Props = { params: Promise<{ associationId: string; bidRequestId: string }> };
@@ -46,6 +49,8 @@ export default async function BidRequestPage({ params }: Props) {
   const { database, clock } = peopleServices();
   const request = await getBidRequest(database, associationId, bidRequestId, clock.now());
   if (!request) notFound();
+  const referrals = await getReferralSide(database, associationId, bidRequestId, clock.now());
+  if (!referrals) notFound();
 
   const open = request.state === "open";
   const figure = describeCompetitiveBidsFigure(request.competitiveBids);
@@ -79,6 +84,7 @@ export default async function BidRequestPage({ params }: Props) {
       </p>
 
       <Bidding associationId={associationId} request={request} />
+      <MercuriusReferrals associationId={associationId} request={request} referrals={referrals} />
       {(!open || request.bidLists.length > 0) && <BidList associationId={associationId} request={request} />}
       {request.state !== "cancelled" || request.selections.length > 0 ? (
         <Selection associationId={associationId} request={request} />
@@ -195,6 +201,87 @@ export default async function BidRequestPage({ params }: Props) {
         )}
       </section>
     </main>
+  );
+}
+
+/**
+ * Asking Mercurius to refer Marketplace Vendors (D-102, D-103, D-109): the
+ * Referral Request, what it shares, how Mercurius has answered, and withdrawing it.
+ */
+function MercuriusReferrals({
+  associationId,
+  request,
+  referrals,
+}: {
+  associationId: string;
+  request: BidRequestDetail;
+  referrals: ReferralSide;
+}) {
+  const made = referrals.referralRequest;
+  return (
+    <section aria-labelledby="referrals-heading" className="mt-12 border-t border-border pt-8">
+      <h2 id="referrals-heading" className="mb-4 text-2xl font-semibold">
+        Mercurius referrals
+      </h2>
+
+      {!made && request.state === "open" && (
+        <>
+          <p className="mb-6 max-w-prose">
+            Ask Mercurius to refer Vendors approved and active on Mercurius Marketplace. Mercurius Staff see nothing of
+            this Bid Request until you ask. They then see its title, scope and Scope Lines, the scope documents you tick,
+            the county and ZIP, the bid due and desired start dates, where bidding stands and the Association&apos;s name;
+            never the Incumbent&apos;s contract end, other Candidates or their Bids.
+          </p>
+          <MakeReferralRequestForm
+            associationId={associationId}
+            bidRequestId={request.id}
+            county={referrals.county}
+            documents={request.scopeDocuments.map((document) => ({ id: document.id, title: document.title }))}
+            lastCommunityZip={referrals.lastCommunityZip}
+          />
+        </>
+      )}
+
+      {!made && request.state !== "open" && (
+        <p className="max-w-prose">Mercurius was not asked to refer Vendors. A Referral Request can be made only while the Bid Request is Open.</p>
+      )}
+
+      {made && (
+        <>
+          <p className="mb-4 max-w-prose">
+            {made.requestedByName} asked Mercurius to refer Vendors on {formatInstant(made.requestedAt, request.timeZone)}, sharing{" "}
+            {referrals.county} County and ZIP {made.communityZip}
+            {made.sharedDocuments.length === 0 ? " and no scope documents" : <> and {made.sharedDocuments.map((d) => d.title).join(", ")}</>}.
+          </p>
+          {made.response.kind === "waiting" && (
+            <p className="mb-4 max-w-prose">Waiting for Mercurius to refer Vendors or say that none fits.</p>
+          )}
+          {made.response.kind === "not_responded" && (
+            <p className="mb-4 max-w-prose rounded-md bg-notice p-4 font-semibold text-notice-foreground">{NOT_RESPONDED}.</p>
+          )}
+          {made.response.kind === "no_fit" && (
+            <p className="mb-4 max-w-prose">
+              <strong>No Marketplace Vendor fits</strong>, Mercurius answered on {formatInstant(made.response.answeredAt, request.timeZone)}
+              {made.response.reason ? <>: {made.response.reason}</> : "."}
+            </p>
+          )}
+          {made.withdrawal ? (
+            <p className="max-w-prose">
+              Withdrawn by {made.withdrawal.withdrawnByName} on {formatInstant(made.withdrawal.withdrawnAt, request.timeZone)}:{" "}
+              {made.withdrawal.reason}. No new Vendors can be referred. Mercurius Staff still see the scope as it was when
+              it was withdrawn.
+            </p>
+          ) : (
+            <details>
+              <summary className="cursor-pointer underline underline-offset-4">Withdraw the Referral Request</summary>
+              <div className="mt-4">
+                <WithdrawReferralRequestForm associationId={associationId} bidRequestId={request.id} />
+              </div>
+            </details>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

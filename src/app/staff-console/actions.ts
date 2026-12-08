@@ -26,6 +26,7 @@ import {
   resetManagerSecondFactor,
   type FirmChange,
 } from "@/server/staff-console/managers";
+import { answerNoFit } from "@/server/staff-console/referral-requests";
 import { staffServices } from "@/server/staff-console/runtime";
 import { signInStaff } from "@/server/staff-console/services";
 import { resetStaffSecondFactor } from "@/server/staff-console/staff-members";
@@ -297,4 +298,21 @@ export async function resetManagerFactorAction(
     problem: null,
     done: "Reset, and logged as Mercurius activity on each Association they manage. They set up a new authenticator app at their next sign-in.",
   };
+}
+
+// ---------------------------------------------------------------------------
+// Referral Requests (D-109)
+// ---------------------------------------------------------------------------
+
+export async function answerNoFitAction(referralRequestId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const reason = text(form, "reason");
+  try {
+    await answerNoFit(staffServices(), staff, referralRequestId, reason);
+  } catch (error) {
+    if (error instanceof CommandRefused) return { problem: error.message, values: { reason } };
+    throw error;
+  }
+  revalidatePath("/referral-requests");
+  redirect(`/referral-requests/${referralRequestId}?done=no-fit`);
 }

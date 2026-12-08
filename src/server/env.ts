@@ -98,6 +98,14 @@ export function mercuriusEmailDomains(): string[] {
     .filter(Boolean);
 }
 
+/**
+ * The shared Mercurius Staff address that each Referral Request, and each
+ * withdrawal, is e-mailed to (D-109).
+ */
+export function mercuriusStaffEmail(): string {
+  return required("MERCURIUS_STAFF_EMAIL", "referrals@mercurius-hoa.localhost").trim().toLowerCase();
+}
+
 /** The local Supabase stack's default JWT secret, which signs its Storage keys. */
 const LOCAL_SUPABASE_JWT_SECRET = "super-secret-jwt-token-with-at-least-32-characters-long";
 
