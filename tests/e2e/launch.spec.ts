@@ -67,7 +67,8 @@ test("a Manager launches with gaps on the checklist, takes the site offline and 
   await launch.getByRole("radio", { name: "It was at an address" }).check();
   await launch.getByLabel("Previous website's address").fill("www.ibishollow.example.com");
   await launch.getByRole("button", { name: "Launch the Public Site and Owner Area" }).click();
-  await expect(page.getByRole("status")).toContainText("Launched. The Public Site and Owner Area are live.");
+  await expect(page).toHaveURL(address("app", `/associations/${associationId}?done=launched`));
+  await expect(page.getByRole("status").filter({ hasText: "Launched." })).toContainText("The Public Site and Owner Area are live.");
   await expect(page.getByRole("region", { name: "Launch checklist" })).toHaveCount(0);
   expect((await page.request.get(address(subdomain))).status()).toBe(200);
 
@@ -82,7 +83,9 @@ test("a Manager launches with gaps on the checklist, takes the site offline and 
   await expect(offline.getByRole("alert")).toContainText("Tick the box to confirm");
   await offline.getByLabel("Take the Public Site and Owner Area offline").check();
   await offline.getByRole("button", { name: "Take the site offline now" }).click();
-  await expect(page.getByRole("status")).toContainText("Taken offline.");
+  // The Homepage screen's own forms have status lines too: wait for the Workspace home.
+  await expect(page).toHaveURL(address("app", `/associations/${associationId}?done=offline`));
+  await expect(page.getByRole("status").filter({ hasText: "Taken offline." })).toBeVisible();
   expect((await page.request.get(address(subdomain))).status()).toBe(404);
 
   // ---- The checklist heads the Workspace again; bringing the site back is a fresh launch ----
@@ -94,7 +97,8 @@ test("a Manager launches with gaps on the checklist, takes the site offline and 
   await back.getByRole("radio", { name: "It was at an address" }).check();
   await back.getByLabel("Previous website's address").fill("www.ibishollow.example.com");
   await back.getByRole("button", { name: "Bring the site back online" }).click();
-  await expect(page.getByRole("status")).toContainText("Launched.");
+  await expect(page).toHaveURL(address("app", `/associations/${associationId}?done=launched`));
+  await expect(page.getByRole("status").filter({ hasText: "Launched." })).toBeVisible();
   expect((await page.request.get(address(subdomain))).status()).toBe(200);
 
   // Every change is logged on the Association record.
