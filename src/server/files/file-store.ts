@@ -104,6 +104,11 @@ export interface FileStore {
   keepMade(tx: Tx, file: MadeFile): Promise<StoredFile>;
   /** A kept file of the transaction's Association, with its bytes, or null. */
   read(tx: Tx, fileId: string): Promise<{ file: StoredFile; bytes: Uint8Array } | null>;
+  /**
+   * The bytes of a kept file by its records key, for a Staff Console function
+   * that has checked the file may be read and returned its key.
+   */
+  readKept(storageKey: string): Promise<Uint8Array>;
 }
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -206,6 +211,12 @@ export function createFileStore(
         fileName: row.fileName,
       };
       return { file, bytes };
+    },
+
+    async readKept(storageKey) {
+      const bytes = await storage.read("records", storageKey);
+      if (!bytes) throw new Error(`Stored file ${storageKey} is missing from records.`);
+      return bytes;
     },
   };
 }

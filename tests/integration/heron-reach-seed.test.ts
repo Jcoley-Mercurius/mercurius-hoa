@@ -9,6 +9,7 @@ import { getAssociationRecord, listAuditEntries } from "@/server/associations/qu
 import { ownerAssociationDocuments, type OwnerDocument } from "@/server/owner-area/association-documents";
 import { ownerContracts } from "@/server/owner-area/contracts";
 import { listContracts } from "@/server/contracts/queries";
+import { getReferralSide } from "@/server/referrals/referral-requests";
 import { getBidComparison, getBidRequest, getCandidateBids, listBidRequests } from "@/server/bid-requests/queries";
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
@@ -101,7 +102,7 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
         !e.command.startsWith("access_request.") && !e.command.startsWith("association_document.") &&
         !e.command.startsWith("director_entry.") && !e.command.startsWith("copy_or_notice.") &&
         !e.command.startsWith("retention_rules.") && !e.command.startsWith("contract.") &&
-        !e.command.startsWith("notice_duty."),
+        !e.command.startsWith("notice_duty.") && !e.command.startsWith("referral_request."),
     );
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
@@ -436,6 +437,21 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     expect(landscape.scopeDocuments.map((d) => d.title)).toEqual([LANDSCAPE_SCOPE_DOCUMENT.title]);
     const scope = await database.inAssociation(associationId, (tx) => files.read(tx, landscape.scopeDocuments[0]!.fileId));
     expect(Buffer.from(scope!.bytes).equals(await readFile(LANDSCAPE_SCOPE_DOCUMENT.file))).toBe(true);
+
+    // At R−28 Dana asks Mercurius to refer Vendors, sharing the scope document
+    // (D-102, D-103). Its alert to the staff address is kept unsent (D-151); with
+    // no answer by the R−1 due date, she sees "Mercurius has not responded" (D-109).
+    const referrals = await getReferralSide(database, associationId, landscape.id, R);
+    expect(referrals?.referralRequest).toMatchObject({
+      requestedAt: new Date("2026-10-19T18:00:00.000Z"),
+      requestedByName: DANA_WHITFIELD.name,
+      communityZip: HERON_REACH.communityZip,
+      sharedDocuments: [{ title: LANDSCAPE_SCOPE_DOCUMENT.title }],
+      withdrawal: null,
+      response: { kind: "not_responded" },
+    });
+    const alert = (await listEmailCopies(database, associationId)).find((copy) => copy.kind === "referral_request");
+    expect(alert?.status).toBe(NOT_SENT_DEMONSTRATION);
 
     const gulfline = landscape.candidates.find((c) => c.businessName === "Gulfline Grounds LLC")!;
     const { versions } = (await getCandidateBids(database, associationId, landscape.id, gulfline.id))!;

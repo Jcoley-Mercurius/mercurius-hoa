@@ -35,6 +35,7 @@ import {
 import { addCalendarDays, addCalendarYears } from "@/lib/calendar-date";
 import { financialReportDueOn } from "@/server/associations/fiscal-year";
 import { getLaunchChecklist } from "@/server/associations/launch-checklist";
+import { makeReferralRequest } from "@/server/referrals/referral-requests";
 import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/server/bid-requests/bids";
 import { addCandidate, rebidContract } from "@/server/bid-requests/commands";
 import { enterContract, publishContractDocument } from "@/server/contracts/commands";
@@ -140,6 +141,8 @@ export const HERON_REACH = {
   legalName: "Heron Reach Homeowners' Association, Inc.",
   displayName: "Heron Reach",
   county: "Lee",
+  /** The community's ZIP, which Dana gives on the Referral Request (D-103). */
+  communityZip: "33913",
   declaredParcelCount: 120,
   budgetCents: 412_000_00,
   previousYearBudgetCents: 398_500_00,
@@ -196,6 +199,8 @@ export const HERON_REACH_TIMELINE = {
   /** The day after the past Board Meeting approves them, Dana posts the earlier meeting's minutes. */
   minutesPosted: -34,
   landscapeOpened: -30,
+  /** Dana asks Mercurius to refer Vendors to the landscape re-bid, sharing its scope document. */
+  landscapeReferralRequested: -28,
   /** Gulfline e-mails its "same price as last year" Bid, and Dana records it that day (D-155). */
   gulflineBidRecorded: -12,
   /** Dana suspends one fictional owner's login (D-153). */
@@ -791,7 +796,7 @@ export async function seedHeronReach({
   });
   const scopeDocument = await files.beginUpload(associationId);
   await putUpload(scopeDocument.url, await readFile(LANDSCAPE_SCOPE_DOCUMENT.file), "application/pdf");
-  await run(attachScopeDocument, DANA_WHITFIELD, {
+  const { documentId: scopeDocumentId } = await run(attachScopeDocument, DANA_WHITFIELD, {
     associationId,
     bidRequestId,
     uploadId: scopeDocument.uploadId,
@@ -802,6 +807,16 @@ export async function seedHeronReach({
     const { candidateId } = await run(addCandidate, DANA_WHITFIELD, { associationId, bidRequestId, ...candidate });
     candidateIds.set(candidate.businessName, candidateId);
   }
+
+  // Dana asks Mercurius to refer Vendors, sharing the scope document (D-102,
+  // D-103). Its alert to the staff address is kept unsent (D-151).
+  await advance(HERON_REACH_TIMELINE.landscapeReferralRequested);
+  await run(makeReferralRequest, DANA_WHITFIELD, {
+    associationId,
+    bidRequestId,
+    communityZip: HERON_REACH.communityZip,
+    sharedDocumentIds: [scopeDocumentId],
+  });
 
   // Gulfline's Bid, e-mailed and recorded the same day, with its original PDF.
   await advance(HERON_REACH_TIMELINE.gulflineBidRecorded);

@@ -848,6 +848,46 @@ export interface PeopleVerification {
   value: string;
 }
 
+export interface ReferralNoFit {
+  answeredAt: Timestamp;
+  associationId: string;
+  reason: string | null;
+  referralRequestId: string;
+  staffId: string;
+  staffName: string;
+}
+
+export interface ReferralRequest {
+  associationId: string;
+  bidRequestId: string;
+  communityZip: string;
+  id: string;
+  requestedAt: Timestamp;
+  requestedById: string;
+  requestedByName: string;
+}
+
+export interface ReferralRequestDocument {
+  associationId: string;
+  bidRequestDocumentId: string;
+  bidRequestId: string;
+  referralRequestId: string;
+}
+
+export interface ReferralRequestWithdrawal {
+  associationId: string;
+  reason: string;
+  referralRequestId: string;
+  sharedBidDueOn: string;
+  sharedDesiredStartOn: string | null;
+  sharedScope: string;
+  sharedScopeLines: string[];
+  sharedTitle: string;
+  withdrawnAt: Timestamp;
+  withdrawnById: string;
+  withdrawnByName: string;
+}
+
 export interface RetentionRulesDraft {
   associationId: string;
   body: string;
@@ -1028,6 +1068,54 @@ export interface StaffConsoleManagerInvitation {
   withdrawn: boolean | null;
 }
 
+export interface StaffConsoleReferralQueue {
+  associationId: string | null;
+  associationName: string | null;
+  bidDueOn: string | null;
+  demo: boolean | null;
+  id: string | null;
+  noFitAt: Timestamp | null;
+  requestedAt: Timestamp | null;
+  state: string | null;
+  title: string | null;
+  withdrawnAt: Timestamp | null;
+}
+
+export interface StaffConsoleReferralRequest {
+  associationId: string | null;
+  associationName: string | null;
+  bidDueOn: string | null;
+  bidRequestId: string | null;
+  closedOut: boolean | null;
+  communityZip: string | null;
+  county: string | null;
+  demo: boolean | null;
+  desiredStartOn: string | null;
+  id: string | null;
+  noFitAt: Timestamp | null;
+  noFitReason: string | null;
+  requestedAt: Timestamp | null;
+  scope: string | null;
+  state: string | null;
+  title: string | null;
+  withdrawalReason: string | null;
+  withdrawnAt: Timestamp | null;
+}
+
+export interface StaffConsoleReferralRequestDocument {
+  contentType: string | null;
+  documentId: string | null;
+  referralRequestId: string | null;
+  sizeBytes: Int8 | null;
+  title: string | null;
+}
+
+export interface StaffConsoleReferralRequestScopeLine {
+  description: string | null;
+  position: number | null;
+  referralRequestId: string | null;
+}
+
 export interface StaffConsoleStaffMember {
   createdAt: Timestamp | null;
   email: string | null;
@@ -1165,6 +1253,10 @@ export interface DB {
   "people.twoFactor": PeopleTwoFactor;
   "people.user": PeopleUser;
   "people.verification": PeopleVerification;
+  referralNoFit: ReferralNoFit;
+  referralRequest: ReferralRequest;
+  referralRequestDocument: ReferralRequestDocument;
+  referralRequestWithdrawal: ReferralRequestWithdrawal;
   retentionRulesDraft: RetentionRulesDraft;
   rosterHolding: RosterHolding;
   rosterOwner: RosterOwner;
@@ -1185,6 +1277,10 @@ export interface DB {
   "staffConsole.formerSubdomain": StaffConsoleFormerSubdomain;
   "staffConsole.managementFirmChange": StaffConsoleManagementFirmChange;
   "staffConsole.managerInvitation": StaffConsoleManagerInvitation;
+  "staffConsole.referralQueue": StaffConsoleReferralQueue;
+  "staffConsole.referralRequest": StaffConsoleReferralRequest;
+  "staffConsole.referralRequestDocument": StaffConsoleReferralRequestDocument;
+  "staffConsole.referralRequestScopeLine": StaffConsoleReferralRequestScopeLine;
   "staffConsole.staffMember": StaffConsoleStaffMember;
   storedFile: StoredFile;
   unsortedFile: UnsortedFile;

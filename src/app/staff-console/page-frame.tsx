@@ -40,6 +40,11 @@ export function PageFrame({
                     </Link>
                   </li>
                   <li>
+                    <Link href="/referral-requests" prefetch={false}>
+                      Referral Requests
+                    </Link>
+                  </li>
+                  <li>
                     <Link href="/staff" prefetch={false}>
                       Staff
                     </Link>
