@@ -76,8 +76,6 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
           <dd>{association.displayName ?? "Not set by a Manager yet"}</dd>
           <dt className="font-semibold">County</dt>
           <dd>{association.county}</dd>
-          <dt className="font-semibold">Address</dt>
-          <dd className="break-all">{new URL(siteOrigin(association.subdomain)).host}</dd>
           <dt className="font-semibold">Demo</dt>
           <dd>{association.demo ? "Yes: a demonstration, not a real association" : "No"}</dd>
           <dt className="font-semibold">Status</dt>
