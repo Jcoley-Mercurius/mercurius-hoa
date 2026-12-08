@@ -64,11 +64,12 @@ export const createAssociation = defineCommand<CreateAssociationInput, { associa
   },
 });
 
+/** Whether any Association holds the subdomain, or held it and now redirects from it (D-065). */
 async function subdomainTaken(tx: Tx, subdomain: string): Promise<boolean> {
-  const { rows } = await sql<{ id: string | null }>`
-    select public.association_id_for_subdomain(${subdomain}) as id
+  const { rows } = await sql<{ inUse: boolean }>`
+    select public.subdomain_in_use(${subdomain}) as "inUse"
   `.execute(tx);
-  return rows[0]?.id != null;
+  return rows[0]?.inUse === true;
 }
 
 // ---------------------------------------------------------------------------

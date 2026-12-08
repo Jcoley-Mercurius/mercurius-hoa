@@ -8,6 +8,17 @@ import { CommandRefused } from "@/server/commands/command";
 import { withCookies } from "@/server/people/accept";
 import { currentRequest } from "@/server/people/runtime";
 import { beginEnrolment, completeEnrolment, signOut, verifySecondFactor, type Enrolment } from "@/server/people/sign-in";
+import {
+  changeSubdomain,
+  checkDeparture,
+  checkOwnDomain,
+  connectOwnDomain,
+  newOwnDomainProblem,
+  newSubdomainProblem,
+  recordDeparture,
+  releaseOwnDomain,
+  type Departure,
+} from "@/server/staff-console/addresses";
 import { checkNewAssociation, createAssociationWithManager, type NewAssociation } from "@/server/staff-console/associations";
 import { staffServices } from "@/server/staff-console/runtime";
 import { signInStaff } from "@/server/staff-console/services";
@@ -122,4 +133,84 @@ export async function resetSecondFactorAction(memberId: string): Promise<FormSta
   }
   revalidatePath("/staff");
   return { problem: null, done: "Reset. They will set up a new authenticator app at their next sign-in." };
+}
+
+// ---------------------------------------------------------------------------
+// An Association's addresses and its leaving (D-065, D-071, D-073, D-119)
+// ---------------------------------------------------------------------------
+
+/** What each address action shows once done, keyed by the ?done= it redirects with. */
+export type AddressDone = "subdomain" | "connected" | "configured" | "not-configured" | "released" | "left";
+
+async function addressAction(
+  associationId: string,
+  values: Record<string, string>,
+  work: (staff: Awaited<ReturnType<typeof requireStaff>>) => Promise<AddressDone>,
+): Promise<FormState> {
+  const staff = await requireStaff();
+  let done: AddressDone;
+  try {
+    done = await work(staff);
+  } catch (error) {
+    if (error instanceof CommandRefused) return { problem: error.message, values };
+    throw error;
+  }
+  revalidatePath("/");
+  redirect(`/associations/${associationId}?done=${done}`);
+}
+
+export async function changeSubdomainAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const subdomain = text(form, "subdomain");
+  const problem = newSubdomainProblem(subdomain);
+  if (problem) return { problem: "Check the subdomain.", fieldProblems: { subdomain: problem }, values: { subdomain } };
+  return addressAction(associationId, { subdomain }, async (staff) => {
+    await changeSubdomain(staffServices(), staff, associationId, subdomain);
+    return "subdomain";
+  });
+}
+
+export async function connectDomainAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const domain = text(form, "domain");
+  const problem = newOwnDomainProblem(domain);
+  if (problem) return { problem: "Check the domain.", fieldProblems: { domain: problem }, values: { domain } };
+  return addressAction(associationId, { domain }, async (staff) => {
+    const { configured } = await connectOwnDomain(staffServices(), staff, associationId, domain);
+    return configured ? "configured" : "connected";
+  });
+}
+
+export async function checkDomainAction(associationId: string): Promise<FormState> {
+  return addressAction(associationId, {}, async (staff) => {
+    const { configured } = await checkOwnDomain(staffServices(), staff, associationId);
+    return configured ? "configured" : "not-configured";
+  });
+}
+
+export async function releaseDomainAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  if (form.get("confirm") !== "yes") {
+    return { problem: "Tick the box to confirm the domain should stop serving the website." };
+  }
+  return addressAction(associationId, {}, async (staff) => {
+    await releaseOwnDomain(staffServices(), staff, associationId);
+    return "released";
+  });
+}
+
+export async function recordDepartureAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const input: Departure = {
+    authorisingDirector: text(form, "authorisingDirector"),
+    writtenInstruction: text(form, "writtenInstruction"),
+  };
+  const values = { ...input };
+  const fieldProblems = checkDeparture(input) as Record<string, string>;
+  const confirmed = form.get("confirm") === "yes";
+  if (Object.keys(fieldProblems).length > 0) {
+    const problem = confirmed ? "Check the details below." : "Check the details below, and tick the box to confirm.";
+    return { problem, fieldProblems, values };
+  }
+  if (!confirmed) return { problem: "Tick the box to confirm. This can't be undone.", values };
+  return addressAction(associationId, values, async (staff) => {
+    await recordDeparture(staffServices(), staff, associationId, input);
+    return "left";
+  });
 }

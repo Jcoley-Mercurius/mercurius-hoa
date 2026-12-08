@@ -1,6 +1,7 @@
 import { CamelCasePlugin, Kysely, PostgresDialect, sql, type Transaction } from "kysely";
 import pg from "pg";
 
+import type { SiteAddress } from "@/lib/routing/address";
 import { databaseUrl } from "@/server/env";
 import type { DB } from "./schema.generated";
 
@@ -25,6 +26,11 @@ export interface Database {
   outsideAssociation<T>(work: (tx: Tx) => Promise<T>): Promise<T>;
   /** Which Association an address's subdomain names, if any. */
   associationIdForSubdomain(subdomain: string): Promise<string | null>;
+  /**
+   * What the address router needs to know about the Association a subdomain,
+   * current or former, or an own domain names; null when none does (D-065).
+   */
+  siteAddress(address: { subdomain: string } | { domain: string }): Promise<SiteAddress | null>;
   close(): Promise<void>;
 }
 
@@ -58,6 +64,24 @@ export function createDatabase(connectionString: string = databaseUrl()): Databa
           select public.association_id_for_subdomain(${subdomain}) as id
         `.execute(tx);
         return rows[0]?.id ?? null;
+      }),
+
+    siteAddress: (address) =>
+      asAppRole(null, async (tx) => {
+        const subdomain = "subdomain" in address ? address.subdomain : null;
+        const domain = "domain" in address ? address.domain : null;
+        const { rows } = await sql<{
+          matched: SiteAddress["matched"];
+          subdomain: string;
+          ownDomain: string | null;
+          ownDomainConfigured: boolean;
+          readOnly: boolean;
+        }>`
+          select matched, subdomain, own_domain as "ownDomain",
+            own_domain_configured as "ownDomainConfigured", read_only as "readOnly"
+          from public.site_address(${subdomain}, ${domain})
+        `.execute(tx);
+        return rows[0] ?? null;
       }),
 
     close: () => kysely.destroy(),

@@ -205,7 +205,11 @@ interface FoundLink {
   packet: SharedBoardPacket;
 }
 
-/** The link a token names, as it stands now, read in its Association's scope; null for no such link. */
+/**
+ * The link a token names, as it stands now, read in its Association's scope; null
+ * for no such link. An Association that has left Mercurius HOA shares nothing,
+ * so its links open as if there were none (D-073).
+ */
 async function findLink(database: Database, token: string, now: Date, then?: (tx: Tx, link: FoundLink) => Promise<void>) {
   if (!isShareLinkTokenShaped(token)) return null;
   const tokenHash = hashShareLinkToken(token);
@@ -218,6 +222,8 @@ async function findLink(database: Database, token: string, now: Date, then?: (tx
   if (!associationId) return null;
 
   return database.inAssociation(associationId, async (tx) => {
+    const left = await tx.selectFrom("associationDeparture").select("associationId").executeTakeFirst();
+    if (left) return null;
     const row = await tx
       .selectFrom("boardPacketShareLink as l")
       .innerJoin("boardPacketVersion as p", "p.id", "l.boardPacketVersionId")

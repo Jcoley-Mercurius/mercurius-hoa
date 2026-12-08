@@ -639,6 +639,7 @@ export const exportRoster = defineCommand<
   name: "roster.export",
   actors: ["manager"],
   associationId: (input) => input.associationId,
+  readsOnly: true,
   async execute(context, input) {
     const stored = await loadRoster(context.tx, context.associationId);
     const contents = rosterContents(stored);

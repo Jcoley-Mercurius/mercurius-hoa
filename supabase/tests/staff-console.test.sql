@@ -131,7 +131,10 @@ select results_eq(
 );
 reset role;
 select columns_are('staff_console', 'association_setup',
-  array['id', 'created_at', 'legal_name', 'display_name', 'county', 'subdomain', 'demo', 'site_status'],
+  array['id', 'created_at', 'legal_name', 'display_name', 'county', 'subdomain', 'demo', 'site_status',
+    -- Its addresses and its leaving (ticket 31).
+    'own_domain', 'own_domain_configured', 'own_domain_dns_records', 'own_domain_connected_at',
+    'left_at', 'left_authorising_director', 'left_written_instruction'],
   'the setup view shows no budget, record or homepage field');
 select columns_are('staff_console', 'association_manager',
   array['association_id', 'person_id', 'name', 'email', 'granted_at'],

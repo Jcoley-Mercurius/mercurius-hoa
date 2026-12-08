@@ -15,5 +15,10 @@ export const INVITATION_STATUS_NAMES: Record<InvitationStatus, string> = {
   expired: "Expired",
 };
 
+/** An Association's status as the Staff Console shows it: its site's, or that it has left (D-073). */
+export function setupStatusName(association: { siteStatus: SiteStatus; departure: unknown }): string {
+  return association.departure ? "Left Mercurius HOA" : SITE_STATUS_NAMES[association.siteStatus];
+}
+
 /** Staff Console times are shown in US Eastern, where Mercurius works. */
 export const STAFF_TIME_ZONE = "America/New_York";

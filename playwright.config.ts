@@ -21,6 +21,9 @@ export default defineConfig({
     browserName: "chromium",
     reducedMotion: "reduce",
     trace: "retain-on-failure",
+    // An Association's own domain in the tests is a .example name, which Chromium
+    // sends to the test server like *.localhost (D-065).
+    launchOptions: { args: ["--host-resolver-rules=MAP *.example 127.0.0.1"] },
   },
   webServer: {
     command: `node node_modules/next/dist/bin/next start --port ${E2E_PORT}`,
@@ -37,6 +40,8 @@ export default defineConfig({
       HOA_ALLOW_UNSENT_EMAIL: "1",
       // The test server's human check is the fake its own form passes (D-165).
       HOA_FAKE_HUMAN_CHECK: "1",
+      // The test server connects own domains to fake hosting, whose checks find them configured.
+      HOA_FAKE_DOMAIN_HOSTING: "1",
       // The local stack's Storage (`npm run db:start`).
       SUPABASE_URL: "http://127.0.0.1:54421",
       SUPABASE_SERVICE_ROLE_KEY: localSupabaseServiceRoleKey(),

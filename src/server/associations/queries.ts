@@ -160,3 +160,19 @@ export async function listMercuriusActivity(database: Database, associationId: s
     }));
   });
 }
+
+/** When an Association left Mercurius HOA, and in which time zone to say so; null if it hasn't (D-073). */
+export async function getDeparture(
+  database: Database,
+  associationId: string,
+): Promise<{ leftAt: Date; timeZone: string } | null> {
+  return database.inAssociation(associationId, async (tx) => {
+    const row = await tx
+      .selectFrom("associationDeparture as d")
+      .innerJoin("association as a", "a.id", "d.associationId")
+      .select(["d.leftAt", "a.timeZone"])
+      .where("d.associationId", "=", associationId)
+      .executeTakeFirst();
+    return row ? { leftAt: new Date(row.leftAt), timeZone: row.timeZone } : null;
+  });
+}

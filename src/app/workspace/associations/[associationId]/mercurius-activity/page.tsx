@@ -24,6 +24,20 @@ function describe(entry: AuditEntry): string {
       return `Sent ${String(detail.email)} a new Manager invitation`;
     case "demo.add_fictional_manager":
       return `Added ${String(detail.name)} as the demonstration's fictional Manager`;
+    case "association.change_subdomain":
+      return `Changed the website's Mercurius subdomain from ${String(detail.from)} to ${String(detail.to)}; the old address redirects`;
+    case "domain.connect":
+      return detail.configured
+        ? `Connected the Association's own domain, ${String(detail.domain)}`
+        : `Connected the Association's own domain, ${String(detail.domain)}, waiting for its DNS records`;
+    case "domain.check":
+      return detail.configured
+        ? `Checked ${String(detail.domain)}: it works, and the Mercurius address now redirects to it`
+        : `Checked ${String(detail.domain)}: its DNS records aren't set yet`;
+    case "domain.release":
+      return `Released the Association's own domain, ${String(detail.domain)}`;
+    case "association.leave":
+      return `Recorded that the Association has left Mercurius HOA, on ${String(detail.authorisingDirector)}'s written instruction: the website is offline${detail.releasedDomain ? `, ${String(detail.releasedDomain)} is released` : ""} and the records are read-only`;
     default:
       return "Changed the Association's setup";
   }

@@ -32,6 +32,7 @@ export function printNotice(renderer: PdfRenderer): Command<{ associationId: str
     name: "notice.print",
     actors: ["manager"],
     associationId: (input) => input.associationId,
+    readsOnly: true,
     async execute(context, { noticeId }) {
       const { versions, timeZone, associationName } = await publishedNotice(context, this.name, noticeId);
       const latest = versions.at(-1)!;
@@ -59,6 +60,7 @@ export function exportMailingList(
     name: "notice.mailing_list",
     actors: ["manager"],
     associationId: (input) => input.associationId,
+    readsOnly: true,
     async execute(context, { noticeId, includeEmails }) {
       const { versions, timeZone, associationName } = await publishedNotice(context, this.name, noticeId);
       const { content } = versions.at(-1)!;
