@@ -102,7 +102,7 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
         !e.command.startsWith("access_request.") && !e.command.startsWith("association_document.") &&
         !e.command.startsWith("director_entry.") && !e.command.startsWith("copy_or_notice.") &&
         !e.command.startsWith("retention_rules.") && !e.command.startsWith("contract.") &&
-        !e.command.startsWith("notice_duty."),
+        !e.command.startsWith("notice_duty.") && !e.command.startsWith("referral_request."),
     );
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
