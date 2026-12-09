@@ -7,7 +7,9 @@ import { getLaunchChecklist, type LaunchChecklist } from "@/server/associations/
 import { getAssociationRecord, getDeparture } from "@/server/associations/queries";
 import { siteOrigin } from "@/server/env";
 import { peopleServices } from "@/server/people/runtime";
+import { listReminders } from "@/server/reminders/queries";
 import { requireManagerOf } from "../../session";
+import { NeedsAttention } from "./reminders";
 import type { SiteDone } from "./site-actions";
 import { LaunchSiteForm, TickLaunchContractsForm } from "./site-forms";
 
@@ -27,19 +29,23 @@ const DONE: Record<SiteDone, string> = {
 };
 
 /**
- * The Workspace home for one Association. While the site isn't live the launch
- * checklist heads it (D-138). Needs attention arrives with ticket 39.
+ * Needs attention: the Workspace home for one Association, listing its open
+ * Reminders (D-134). While the site isn't live the launch checklist heads it
+ * (D-138). An Association that has left has nothing left to do.
  */
 export default async function WorkspaceHome({ params, searchParams }: Props) {
   const { associationId } = await params;
   const { association } = await requireManagerOf(associationId);
   const { done } = await searchParams;
   const { database, clock } = peopleServices();
-  const [checklist, record, departure] = await Promise.all([
-    getLaunchChecklist(database, associationId, clock.now()),
+  const now = clock.now();
+  const [checklist, record, departure, reminders] = await Promise.all([
+    getLaunchChecklist(database, associationId, now),
     getAssociationRecord(database, associationId),
     getDeparture(database, associationId),
+    listReminders(database, associationId, now),
   ]);
+  const timeZone = record?.timeZone ?? "America/New_York";
   const doneMessage = done && Object.hasOwn(DONE, done) ? DONE[done as SiteDone] : null;
 
   return (
@@ -58,13 +64,10 @@ export default async function WorkspaceHome({ params, searchParams }: Props) {
           )}
         </p>
       )}
-      {checklist && checklist.siteStatus !== "live" && !departure ? (
-        <LaunchChecklistSection associationId={associationId} checklist={checklist} timeZone={record?.timeZone ?? "America/New_York"} />
-      ) : (
-        <p className="mt-4 max-w-prose text-muted-foreground">
-          This is the Workspace for {association.name}. What needs your attention will appear here.
-        </p>
+      {checklist && checklist.siteStatus !== "live" && !departure && (
+        <LaunchChecklistSection associationId={associationId} checklist={checklist} timeZone={timeZone} />
       )}
+      {!departure && <NeedsAttention reminders={reminders} timeZone={timeZone} />}
     </main>
   );
 }

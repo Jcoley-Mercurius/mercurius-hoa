@@ -23,7 +23,9 @@ import { peopleServices } from "@/server/people/runtime";
 import { getReferralSide, type ReferralSide } from "@/server/referrals/referral-requests";
 import { NOT_RESPONDED } from "@/server/referrals/response";
 import { bidDisposal, describeDisposal } from "@/server/retention/disposal-dates";
+import { openRecord } from "@/server/reminders/commands";
 import { requireManagerOf } from "../../../../session";
+import { RecordReminders } from "../../reminders";
 import { AttachScopeDocumentForm } from "../bid-forms";
 import { CancelBidRequestForm, CloseBiddingForm, PublishBidListForm, ReopenBiddingForm } from "../closing-forms";
 import { AddCandidateForm, CandidateList, EditDetailsForm, ScopeLinesEditor } from "../forms";
@@ -46,12 +48,21 @@ export const metadata: Metadata = { title: "Bid Request" };
  */
 export default async function BidRequestPage({ params }: Props) {
   const { associationId, bidRequestId } = await params;
-  await requireManagerOf(associationId);
-  const { database, clock } = peopleServices();
+  const { person } = await requireManagerOf(associationId);
+  const services = peopleServices();
+  const { database, clock } = services;
   const request = await getBidRequest(database, associationId, bidRequestId, clock.now());
   if (!request) notFound();
   const referrals = await getReferralSide(database, associationId, bidRequestId, clock.now());
   if (!referrals) notFound();
+  // Opening it clears a new Referral or "No Marketplace Vendor fits" to review (B3, D-135).
+  const reminders = await openRecord(
+    services,
+    { kind: "manager", id: person.id, name: person.name },
+    associationId,
+    { kind: "bid_request", id: bidRequestId },
+    clock.now(),
+  );
 
   const open = request.state === "open";
   const figure = describeCompetitiveBidsFigure(request.competitiveBids);
@@ -69,6 +80,7 @@ export default async function BidRequestPage({ params }: Props) {
         <strong>{BID_REQUEST_STATE_NAMES[request.state]}</strong>, opened{" "}
         {formatInstant(request.createdAt, request.timeZone)}
       </p>
+      <RecordReminders reminders={reminders} timeZone={request.timeZone} />
       {request.rebidOf && (
         <p className="mt-2">
           Re-bid of{" "}
