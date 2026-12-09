@@ -5,6 +5,7 @@ import type { Database, Tx } from "@/server/db/database";
 import type { BidRequestState, ContractChange } from "@/server/db/schema.generated";
 import { accessibilityWarning } from "@/server/files/pdf-accessibility";
 import { isShown } from "@/server/owner-area/visibility";
+import { referralFeeArises } from "@/server/referrals/fee";
 import { recordDisposal, type DisposalDate } from "@/server/retention/disposal-dates";
 
 /**
@@ -262,6 +263,11 @@ export interface ContractDetail {
   rebids: { bidRequestId: string; title: string; state: BidRequestState; createdAt: Date }[];
   /** The Bid Request whose Selection it was signed after, if any (D-047). */
   fromBidRequest: { bidRequestId: string; title: string } | null;
+  /**
+   * Whether Mercurius receives a Referral Fee from its Vendor: only that one
+   * exists, never the rate or amount (D-030, D-113; L-10).
+   */
+  referralFee: boolean;
   /** Its earliest lawful disposal date, for information only (D-089; L-25). */
   disposal: DisposalDate;
   today: string;
@@ -339,7 +345,9 @@ export async function getContract(
       .selectFrom("contract")
       .innerJoin("selection", "selection.id", "contract.selectionId")
       .innerJoin("bidRequest", "bidRequest.id", "selection.bidRequestId")
-      .select(["bidRequest.id", "bidRequest.title"])
+      .innerJoin("candidate", "candidate.id", "selection.candidateId")
+      .leftJoin("selectionUndo", "selectionUndo.selectionId", "selection.id")
+      .select(["bidRequest.id", "bidRequest.title", "candidate.source", "selectionUndo.selectionId as undone"])
       .where("contract.id", "=", contractId)
       .executeTakeFirst();
 
@@ -349,6 +357,7 @@ export async function getContract(
       publications,
       rebids: rebids.map((row) => ({ bidRequestId: row.id, title: row.title, state: row.state, createdAt: new Date(row.createdAt) })),
       fromBidRequest: from ? { bidRequestId: from.id, title: from.title } : null,
+      referralFee: referralFeeArises(from ? { candidateSource: from.source, undone: from.undone !== null } : null).arises,
       // A Contract stops being current at its end date (L-25).
       disposal: recordDisposal(contract.endsOn, longerRetentionYears),
       today,

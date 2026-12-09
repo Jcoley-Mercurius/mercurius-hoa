@@ -679,6 +679,72 @@ export interface MercuriusReferralCheck {
   warnings: Generated<string[]>;
 }
 
+export interface MercuriusReferralFee {
+  associationId: string;
+  associationName: string;
+  bidRequestId: string;
+  bidRequestTitle: string;
+  businessName: string;
+  candidateId: string;
+  contractId: string;
+  demo: boolean;
+  id: string;
+  marketplaceId: string;
+  openedAt: Timestamp;
+  termsId: string;
+  vendorId: string;
+}
+
+export interface MercuriusReferralFeeEntry {
+  associationId: string | null;
+  associationName: string | null;
+  bidRequestId: string | null;
+  bidRequestTitle: string | null;
+  businessName: string | null;
+  candidateId: string | null;
+  contractId: string | null;
+  demo: boolean | null;
+  firstYearValueCents: Int8 | null;
+  id: string | null;
+  invoicedOn: string | null;
+  invoiceReference: string | null;
+  marketplaceId: string | null;
+  openedAt: Timestamp | null;
+  paidOn: string | null;
+  rateBasisPoints: number | null;
+  status: string | null;
+  termsId: string | null;
+  termsLabel: string | null;
+  valueContractVersion: number | null;
+  valuesRecorded: number | null;
+  vendorId: string | null;
+  writeOffReason: string | null;
+  writtenOffAt: Timestamp | null;
+}
+
+export interface MercuriusReferralFeeStatus {
+  feeId: string;
+  id: Generated<Int8>;
+  invoicedOn: string | null;
+  invoiceReference: string | null;
+  paidOn: string | null;
+  reason: string | null;
+  recordedAt: Timestamp;
+  staffId: string;
+  staffName: string;
+  status: string;
+}
+
+export interface MercuriusReferralFeeValue {
+  contractVersion: number;
+  feeId: string;
+  firstYearValueCents: Int8;
+  id: Generated<Int8>;
+  recordedAt: Timestamp;
+  recordedById: string;
+  recordedByName: string;
+}
+
 export interface MercuriusReferralTerms {
   demo: boolean;
   documentFileId: string;
@@ -1410,6 +1476,10 @@ export interface DB {
   "mercurius.auditLog": MercuriusAuditLog;
   "mercurius.currentVendor": MercuriusCurrentVendor;
   "mercurius.referralCheck": MercuriusReferralCheck;
+  "mercurius.referralFee": MercuriusReferralFee;
+  "mercurius.referralFeeEntry": MercuriusReferralFeeEntry;
+  "mercurius.referralFeeStatus": MercuriusReferralFeeStatus;
+  "mercurius.referralFeeValue": MercuriusReferralFeeValue;
   "mercurius.referralTerms": MercuriusReferralTerms;
   "mercurius.referralTermsAcceptance": MercuriusReferralTermsAcceptance;
   "mercurius.storedFile": MercuriusStoredFile;

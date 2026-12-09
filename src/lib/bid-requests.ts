@@ -50,6 +50,12 @@ export const CANDIDATE_SOURCE_NAMES: Record<CandidateSource, string> = {
 export const REFERRAL_FEE_LINE = "Mercurius receives a Referral Fee from this Vendor if selected.";
 
 /**
+ * On a Contract signed after a referred Selection: that the fee exists, and
+ * nothing of its rate or amount (D-030, D-113; L-10).
+ */
+export const CONTRACT_REFERRAL_FEE_LINE = "Mercurius receives a Referral Fee from this Vendor.";
+
+/**
  * All a Manager is told of a referred Vendor's standing (D-105): never licensed,
  * insured or vetted, since Marketplace records that a document was reviewed, not
  * that it is sufficient.
