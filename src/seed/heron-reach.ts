@@ -36,7 +36,7 @@ import { addCalendarDays, addCalendarYears } from "@/lib/calendar-date";
 import { financialReportDueOn } from "@/server/associations/fiscal-year";
 import { getLaunchChecklist } from "@/server/associations/launch-checklist";
 import { makeReferralRequest } from "@/server/referrals/referral-requests";
-import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/server/bid-requests/bids";
+import { attachScopeDocument, recordBid, type BidForm, type ScopeLineMarkInput } from "@/server/bid-requests/bids";
 import { addCandidate, rebidContract, setCandidateOutcome } from "@/server/bid-requests/commands";
 import { enterContract, publishContractDocument } from "@/server/contracts/commands";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
@@ -56,6 +56,7 @@ import { retentionRulesDraft } from "@/server/retention/draft";
 import { applyRosterUpload } from "@/server/roster/commands";
 import { createStaffConsoleDatabase } from "@/server/staff-console/database";
 import { addFictionalStaffMember } from "@/server/staff-console/logins";
+import { recordReferralBid } from "@/server/staff-console/referral-bids";
 import { makeReferral } from "@/server/staff-console/referrals";
 import { getRoster, getRosterOwner } from "@/server/roster/queries";
 import {
@@ -100,9 +101,8 @@ import {
  * record and audit entry is real. Every date is relative to the reset moment R
  * in US Eastern time; the fiscal year is the calendar year.
  *
- * The landscape Bid Request's Referrals are made through the Staff Console as
- * Morgan Reyes. Later tickets extend it with Palmetto Edge's and Caloosa's Bids
- * (D-153 to D-155).
+ * The landscape Bid Request's Referrals are made, and Palmetto Edge's Bid
+ * recorded, through the Staff Console as Morgan Reyes (D-153 to D-155).
  */
 
 export const HERON_REACH_TIME_ZONE = "America/New_York";
@@ -212,6 +212,10 @@ export const HERON_REACH_TIMELINE = {
   landscapeReferred: -10,
   /** Sunrise Lawn Pros declines to bid, and Dana marks it declined. */
   sunriseDeclined: -8,
+  /** Palmetto Edge e-mails its Bid with Mercurius copied, and Morgan records it from the Staff Console (D-108). */
+  palmettoBidRecorded: -6,
+  /** After a site walk, Palmetto Edge revises its Bid: Morgan records version 2, and Dana notes it (D-053). */
+  palmettoBidRevised: -3,
   /** Dana suspends one fictional owner's login (D-153). */
   ownerLoginSuspended: -5,
   /** A tenant asks for Owner Area access on the website's form (D-153). */
@@ -419,6 +423,65 @@ export const GULFLINE_BID = {
 export const DANA_GULFLINE_NOTE =
   "Incumbent since 2023, with few owner complaints this year. Irrigation repairs are billed on top at $65/hr, " +
   "as they are now.";
+
+/**
+ * Palmetto Edge's Bid, e-mailed with Mercurius copied, which Morgan records from
+ * the Staff Console (D-108, D-155). Version 1 at R−6: $56,900 a year for 12
+ * months, every Scope Line included but irrigation repairs at extra cost.
+ * Version 2 at R−3, after a site walk: $54,200 a year fixed for 24 months, ended
+ * on 60 days' notice, with annual mulch priced separately too. Each is a
+ * watermarked fictional PDF (D-154), naming cover on file through R+300.
+ */
+export const PALMETTO_BID_V1 = {
+  channel: "email",
+  amountCents: 56_900_00,
+  priceBasis: "per_year",
+  termMonths: 12,
+  thirtyDayCancellation: "yes",
+  generalLiability: "on_file",
+  workersComp: "on_file",
+  priceTerms: "Billed monthly.",
+  beyondScope: null,
+  otherExclusions: null,
+  licencesStated: "Florida certified pest control operator; irrigation contractor licence.",
+  extraCost: { "Irrigation repairs": "$60/hr" } as Readonly<Record<string, string>>,
+} as const;
+export const PALMETTO_BID_V2 = {
+  ...PALMETTO_BID_V1,
+  amountCents: 54_200_00,
+  termMonths: 24,
+  thirtyDayCancellation: "no",
+  priceTerms: "Fixed at $54,200 a year for 24 months. Either party may end it on 60 days' notice.",
+  extraCost: { "Irrigation repairs": "$60/hr", "Annual mulch": "$48 per cubic yard installed" } as Readonly<
+    Record<string, string>
+  >,
+  reason: "Revised after site walk; mulch priced separately",
+} as const;
+
+/** Dana's note on Palmetto Edge's Bid, written once version 2 is in (D-053, D-155). */
+export const DANA_PALMETTO_NOTE =
+  "Referred by Mercurius. Version 2 came after a site walk: lower, and fixed for two years, but mulch is now " +
+  "billed on top, and the Board would need to give 60 days' notice to end it.";
+
+/** A fictional Bid from Palmetto Edge, as e-mailed (D-154). */
+function palmettoBidPdf(version: 1 | 2): Uint8Array {
+  const bid = version === 1 ? PALMETTO_BID_V1 : PALMETTO_BID_V2;
+  const dollars = (cents: number) => `$${(cents / 100).toLocaleString("en-US")}`;
+  return fictionalPdf({
+    title: `Palmetto Edge Landscaping Inc.: landscape maintenance proposal${version === 2 ? " (revised)" : ""}`,
+    paragraphs: [
+      `For Heron Reach Homeowners' Association, Inc.: common-area landscape maintenance for ${dollars(bid.amountCents)} ` +
+        `a year over ${bid.termMonths} months. ${bid.priceTerms}`,
+      "Included: mowing, edging and blowing; shrub and hedge trimming; palm trimming twice a year; fertilisation and " +
+        "pest control; monthly irrigation inspection; debris removal" +
+        (version === 1 ? "; annual mulch." : "."),
+      `Priced separately: ${Object.entries(bid.extraCost)
+        .map(([line, price]) => `${line.toLowerCase()} at ${price}`)
+        .join("; ")}.`,
+      `General liability and workers' compensation certificates attached. ${bid.licencesStated}`,
+    ],
+  });
+}
 
 /**
  * The Candidates Dana adds once it is open (D-155). Gulfline, the Incumbent,
@@ -903,6 +966,58 @@ export async function seedHeronReach({
     bidRequestId,
     candidateId: candidateIds.get(DEMO_VENDORS[1]!.businessName)!,
     outcome: "declined",
+  });
+
+  // Palmetto Edge's Bid, e-mailed with Mercurius copied: Morgan records it from
+  // the Staff Console, the real path (D-108), then its revision. The Manager sees
+  // each version entered by Morgan; Dana notes it once version 2 is in.
+  const palmetto = candidateIds.get(DEMO_VENDORS[0]!.businessName)!;
+  const palmettoBid = async (version: 1 | 2, day: number): Promise<BidForm> => {
+    const { extraCost, ...bid } = version === 1 ? PALMETTO_BID_V1 : PALMETTO_BID_V2;
+    const upload = await files.beginUpload(associationId);
+    await putUpload(upload.url, palmettoBidPdf(version), "application/pdf");
+    return {
+      ...bid,
+      uploadId: upload.uploadId,
+      receivedOn: calendarDay(day),
+      startOn: desiredStart,
+      generalLiabilityExpiresOn: calendarDay(DEMO_REFERRAL_CHECK.insuranceExpires),
+      workersCompExpiresOn: calendarDay(DEMO_REFERRAL_CHECK.insuranceExpires),
+      scopeLines: LANDSCAPE_BID_REQUEST.scopeLines.map(
+        (description, index): ScopeLineMarkInput =>
+          extraCost[description]
+            ? { scopeLineId: scopeLineIds[index]!, mark: "extra_cost", note: extraCost[description] }
+            : { scopeLineId: scopeLineIds[index]!, mark: "included" },
+      ),
+    };
+  };
+  const bidDatabase = createStaffConsoleDatabase();
+  try {
+    const staffSide = { database: bidDatabase, clock, files };
+    await advance(HERON_REACH_TIMELINE.palmettoBidRecorded);
+    await recordReferralBid(
+      staffSide,
+      MORGAN_REYES,
+      referralRequestId,
+      palmetto,
+      await palmettoBid(1, HERON_REACH_TIMELINE.palmettoBidRecorded),
+    );
+    await advance(HERON_REACH_TIMELINE.palmettoBidRevised);
+    await recordReferralBid(
+      staffSide,
+      MORGAN_REYES,
+      referralRequestId,
+      palmetto,
+      await palmettoBid(2, HERON_REACH_TIMELINE.palmettoBidRevised),
+    );
+  } finally {
+    await bidDatabase.close();
+  }
+  await run(writeComparisonNote, DANA_WHITFIELD, {
+    associationId,
+    bidRequestId,
+    candidateId: palmetto,
+    note: DANA_PALMETTO_NOTE,
   });
 
   // One login suspended (D-153): the last owner to accept, a fictional one.

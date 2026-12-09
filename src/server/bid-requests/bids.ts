@@ -33,7 +33,8 @@ import { currentCloseDate, prepareBidListVersion } from "./closing";
  * (D-123). Bid files are never checked for accessibility (D-159).
  */
 
-const BID_FILE_TYPES: readonly FileType[] = ["pdf"];
+/** A Bid's original file is a PDF, whoever records it. */
+export const BID_FILE_TYPES: readonly FileType[] = ["pdf"];
 
 /** One Scope Line as the Bid marks it (D-052). Lines left out are not stated. */
 export interface ScopeLineMarkInput {
@@ -194,8 +195,11 @@ export const recordBid = defineCommand<
   },
 });
 
-/** The form's structured and free-text fields, checked. */
-function bidFields(command: string, input: BidForm, today: string) {
+/**
+ * The form's structured and free-text fields, checked. Pure, so the Staff Console
+ * checks a Bid from a Referral by the same rules (D-108).
+ */
+export function bidFields(command: string, input: BidForm, today: string) {
   const receivedOn = date(command, "The date received", input.receivedOn, true)!;
   if (receivedOn > today) throw new CommandRefused(command, "The date received can't be after today.");
   const channel = choice(command, input.channel, CHANNELS, "Say how the Bid arrived: e-mail, paper or other.");
@@ -270,7 +274,18 @@ function bidFields(command: string, input: BidForm, today: string) {
  * not on this Bid Request, or taken off it, is refused.
  */
 async function scopeLineMarks(tx: Tx, command: string, bidRequestId: string, given: readonly ScopeLineMarkInput[]) {
-  const lines = await currentLines(tx, bidRequestId);
+  return markScopeLines(command, await currentLines(tx, bidRequestId), given);
+}
+
+/**
+ * The same, given the current Scope Lines in order. Pure, so the Staff Console
+ * marks a Bid from a Referral by the same rules (D-108).
+ */
+export function markScopeLines(
+  command: string,
+  lines: readonly { id: string; description: string }[],
+  given: readonly ScopeLineMarkInput[],
+): { scopeLineId: string; mark: ScopeLineMark; note: string | null }[] {
   const byLine = new Map<string, ScopeLineMarkInput>();
   for (const mark of given) {
     if (!lines.some((line) => line.id === mark.scopeLineId)) {

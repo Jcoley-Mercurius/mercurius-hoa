@@ -1,7 +1,16 @@
 import { sql } from "kysely";
 
 import { CommandRefused } from "@/server/commands/command";
-import type { BidRequestState, PriceBasis } from "@/server/db/schema.generated";
+import { isLate, possibleDuplicates } from "@/server/bid-requests/bid-maths";
+import type {
+  BidChannel,
+  BidRequestState,
+  BidStatement,
+  GeneralLiabilityCover,
+  PriceBasis,
+  ScopeLineMark,
+  WorkersCompCover,
+} from "@/server/db/schema.generated";
 import type { Tx } from "@/server/db/database";
 import type { StoredFile } from "@/server/files/file-store";
 import { isPostgresError } from "./database";
@@ -61,7 +70,41 @@ export interface ReferralMade {
   /** The first-year Contract value, when this Vendor was selected. */
   firstYearValueCents: number | null;
   /** Its own Bid's versions, oldest first. */
-  bids: { version: number; receivedOn: string; amountCents: number | null; priceBasis: PriceBasis; recordedAt: Date }[];
+  bids: ReferralBidVersion[];
+}
+
+/**
+ * One version of a referred Candidate's Bid, whole, as staff see it (D-052,
+ * D-103, D-108): who entered it, and the late and possible-duplicate flags worked
+ * out now (D-131). Never the Manager's notes on it (D-053).
+ */
+export interface ReferralBidVersion {
+  id: string;
+  version: number;
+  recordedAt: Date;
+  /** Why there is a new version; null for the first. */
+  reason: string | null;
+  enteredBy: { kind: "staff" | "manager"; name: string };
+  receivedOn: string;
+  channel: BidChannel;
+  amountCents: number | null;
+  priceBasis: PriceBasis;
+  termMonths: number | null;
+  startOn: string | null;
+  thirtyDayCancellation: BidStatement;
+  generalLiability: GeneralLiabilityCover;
+  generalLiabilityExpiresOn: string | null;
+  workersComp: WorkersCompCover;
+  workersCompExpiresOn: string | null;
+  priceTerms: string | null;
+  beyondScope: string | null;
+  otherExclusions: string | null;
+  licencesStated: string | null;
+  marks: { scopeLineId: string; mark: ScopeLineMark; note: string | null }[];
+  /** Received after the bid due date; false once the due date is no longer shown. */
+  late: boolean;
+  /** An earlier version received the same day, which this may duplicate (D-108). */
+  possibleDuplicateOf: number | null;
 }
 
 export interface OpenedReferralRequest extends QueuedReferralRequest {
@@ -73,6 +116,13 @@ export interface OpenedReferralRequest extends QueuedReferralRequest {
   county: string | null;
   communityZip: string | null;
   scopeLines: string[];
+  /**
+   * The Bid Request's current Scope Lines with their ids, for marking a Bid. None
+   * once the request is withdrawn or the Bid Request closed out.
+   */
+  bidScopeLines: { id: string; position: number; description: string }[];
+  /** The Association's time zone: a Bid's dates are on its calendar (D-069). */
+  timeZone: string;
   documents: { id: string; title: string; contentType: string; sizeBytes: number }[];
   withdrawal: { withdrawnAt: Date; reason: string } | null;
   noFit: { answeredAt: Date; reason: string | null } | null;
@@ -152,6 +202,8 @@ interface OpenedRow {
   county: string | null;
   communityZip: string | null;
   scopeLines: string[];
+  bidScopeLines: { id: string; position: number; description: string }[];
+  timeZone: string;
   documents: { id: string; title: string; contentType: string; sizeBytes: number }[];
   requestedById: string;
   referrals: number;
@@ -160,8 +212,64 @@ interface OpenedRow {
     status: string;
     outcome: string | null;
     firstYearValueCents: string | number | null;
-    bids: { version: number; receivedOn: string; amountCents: string | number | null; priceBasis: string; recordedAt: string }[];
+    bids: BidRow[];
   })[];
+}
+
+/** One Bid version as open_referral_request returns it. */
+interface BidRow {
+  id: string;
+  version: number;
+  receivedOn: string;
+  amountCents: string | number | null;
+  priceBasis: string;
+  recordedAt: string;
+  reason: string | null;
+  enteredByKind: string;
+  enteredByName: string;
+  channel: string;
+  termMonths: number | null;
+  startOn: string | null;
+  thirtyDayCancellation: string;
+  generalLiability: string;
+  generalLiabilityExpiresOn: string | null;
+  workersComp: string;
+  workersCompExpiresOn: string | null;
+  priceTerms: string | null;
+  beyondScope: string | null;
+  otherExclusions: string | null;
+  licencesStated: string | null;
+  marks: { scopeLineId: string; mark: string; note: string | null }[];
+}
+
+/** A Bid's versions as staff see them, with late and possible duplicate worked out now (D-131). */
+function bidVersions(rows: readonly BidRow[], bidDueOn: string | null): ReferralBidVersion[] {
+  const duplicates = possibleDuplicates(rows);
+  return rows.map((bid) => ({
+    id: bid.id,
+    version: bid.version,
+    recordedAt: new Date(bid.recordedAt),
+    reason: bid.reason,
+    enteredBy: { kind: bid.enteredByKind as "staff" | "manager", name: bid.enteredByName },
+    receivedOn: bid.receivedOn,
+    channel: bid.channel as BidChannel,
+    amountCents: bid.amountCents === null ? null : Number(bid.amountCents),
+    priceBasis: bid.priceBasis as PriceBasis,
+    termMonths: bid.termMonths,
+    startOn: bid.startOn,
+    thirtyDayCancellation: bid.thirtyDayCancellation as BidStatement,
+    generalLiability: bid.generalLiability as GeneralLiabilityCover,
+    generalLiabilityExpiresOn: bid.generalLiabilityExpiresOn,
+    workersComp: bid.workersComp as WorkersCompCover,
+    workersCompExpiresOn: bid.workersCompExpiresOn,
+    priceTerms: bid.priceTerms,
+    beyondScope: bid.beyondScope,
+    otherExclusions: bid.otherExclusions,
+    licencesStated: bid.licencesStated,
+    marks: bid.marks.map((mark) => ({ ...mark, mark: mark.mark as ScopeLineMark })),
+    late: bidDueOn !== null && isLate(bid.receivedOn, bidDueOn),
+    possibleDuplicateOf: duplicates.get(bid.version) ?? null,
+  }));
 }
 
 /** Opens one Referral Request, logging the view as Mercurius activity (D-114); null if there's none. */
@@ -212,13 +320,7 @@ export async function openReferralRequestIn(
       status: made.status as ReferralStatus,
       outcome: made.outcome as ReferralOutcome | null,
       firstYearValueCents: made.firstYearValueCents === null ? null : Number(made.firstYearValueCents),
-      bids: made.bids.map((bid) => ({
-        version: bid.version,
-        receivedOn: bid.receivedOn,
-        amountCents: bid.amountCents === null ? null : Number(bid.amountCents),
-        priceBasis: bid.priceBasis as PriceBasis,
-        recordedAt: new Date(bid.recordedAt),
-      })),
+      bids: bidVersions(made.bids, row.bidDueOn),
     })),
   };
 }

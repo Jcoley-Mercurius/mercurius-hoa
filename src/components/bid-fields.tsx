@@ -1,0 +1,276 @@
+"use client";
+
+import { useState } from "react";
+
+import { Field, RadioGroupField, TextAreaField } from "@/components/form";
+import {
+  BID_CHANNELS,
+  BID_STATEMENTS,
+  describeAnnualEquivalent,
+  GENERAL_LIABILITY_COVERS,
+  PRICE_BASES,
+  SCOPE_LINE_MARKS,
+  WORKERS_COMP_COVERS,
+} from "@/lib/bid-requests";
+import { formatCalendarDate } from "@/lib/format";
+import { parseDollars } from "@/lib/money";
+import { annualEquivalentCents } from "@/server/bid-requests/bid-maths";
+import type { BidVersionView } from "@/server/bid-requests/queries";
+import type { PriceBasis } from "@/server/db/schema.generated";
+import { MAX_FILE_BYTES } from "@/server/files/file-types";
+
+/**
+ * The D-052 form's fields: one form records a Bid, whether the Manager records it
+ * in the Workspace or Mercurius Staff record it from a Referral in the Staff
+ * Console (D-052, D-108). Every input is uncontrolled: after a problem each takes
+ * back what was typed, otherwise the latest version's answer; the file is chosen
+ * again. The file goes in as bidFile, each Scope Line as mark:<id> and note:<id>.
+ */
+
+const MEGABYTES = MAX_FILE_BYTES / (1024 * 1024);
+
+/** The answers a version gives, which the next version's form starts from. */
+export type BidAnswers = Pick<
+  BidVersionView,
+  | "channel"
+  | "amountCents"
+  | "priceBasis"
+  | "priceTerms"
+  | "termMonths"
+  | "startOn"
+  | "thirtyDayCancellation"
+  | "generalLiability"
+  | "generalLiabilityExpiresOn"
+  | "workersComp"
+  | "workersCompExpiresOn"
+  | "beyondScope"
+  | "otherExclusions"
+  | "licencesStated"
+  | "marks"
+>;
+
+/** "58800.00" for a saved amount, as typed into the amount box. */
+const dollars = (cents: number | null | undefined) =>
+  cents === null || cents === undefined ? null : (cents / 100).toFixed(cents % 100 === 0 ? 0 : 2);
+
+/** What a field shows: what was typed, after a problem; otherwise the saved value. */
+function typed(state: { values?: Record<string, string> }, name: string, saved: string | null | undefined): string {
+  return state.values?.[name] ?? saved ?? "";
+}
+
+export function BidFields({
+  state,
+  latest,
+  version,
+  scopeLines,
+  bidDueOn,
+  businessName,
+}: {
+  /** What was typed, to put back after a problem. */
+  state: { values?: Record<string, string> };
+  /** The version before this one, whose answers the form starts from. */
+  latest: BidAnswers | null;
+  version: number;
+  scopeLines: readonly { id: string; position: number; description: string }[];
+  bidDueOn: string;
+  businessName: string;
+}) {
+  const [amount, setAmount] = useState(typed(state, "amount", dollars(latest?.amountCents)));
+  const [basis, setBasis] = useState(typed(state, "priceBasis", latest?.priceBasis ?? "per_year"));
+  const annual = annualEquivalentCents(parseDollars(amount), basis as PriceBasis);
+  const mark = (line: { id: string }) => latest?.marks.find((m) => m.scopeLineId === line.id);
+
+  return (
+    <>
+      <fieldset className="mb-8">
+        <legend className="mb-3 text-xl font-semibold">The Bid as received</legend>
+        <Field
+          label={version === 1 ? "Original file" : "Original file (optional)"}
+          hint={
+            version === 1
+              ? `The Bid exactly as ${businessName} sent it: a PDF of at most ${MEGABYTES} MB. Scan a paper Bid to PDF.`
+              : `Choose the revised Bid as sent, a PDF of at most ${MEGABYTES} MB, or leave it empty to keep version ${version - 1}'s file.`
+          }
+          name="bidFile"
+          type="file"
+          accept="application/pdf"
+          required={version === 1}
+        />
+        {version > 1 && (
+          <TextAreaField
+            label="Why there's a new version"
+            hint="Such as “Revised price after the walk-through” or “Corrects the term, which I misread”. Every earlier version is kept."
+            name="reason"
+            rows={2}
+            defaultValue={typed(state, "reason", null)}
+            required
+          />
+        )}
+        <Field
+          label="Date received"
+          hint={`A Bid received after the due date, ${formatCalendarDate(bidDueOn)}, is recorded all the same and marked late.`}
+          name="receivedOn"
+          type="date"
+          className="max-w-xs [&_input]:w-56"
+          defaultValue={typed(state, "receivedOn", null)}
+          required
+        />
+        <RadioGroupField
+          legend="How it arrived"
+          name="channel"
+          options={BID_CHANNELS}
+          defaultValue={typed(state, "channel", latest?.channel ?? "email")}
+          required
+        />
+      </fieldset>
+
+      <fieldset className="mb-8">
+        <legend className="mb-3 text-xl font-semibold">Price and terms</legend>
+        <Field
+          label="Amount (dollars)"
+          hint="Such as 58,800. Leave it empty only for a Bid of unit rates alone."
+          name="amount"
+          inputMode="decimal"
+          autoComplete="off"
+          className="[&_input]:w-56"
+          defaultValue={amount}
+          onChange={(event) => setAmount(event.currentTarget.value)}
+        />
+        <div onChange={(event) => setBasis((event.target as HTMLInputElement).value)}>
+          <RadioGroupField
+            legend="Price basis"
+            name="priceBasis"
+            options={PRICE_BASES}
+            defaultValue={basis}
+            required
+          />
+        </div>
+        <p className="mb-5">
+          <span className="font-semibold">Annual equivalent: </span>
+          <span data-testid="annual-equivalent">{describeAnnualEquivalent(annual)}</span>
+          <span className="block text-muted-foreground">
+            Worked out for comparison: a yearly price as it is, a monthly price times 12.
+          </span>
+        </p>
+        <TextAreaField
+          label="Price terms (optional)"
+          hint="In the Vendor's words, such as “Billed monthly at $4,900”."
+          name="priceTerms"
+          rows={2}
+          defaultValue={typed(state, "priceTerms", latest?.priceTerms)}
+        />
+        <div className="flex flex-wrap gap-x-6">
+          <Field
+            label="Term offered, in months (optional)"
+            name="termMonths"
+            inputMode="numeric"
+            autoComplete="off"
+            className="max-w-xs [&_input]:w-40"
+            defaultValue={typed(state, "termMonths", latest?.termMonths?.toString())}
+          />
+          <Field
+            label="Start date offered (optional)"
+            name="startOn"
+            type="date"
+            className="max-w-xs [&_input]:w-56"
+            defaultValue={typed(state, "startOn", latest?.startOn)}
+          />
+        </div>
+        <RadioGroupField
+          legend="May the Board cancel on 30 days' notice?"
+          name="thirtyDayCancellation"
+          options={BID_STATEMENTS}
+          defaultValue={typed(state, "thirtyDayCancellation", latest?.thirtyDayCancellation ?? "not_stated")}
+          required
+        />
+      </fieldset>
+
+      <fieldset className="mb-8">
+        <legend className="mb-3 text-xl font-semibold">Insurance</legend>
+        <RadioGroupField
+          legend="General liability"
+          name="generalLiability"
+          options={GENERAL_LIABILITY_COVERS}
+          defaultValue={typed(state, "generalLiability", latest?.generalLiability ?? "not_provided")}
+          required
+        />
+        <Field
+          label="General liability expiry (optional)"
+          hint="Only with a certificate on file."
+          name="generalLiabilityExpiresOn"
+          type="date"
+          className="max-w-xs [&_input]:w-56"
+          defaultValue={typed(state, "generalLiabilityExpiresOn", latest?.generalLiabilityExpiresOn)}
+        />
+        <RadioGroupField
+          legend="Workers' compensation"
+          name="workersComp"
+          options={WORKERS_COMP_COVERS}
+          defaultValue={typed(state, "workersComp", latest?.workersComp ?? "not_provided")}
+          required
+        />
+        <Field
+          label="Workers' compensation expiry (optional)"
+          hint="Only with a certificate or an exemption on file."
+          name="workersCompExpiresOn"
+          type="date"
+          className="max-w-xs [&_input]:w-56"
+          defaultValue={typed(state, "workersCompExpiresOn", latest?.workersCompExpiresOn)}
+        />
+      </fieldset>
+
+      <fieldset className="mb-8">
+        <legend className="text-xl font-semibold">Scope Lines</legend>
+        <p className="mb-4 mt-1 max-w-prose text-muted-foreground">
+          Mark each line as the Bid states it. Not stated is never read as excluded. A note can go with Included, such
+          as “up to $1,500 a year”; Extra cost needs the amount or rate, such as “$65 per hour”.
+        </p>
+        <ol className="space-y-4">
+          {scopeLines.map((line) => (
+            <li key={line.id} className="rounded-md border-2 border-border p-4">
+              <RadioGroupField
+                legend={`${line.position}. ${line.description}`}
+                name={`mark:${line.id}`}
+                options={SCOPE_LINE_MARKS}
+                defaultValue={typed(state, `mark:${line.id}`, mark(line)?.mark ?? "not_stated")}
+                className="mb-3"
+              />
+              <Field
+                label={`Note or extra cost: ${line.description} (optional)`}
+                name={`note:${line.id}`}
+                autoComplete="off"
+                className="mb-0 [&_input]:max-w-xl"
+                defaultValue={typed(state, `note:${line.id}`, mark(line)?.note)}
+              />
+            </li>
+          ))}
+        </ol>
+      </fieldset>
+
+      <fieldset className="mb-8">
+        <legend className="mb-3 text-xl font-semibold">In the Bid&apos;s own words</legend>
+        <TextAreaField
+          label="Beyond the scope (optional)"
+          hint="How the Bid differs from the scope, and anything it adds."
+          name="beyondScope"
+          rows={3}
+          defaultValue={typed(state, "beyondScope", latest?.beyondScope)}
+        />
+        <TextAreaField
+          label="Other exclusions (optional)"
+          hint="Anything excluded that isn't one of the Scope Lines."
+          name="otherExclusions"
+          rows={3}
+          defaultValue={typed(state, "otherExclusions", latest?.otherExclusions)}
+        />
+        <TextAreaField
+          label="Licences and certifications stated (optional)"
+          hint="As the Vendor states them. The app doesn't verify licences."
+          name="licencesStated"
+          rows={2}
+          defaultValue={typed(state, "licencesStated", latest?.licencesStated)}
+        />
+      </fieldset>
+    </>
+  );
+}
