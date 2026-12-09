@@ -80,7 +80,7 @@ export default async function BidRequestPage({ params }: Props) {
         <strong>{BID_REQUEST_STATE_NAMES[request.state]}</strong>, opened{" "}
         {formatInstant(request.createdAt, request.timeZone)}
       </p>
-      <RecordReminders reminders={reminders} timeZone={request.timeZone} />
+      <RecordReminders associationId={associationId} reminders={reminders} timeZone={request.timeZone} />
       {request.rebidOf && (
         <p className="mt-2">
           Re-bid of{" "}

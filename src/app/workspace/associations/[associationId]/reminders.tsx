@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { REMINDER_GROUPS, reminderCounts, type Due, type Reminder, type ReminderGroup } from "@/server/reminders/reminders";
+import { NoActionNeededForm } from "./reminder-forms";
 
 /** How the Workspace shows Reminders (D-134). */
 
@@ -25,9 +26,18 @@ export function describeCounts(reminders: readonly Reminder[]): string | null {
 
 /**
  * The Needs attention list: Overdue, Due within 7 days, then Later, each line
- * naming the record, what's needed and when, with who last acted (D-134).
+ * naming the record, what's needed and when, with who last acted (D-134). A
+ * judgement call offers No action needed (D-135).
  */
-export function NeedsAttention({ reminders, timeZone }: { reminders: readonly Reminder[]; timeZone: string }) {
+export function NeedsAttention({
+  associationId,
+  reminders,
+  timeZone,
+}: {
+  associationId: string;
+  reminders: readonly Reminder[];
+  timeZone: string;
+}) {
   const counts = describeCounts(reminders);
   return (
     <section aria-labelledby="needs-attention" className="mt-8">
@@ -66,6 +76,14 @@ export function NeedsAttention({ reminders, timeZone }: { reminders: readonly Re
                           ? `Last acted on by ${reminder.lastActed.name}, ${formatInstant(reminder.lastActed.at, timeZone)}`
                           : "No Manager has acted on it yet"}
                       </p>
+                      {reminder.noActionNeeded && (
+                        <NoActionNeededForm
+                          associationId={associationId}
+                          reminderKey={reminder.key}
+                          title={`${reminder.record.name}: ${reminder.title}`}
+                          from="list"
+                        />
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -78,15 +96,23 @@ export function NeedsAttention({ reminders, timeZone }: { reminders: readonly Re
   );
 }
 
-/** The Reminders open on one record, shown on the record itself (D-134). */
-export function RecordReminders({ reminders, timeZone }: { reminders: readonly Reminder[]; timeZone: string }) {
+/** The Reminders open on one record, shown on the record itself (D-134), with No action needed where it applies. */
+export function RecordReminders({
+  associationId,
+  reminders,
+  timeZone,
+}: {
+  associationId: string;
+  reminders: readonly Reminder[];
+  timeZone: string;
+}) {
   if (reminders.length === 0) return null;
   return (
     <section aria-labelledby="record-reminders" className="mt-6 rounded-md border-2 border-foreground p-4">
       <h2 id="record-reminders" className="mb-2 text-xl font-semibold">
         Needs attention
       </h2>
-      <ul className="space-y-1">
+      <ul className="space-y-2">
         {reminders.map((reminder) => (
           <li key={reminder.key}>
             {reminder.title}.{" "}
@@ -94,6 +120,9 @@ export function RecordReminders({ reminders, timeZone }: { reminders: readonly R
               {describeDue(reminder.due, timeZone)}
               {reminder.group === "overdue" ? " (overdue)" : ""}.
             </span>
+            {reminder.noActionNeeded && (
+              <NoActionNeededForm associationId={associationId} reminderKey={reminder.key} title={reminder.title} from="record" />
+            )}
           </li>
         ))}
       </ul>

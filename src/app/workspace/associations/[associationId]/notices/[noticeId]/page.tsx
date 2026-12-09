@@ -108,7 +108,11 @@ export default async function NoticePage({ params }: Props) {
         {members && `${meetingName(current ?? notice)}: `}
         {meetingWhen(current ?? notice)}
       </p>
-      <RecordReminders reminders={remindersOn(reminders, { kind: "notice", id: noticeId })} timeZone={timeZone} />
+      <RecordReminders
+        associationId={associationId}
+        reminders={remindersOn(reminders, { kind: "notice", id: noticeId })}
+        timeZone={timeZone}
+      />
       <ul aria-label="Status" className="mt-4 flex flex-wrap gap-3">
         {notice.meetingKind === "emergency" && <Badge>Emergency meeting</Badge>}
         {!published && <Badge>Draft: not on the Public Site</Badge>}

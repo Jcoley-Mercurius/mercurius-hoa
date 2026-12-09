@@ -9,7 +9,10 @@ import { formatDollars } from "@/lib/money";
 import { getContract, type ContractHistoryEntry } from "@/server/contracts/queries";
 import { peopleServices } from "@/server/people/runtime";
 import { describeDisposal } from "@/server/retention/disposal-dates";
+import { listReminders } from "@/server/reminders/queries";
+import { remindersOn } from "@/server/reminders/reminders";
 import { requireManagerOf } from "../../../../session";
+import { RecordReminders } from "../../reminders";
 import { CorrectContractForm, PublishContractForm, RenewContractForm } from "../forms";
 
 type Props = { params: Promise<{ associationId: string; contractId: string }> };
@@ -35,7 +38,11 @@ export default async function ContractPage({ params }: Props) {
   const { associationId, contractId } = await params;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
-  const detail = await getContract(database, associationId, contractId, clock.now());
+  const now = clock.now();
+  const [detail, reminders] = await Promise.all([
+    getContract(database, associationId, contractId, now),
+    listReminders(database, associationId, now),
+  ]);
   if (!detail) notFound();
   const { contract, history, publications, rebids, fromBidRequest, referralFee, disposal, today, timeZone } = detail;
   const fileHref = (fileId: string) => `/associations/${associationId}/files/${fileId}`;
@@ -51,6 +58,11 @@ export default async function ContractPage({ params }: Props) {
         {contract.party}: {contract.subject}
       </h1>
       <p className="mt-2 font-semibold">{STANDING[contract.standing]}.</p>
+      <RecordReminders
+        associationId={associationId}
+        reminders={remindersOn(reminders, { kind: "contract", id: contractId })}
+        timeZone={timeZone}
+      />
       {fromBidRequest && (
         <p className="mt-2">
           Signed after the Board&apos;s Selection on{" "}

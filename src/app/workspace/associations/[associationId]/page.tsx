@@ -9,6 +9,7 @@ import { siteOrigin } from "@/server/env";
 import { peopleServices } from "@/server/people/runtime";
 import { listReminders } from "@/server/reminders/queries";
 import { requireManagerOf } from "../../session";
+import type { ReminderDone } from "./reminder-actions";
 import { NeedsAttention } from "./reminders";
 import type { SiteDone } from "./site-actions";
 import { LaunchSiteForm, TickLaunchContractsForm } from "./site-forms";
@@ -23,9 +24,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: association.name };
 }
 
-const DONE: Record<SiteDone, string> = {
+const DONE: Record<SiteDone | ReminderDone, string> = {
   launched: "Launched. The Public Site and Owner Area are live.",
   offline: "Taken offline. The Public Site and Owner Area show nothing of the Association until a Manager launches them again.",
+  no_action_needed: "Recorded No action needed, with your reason. It is cleared for every Manager.",
 };
 
 /**
@@ -46,7 +48,7 @@ export default async function WorkspaceHome({ params, searchParams }: Props) {
     listReminders(database, associationId, now),
   ]);
   const timeZone = record?.timeZone ?? "America/New_York";
-  const doneMessage = done && Object.hasOwn(DONE, done) ? DONE[done as SiteDone] : null;
+  const doneMessage = done && Object.hasOwn(DONE, done) ? DONE[done as SiteDone | ReminderDone] : null;
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
@@ -67,7 +69,7 @@ export default async function WorkspaceHome({ params, searchParams }: Props) {
       {checklist && checklist.siteStatus !== "live" && !departure && (
         <LaunchChecklistSection associationId={associationId} checklist={checklist} timeZone={timeZone} />
       )}
-      {!departure && <NeedsAttention reminders={reminders} timeZone={timeZone} />}
+      {!departure && <NeedsAttention associationId={associationId} reminders={reminders} timeZone={timeZone} />}
     </main>
   );
 }

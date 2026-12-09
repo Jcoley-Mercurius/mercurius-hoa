@@ -1,7 +1,10 @@
+import { addCalendarDays } from "@/lib/calendar-date";
+import { formatCalendarDate } from "@/lib/format";
 import { meetingName, meetingWhen } from "@/lib/meetings";
-import { addDays, localDate, localInstant } from "@/server/clock/calendar";
-import type { BidRequestState, MeetingKind, MeetingType } from "@/server/db/schema.generated";
-import { deadlineOf, type AgendaFlags, type NoticeSettings } from "@/server/notices/deadline";
+import { addBusinessDays, addDays, localDate, localInstant } from "@/server/clock/calendar";
+import type { BidRequestState, MeetingKind, MeetingType, NoticeDuty } from "@/server/db/schema.generated";
+import { deadlineOf, meetingDocumentDeadline, type AgendaFlags, type NoticeSettings } from "@/server/notices/deadline";
+import { mercuriusResponse } from "@/server/referrals/response";
 
 /**
  * The Reminders module (pure, no I/O). From a snapshot of an Association's
@@ -14,8 +17,8 @@ import { deadlineOf, type AgendaFlags, type NoticeSettings } from "@/server/noti
  * action, and not a checklist line itself: an unticked line raises one (D-133).
  */
 
-/** The D-139 catalogue lines this module raises so far. */
-export type ReminderCode = "N1" | "B1" | "B3";
+/** The D-139 catalogue lines this module raises: every one but the documents, copy-or-notice and launch lines. */
+export type ReminderCode = "N1" | "N2" | "N3" | "N4" | "N5" | "N6" | "B1" | "B2" | "B3" | "B4" | "B5" | "X1" | "A1" | "X2";
 
 /**
  * How a Reminder clears (D-135):
@@ -39,9 +42,12 @@ export const DUE_SOON_DAYS = 7;
  */
 export type Due = { kind: "instant"; at: Date } | { kind: "date"; on: string } | null;
 
+/** The kinds of record a Reminder can be about. The Roster is one record per Association, named by its id. */
+export type ReminderRecordKind = "notice" | "bid_request" | "contract" | "access_request" | "roster";
+
 /** The record a Reminder is about, which its line links to. */
 export interface ReminderRecord {
-  kind: "notice" | "bid_request";
+  kind: ReminderRecordKind;
   id: string;
   /** How the record is named on the line, such as the Bid Request's title. */
   name: string;
@@ -53,16 +59,43 @@ export interface LastActed {
   at: Date;
 }
 
-/** A Notice with no published version yet: a draft (D-010). */
-export interface DraftNotice {
-  id: string;
+/** A meeting as a Notice describes it, enough to name it and work out its deadlines. */
+export interface NoticeMeeting {
   meetingType: MeetingType;
   meetingKind: MeetingKind;
   meetingDate: string;
   startTime: string;
   announcedBeforeAdjournment: boolean;
-  /** Its working copy's Agenda Items' flags (D-076). */
+  /** Its Agenda Items' flags (D-076). */
   agenda: readonly AgendaFlags[];
+}
+
+/** A Notice with no published version yet: a draft (D-010). */
+export interface DraftNotice extends NoticeMeeting {
+  id: string;
+}
+
+/**
+ * A Notice that hasn't been withdrawn, draft or published, with what the
+ * Notices lines after N1 look at (D-079, D-080, D-082).
+ */
+export interface SnapshotNotice {
+  id: string;
+  /** The meeting as last published, or as drafted while it is a draft. */
+  meeting: NoticeMeeting;
+  published: boolean;
+  /** The Bid Requests on its agenda as last published, or as drafted while it is a draft. */
+  agendaBidRequestIds: readonly string[];
+  /** The titles of its documents posted to the Owner Area whose latest version isn't Published (D-080). */
+  postedDocumentsWaiting: readonly string[];
+  /** Its notice duty checklist's lines still open: neither ticked, closed as Not done, nor uploaded (D-079). */
+  openDuties: readonly { duty: NoticeDuty; dueAt: Date }[];
+  /**
+   * When its agenda was first corrected after the latest Board Packet version
+   * sent was produced, if the agenda as now published differs from that
+   * version's (D-082). Null when nothing was sent, or the agenda is unchanged.
+   */
+  agendaChangedSinceSent: Date | null;
 }
 
 export interface SnapshotBidRequest {
@@ -76,6 +109,33 @@ export interface SnapshotBidRequest {
    * Marketplace Vendor fits" answer (D-109). Null if neither has arrived.
    */
   lastArrival: { kind: "referral" | "no_fit"; at: Date } | null;
+  /** Its Referral Request, if it has one (D-102, D-109). */
+  referralRequest: { referrals: number; withdrawn: boolean; noFit: boolean } | null;
+  /** The close date of the Bid List version waiting to be Published, if one is (D-046). */
+  bidListWaiting: { closedOn: string } | null;
+  /** When it was Cancelled; null unless it is. */
+  cancelledAt: Date | null;
+}
+
+/** A Contract as its latest version stands, if it has an end date: one with none raises nothing (D-136). */
+export interface SnapshotContract {
+  id: string;
+  party: string;
+  subject: string;
+  /** On the Association's calendar. */
+  endsOn: string;
+  /** A linked re-bid opened for its current term and not Cancelled (D-049). */
+  rebidOpen: boolean;
+}
+
+/** An Access Request still waiting for a decision, or held (D-058). */
+export interface SnapshotAccessRequest {
+  id: string;
+  /** The requester's name, as given. */
+  name: string;
+  /** On the Association's calendar. */
+  receivedOn: string;
+  held: boolean;
 }
 
 /** A stored action on a Reminder (D-135). "Not done" is kept on the checklist line's own record. */
@@ -93,7 +153,15 @@ export interface ReminderSnapshot {
   timeZone: string;
   noticeSettings: NoticeSettings;
   draftNotices: readonly DraftNotice[];
+  /** Every Notice not withdrawn, drafts included. */
+  notices: readonly SnapshotNotice[];
   bidRequests: readonly SnapshotBidRequest[];
+  /** Contracts with an end date. */
+  contracts: readonly SnapshotContract[];
+  /** Access Requests waiting or held. */
+  accessRequests: readonly SnapshotAccessRequest[];
+  /** The declared Parcel count and the Roster's, each null while there is none (D-070). */
+  parcelCounts: { declared: number | null; onRoster: number | null };
   actions: readonly ReminderAction[];
   /** By record key (see recordKey). */
   lastActed: ReadonlyMap<string, LastActed>;
@@ -126,6 +194,12 @@ export interface RaisedReminder {
   due: Due;
   /** When the condition began, or the event happened; null when it can't be told. */
   raisedAt: Date | null;
+  /**
+   * Names this occurrence of the condition, where raisedAt can't: it is added to
+   * the Reminder's key, so No action needed recorded on one occurrence doesn't
+   * clear another.
+   */
+  occurrence?: string;
 }
 
 /** One line of the D-139 catalogue. */
@@ -145,7 +219,36 @@ export function recordKey(record: Pick<ReminderRecord, "kind" | "id">): string {
 /** Where a record lives in the Workspace. */
 export function recordHref(associationId: string, record: Pick<ReminderRecord, "kind" | "id">): string {
   const base = `/associations/${associationId}`;
-  return record.kind === "notice" ? `${base}/notices/${record.id}` : `${base}/bid-requests/${record.id}`;
+  switch (record.kind) {
+    case "notice":
+      return `${base}/notices/${record.id}`;
+    case "bid_request":
+      return `${base}/bid-requests/${record.id}`;
+    case "contract":
+      return `${base}/contracts/${record.id}`;
+    case "access_request":
+      return `${base}/access-requests/${record.id}`;
+    case "roster":
+      return `${base}/roster`;
+  }
+}
+
+/** A Notice named as its meeting: "Board Meeting, Monday, November 23, 2026, 6:30 PM". */
+function noticeRecord(id: string, meeting: NoticeMeeting): ReminderRecord {
+  return { kind: "notice", id, name: `${meetingName(meeting)}, ${meetingWhen(meeting)}` };
+}
+
+function bidRequestRecord(request: SnapshotBidRequest): ReminderRecord {
+  return { kind: "bid_request", id: request.id, name: request.title };
+}
+
+function meetingStart(meeting: NoticeMeeting, timeZone: string): Date {
+  return localInstant(meeting.meetingDate, meeting.startTime, timeZone);
+}
+
+/** "“Draft minutes”", or "2 documents". */
+function oneOrCount(titles: readonly string[], noun: string): string {
+  return titles.length === 1 ? `“${titles[0]}”` : `${titles.length} ${noun}`;
 }
 
 /**
@@ -165,10 +268,147 @@ const N1: CatalogueLine = {
       const { websiteDeadline } = deadlineOf(notice, { startsAt, timeZone, settings: noticeSettings, publishAt: now });
       return [
         {
-          record: { kind: "notice", id: notice.id, name: `${meetingName(notice)}, ${meetingWhen(notice)}` },
+          record: noticeRecord(notice.id, notice),
           title: "Publish the draft Notice",
           due: { kind: "instant", at: websiteDeadline ?? startsAt },
           raisedAt: null,
+        },
+      ];
+    });
+  },
+};
+
+/**
+ * N2: a document on an Agenda Item marked to be posted to the Owner Area whose
+ * latest version isn't Published (D-080). It is due by the document's own
+ * deadline: 7 days before a Members' Meeting, the Notice's for a Board Meeting,
+ * or the meeting's start in an emergency, which has none. It clears once
+ * Published, or no longer marked. One line per Notice, naming its documents.
+ */
+const N2: CatalogueLine = {
+  code: "N2",
+  kind: "condition",
+  noActionNeeded: false,
+  raise({ notices, timeZone, noticeSettings }, now) {
+    return notices.flatMap((notice) => {
+      if (notice.postedDocumentsWaiting.length === 0) return [];
+      const start = meetingStart(notice.meeting, timeZone);
+      const { websiteDeadline } = meetingDocumentDeadline(
+        { ...notice.meeting, startsAt: start },
+        { timeZone, settings: noticeSettings },
+        now,
+      );
+      return [
+        {
+          record: noticeRecord(notice.id, notice.meeting),
+          title: `Publish ${oneOrCount(notice.postedDocumentsWaiting, "documents")} to the Owner Area`,
+          due: { kind: "instant", at: websiteDeadline ?? start },
+          raisedAt: null,
+        },
+      ];
+    });
+  },
+};
+
+/**
+ * N3: a line of a published Notice's notice duty checklist still open, other
+ * than the affidavit (D-079). A checklist line: due by that duty's deadline, it
+ * clears once ticked, or once closed as Not done after its deadline.
+ */
+const N3: CatalogueLine = {
+  code: "N3",
+  kind: "checklist",
+  noActionNeeded: false,
+  raise({ notices }) {
+    return notices.flatMap((notice) =>
+      notice.openDuties
+        .filter((line) => line.duty !== "affidavit")
+        .map((line) => ({
+          record: noticeRecord(notice.id, notice.meeting),
+          title: "Do the notice duty outside the app, then tick it done",
+          due: { kind: "instant" as const, at: line.dueAt },
+          raisedAt: null,
+        })),
+    );
+  },
+};
+
+/**
+ * N4: the signed affidavit of notice not uploaded for a published Members'
+ * Meeting Notice whose bylaws set no notice rule of their own (L-15). Due by the
+ * meeting's start; it clears once uploaded, or closed as Not done after it.
+ */
+const N4: CatalogueLine = {
+  code: "N4",
+  kind: "checklist",
+  noActionNeeded: false,
+  raise({ notices }) {
+    return notices.flatMap((notice) =>
+      notice.openDuties
+        .filter((line) => line.duty === "affidavit")
+        .map((line) => ({
+          record: noticeRecord(notice.id, notice.meeting),
+          title: "Upload the signed affidavit of notice",
+          due: { kind: "instant" as const, at: line.dueAt },
+          raisedAt: null,
+        })),
+    );
+  },
+};
+
+/**
+ * N5: the agenda was corrected after a Board Packet version was sent: "Agenda
+ * changed since sent" (D-082). Due by the meeting's start; it clears once a new
+ * version is sent. A judgement call: the change may not matter to the directors.
+ */
+const N5: CatalogueLine = {
+  code: "N5",
+  kind: "condition",
+  noActionNeeded: true,
+  raise({ notices, timeZone }) {
+    return notices.flatMap((notice) =>
+      notice.agendaChangedSinceSent
+        ? [
+            {
+              record: noticeRecord(notice.id, notice.meeting),
+              title: "Agenda changed since the Board Packet was sent: send a new version",
+              due: { kind: "instant", at: meetingStart(notice.meeting, timeZone) },
+              raisedAt: notice.agendaChangedSinceSent,
+            },
+          ]
+        : [],
+    );
+  },
+};
+
+/**
+ * N6: a Bid Request Cancelled while still on the agenda of a meeting to come
+ * (D-082). Due by the meeting's start; it clears once the Notice is corrected to
+ * leave it off. A judgement call: the Board may still want to hear why.
+ */
+const N6: CatalogueLine = {
+  code: "N6",
+  kind: "condition",
+  noActionNeeded: true,
+  raise({ notices, bidRequests, timeZone }) {
+    return notices.flatMap((notice) => {
+      const start = meetingStart(notice.meeting, timeZone);
+      const cancelled = bidRequests.filter(
+        (request) =>
+          request.cancelledAt !== null &&
+          request.cancelledAt.getTime() < start.getTime() &&
+          notice.agendaBidRequestIds.includes(request.id),
+      );
+      if (cancelled.length === 0) return [];
+      return [
+        {
+          record: noticeRecord(notice.id, notice.meeting),
+          title: `Correct the Notice: ${oneOrCount(
+            cancelled.map((request) => request.title),
+            "Bid Requests",
+          )} on its agenda ${cancelled.length === 1 ? "was" : "were"} Cancelled`,
+          due: { kind: "instant", at: start },
+          raisedAt: new Date(Math.max(...cancelled.map((request) => request.cancelledAt!.getTime()))),
         },
       ];
     });
@@ -189,13 +429,41 @@ const B1: CatalogueLine = {
     return bidRequests
       .filter((request) => request.state === "open" && request.bidDueOn < today)
       .map((request) => ({
-        record: { kind: "bid_request", id: request.id, name: request.title },
+        record: bidRequestRecord(request),
         title: "Close bidding: the bid due date has passed",
         due: { kind: "date", on: request.bidDueOn },
         raisedAt: null,
       }));
   },
 };
+
+/**
+ * B2: a Bid List prepared at close, or after a correction, and not Published
+ * (D-046). Due 7 days after the close date (a product choice: § 720.303(4)(b)1.e
+ * sets none); it clears once Published.
+ */
+const B2: CatalogueLine = {
+  code: "B2",
+  kind: "condition",
+  noActionNeeded: false,
+  raise({ bidRequests }) {
+    return bidRequests.flatMap((request) =>
+      request.bidListWaiting
+        ? [
+            {
+              record: bidRequestRecord(request),
+              title: "Publish the Bid List",
+              due: { kind: "date", on: addCalendarDays(request.bidListWaiting.closedOn, BID_LIST_PUBLISH_DAYS) },
+              raisedAt: null,
+            },
+          ]
+        : [],
+    );
+  },
+};
+
+/** B2's due date, in days after close (D-139, product choice). */
+export const BID_LIST_PUBLISH_DAYS = 7;
 
 /**
  * B3: a new Referral, or Mercurius's "No Marketplace Vendor fits", to review
@@ -211,7 +479,7 @@ const B3: CatalogueLine = {
       request.lastArrival
         ? [
             {
-              record: { kind: "bid_request", id: request.id, name: request.title },
+              record: bidRequestRecord(request),
               title:
                 request.lastArrival.kind === "referral"
                   ? "Review the new Referral from Mercurius"
@@ -225,8 +493,148 @@ const B3: CatalogueLine = {
   },
 };
 
+/**
+ * B4: "Mercurius has not responded": the bid due date has passed with neither a
+ * Referral nor "No Marketplace Vendor fits" (D-109). Due on the bid due date, so
+ * Overdue from the moment it appears. It clears with a Referral, a no-fit answer,
+ * the request withdrawn, or bidding closed.
+ */
+const B4: CatalogueLine = {
+  code: "B4",
+  kind: "condition",
+  noActionNeeded: false,
+  raise({ bidRequests, timeZone }, now) {
+    const today = localDate(now, timeZone);
+    return bidRequests.flatMap((request) => {
+      if (request.state !== "open" || !request.referralRequest) return [];
+      const { referrals, withdrawn, noFit } = request.referralRequest;
+      const response = mercuriusResponse({
+        referrals,
+        withdrawn,
+        // Only whether there is one matters here.
+        noFit: noFit ? { answeredAt: now, reason: null } : null,
+        bidDueOn: request.bidDueOn,
+        today,
+      });
+      if (response.kind !== "not_responded") return [];
+      return [
+        {
+          record: bidRequestRecord(request),
+          title: "Mercurius has not responded to the Referral Request",
+          due: { kind: "date", on: request.bidDueOn },
+          raisedAt: null,
+        },
+      ];
+    });
+  },
+};
+
+/** B5 appears this many days before a Contract's end date, and is due this many before it (D-136). */
+export const CONTRACT_ENDING_APPEARS_DAYS = 120;
+export const CONTRACT_ENDING_DUE_DAYS = 90;
+
+/**
+ * B5: a Contract ending (D-047, D-049, D-136). It appears 120 days before the
+ * end date, due 90 days before it: "Start renewal or re-bid by". It clears when a
+ * renewal moves the end date, or a linked re-bid is opened. A judgement call:
+ * the Board may let it end.
+ */
+const B5: CatalogueLine = {
+  code: "B5",
+  kind: "condition",
+  noActionNeeded: true,
+  raise({ contracts, timeZone }, now) {
+    const today = localDate(now, timeZone);
+    return contracts.flatMap((contract) => {
+      const appearsOn = addCalendarDays(contract.endsOn, -CONTRACT_ENDING_APPEARS_DAYS);
+      if (contract.rebidOpen || today < appearsOn) return [];
+      return [
+        {
+          record: { kind: "contract", id: contract.id, name: `${contract.party}: ${contract.subject}` },
+          title: `Start renewal or re-bid: it ends ${formatCalendarDate(contract.endsOn)}`,
+          due: { kind: "date", on: addCalendarDays(contract.endsOn, -CONTRACT_ENDING_DUE_DAYS) },
+          raisedAt: localInstant(appearsOn, "00:00", timeZone),
+        },
+      ];
+    });
+  },
+};
+
+/**
+ * X1: a Selection recorded and its signed Contract not yet attached (D-045).
+ * No deadline; it clears once Contracted, or the Selection is undone.
+ */
+const X1: CatalogueLine = {
+  code: "X1",
+  kind: "condition",
+  noActionNeeded: false,
+  raise({ bidRequests }) {
+    return bidRequests
+      .filter((request) => request.state === "selected")
+      .map((request) => ({
+        record: bidRequestRecord(request),
+        title: "Attach the signed Contract for the Selection",
+        due: null,
+        raisedAt: null,
+      }));
+  },
+};
+
+/** A1 is due this many business days after an Access Request is received (D-058, D-136). */
+export const ACCESS_REQUEST_DUE_BUSINESS_DAYS = 5;
+
+/**
+ * A1: an Access Request waiting for a decision, held ones included (D-058). Due
+ * 5 business days after the day it was received, Monday to Friday in the
+ * Association's time zone (D-136); it clears once granted or refused.
+ */
+const A1: CatalogueLine = {
+  code: "A1",
+  kind: "condition",
+  noActionNeeded: false,
+  raise({ accessRequests, timeZone }) {
+    return accessRequests.map((request) => ({
+      record: { kind: "access_request", id: request.id, name: `Access Request from ${request.name}` },
+      title: request.held ? "Grant or refuse the held Access Request" : "Grant or refuse the Access Request",
+      due: { kind: "date", on: accessRequestDueOn(request.receivedOn, timeZone) },
+      raisedAt: null,
+    }));
+  },
+};
+
+/** The day an Access Request received on `receivedOn` is due (D-058, D-136). */
+export function accessRequestDueOn(receivedOn: string, timeZone: string): string {
+  return localDate(
+    addBusinessDays(localInstant(receivedOn, "12:00", timeZone), ACCESS_REQUEST_DUE_BUSINESS_DAYS, timeZone),
+    timeZone,
+  );
+}
+
+/**
+ * X2: the Roster's Parcel count differs from the declared count (D-070). No
+ * deadline; it clears once they match. A judgement call: the declared count may
+ * be right. No action needed holds for those two counts only.
+ */
+const X2: CatalogueLine = {
+  code: "X2",
+  kind: "condition",
+  noActionNeeded: true,
+  raise({ associationId, parcelCounts: { declared, onRoster } }) {
+    if (declared === null || onRoster === null || declared === onRoster) return [];
+    return [
+      {
+        record: { kind: "roster", id: associationId, name: "Roster" },
+        title: `The Roster has ${onRoster} ${onRoster === 1 ? "Parcel" : "Parcels"}; ${declared} were declared`,
+        due: null,
+        raisedAt: null,
+        occurrence: `${declared}-${onRoster}`,
+      },
+    ];
+  },
+};
+
 /** The catalogue so far, in the order D-139 lists it. */
-export const CATALOGUE: readonly CatalogueLine[] = [N1, B1, B3];
+export const CATALOGUE: readonly CatalogueLine[] = [N1, N2, N3, N4, N5, N6, B1, B2, B3, B4, B5, X1, A1, X2];
 
 /**
  * Every open Reminder at `now`, Overdue first, then Due within 7 days, then
@@ -242,7 +650,7 @@ export function openReminders(
   const reminders: Reminder[] = [];
   for (const line of catalogue) {
     for (const raised of line.raise(snapshot, now)) {
-      const key = `${line.code}:${raised.record.id}`;
+      const key = `${line.code}:${raised.record.id}${raised.occurrence ? `:${raised.occurrence}` : ""}`;
       if (line.kind === "event" && openedSince(snapshot.actions, recordKey(raised.record), raised.raisedAt)) continue;
       if (line.noActionNeeded && answeredSince(snapshot.actions, key, raised.raisedAt)) continue;
       const group = groupOf(raised.due, now, snapshot.timeZone);
