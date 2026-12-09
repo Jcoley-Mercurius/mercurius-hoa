@@ -231,16 +231,31 @@ function details(row: {
 
 /** Every real Vendor record, by business name, with where each stands on the current terms. Never a demo one (D-152). */
 export async function listVendors(services: Pick<StaffServices, "database" | "clock">): Promise<VendorSummary[]> {
+  return vendorsOf(services, { demo: false });
+}
+
+/**
+ * The Vendors that can be referred on an Association: real ones on a real
+ * Association, and the demo ones only on a demo Association (D-152, D-191).
+ */
+export async function referableVendors(
+  services: Pick<StaffServices, "database" | "clock">,
+  { demo }: { demo: boolean },
+): Promise<VendorSummary[]> {
+  return vendorsOf(services, { demo });
+}
+
+async function vendorsOf(services: Pick<StaffServices, "database" | "clock">, { demo }: { demo: boolean }): Promise<VendorSummary[]> {
   const today = mercuriusToday(services);
   const { rows, terms, acceptances } = await services.database.transaction(async (tx) => {
     const rows = await tx
       .selectFrom("mercurius.currentVendor")
       .select(CURRENT_VENDOR_COLUMNS)
-      .where("demo", "=", false)
+      .where("demo", "=", demo)
       .execute();
     return {
       rows,
-      terms: await readTerms(tx, { demo: false }),
+      terms: await readTerms(tx, { demo }),
       acceptances: await readAcceptances(
         tx,
         rows.map((row) => row.id!),
@@ -258,6 +273,42 @@ export async function listVendors(services: Pick<StaffServices, "database" | "cl
       }),
     )
     .sort((a, b) => a.businessName.localeCompare(b.businessName, "en", { sensitivity: "base" }) || a.id.localeCompare(b.id));
+}
+
+/**
+ * One Vendor as a Referral reads it, in the Referral's own transaction: its
+ * current details with their version, and where it stands on the terms in effect
+ * on `today`. Null if there's no such Vendor.
+ */
+export async function vendorForReferral(
+  tx: Tx,
+  vendorId: string,
+  today: string,
+): Promise<(VendorSummary & { detailsId: number }) | null> {
+  if (!UUID.test(vendorId)) return null;
+  const vendor = await tx
+    .selectFrom("mercurius.vendor")
+    .select(["id", "marketplaceId", "demo"])
+    .where("id", "=", vendorId)
+    .executeTakeFirst();
+  if (!vendor) return null;
+  const latest = await tx
+    .selectFrom("mercurius.vendorDetails")
+    .select(["id", "businessName", "contactName", "email", "phone", "website", "services"])
+    .where("vendorId", "=", vendorId)
+    .orderBy("id", "desc")
+    .limit(1)
+    .executeTakeFirstOrThrow();
+  const terms = await readTerms(tx, { demo: vendor.demo });
+  const acceptances = (await readAcceptances(tx, [vendorId])).get(vendorId)!;
+  return {
+    id: vendor.id,
+    marketplaceId: vendor.marketplaceId,
+    demo: vendor.demo,
+    ...details(latest),
+    detailsId: Number(latest.id),
+    standing: termsStanding(terms, acceptances, today),
+  };
 }
 
 /** One Vendor record, demo or real, with its history; null if there's none. */

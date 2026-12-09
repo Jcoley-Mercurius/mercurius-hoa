@@ -4,6 +4,7 @@ import {
   CANDIDATE_OUTCOME_NAMES,
   CANDIDATE_SOURCE_NAMES,
   describeAmount,
+  REFERRAL_FEE_LINE,
   GENERAL_LIABILITY_NAMES,
   SCOPE_LINE_MARK_NAMES,
   WORKERS_COMP_NAMES,
@@ -30,8 +31,8 @@ import type { BidVersionView, CandidateView, ScopeLineView } from "./queries";
  * - The Manager's notes, one per Bid and one overall, carry the name of the
  *   Manager who wrote them (D-053).
  *
- * Referred Candidates, with their source and the D-030 Referral Fee line, join
- * with the Referral side.
+ * - Each Candidate shows where it came from (D-021). A referred one carries
+ *   "Mercurius receives a Referral Fee from this Vendor if selected." (D-030).
  */
 
 /** A note as it stands, with the Manager who wrote it. */
@@ -77,6 +78,8 @@ export interface ComparisonVendor {
   businessName: string;
   /** Where the Candidate came from (D-021). */
   source: string;
+  /** The D-030 line, on a referred Candidate. */
+  referralFee: string | null;
 }
 
 export interface ComparisonRow {
@@ -100,6 +103,8 @@ export interface CandidateWithoutBid {
   candidateId: string;
   businessName: string;
   source: string;
+  /** The D-030 line, on a referred Candidate. */
+  referralFee: string | null;
   outcome: Exclude<CandidateOutcome, "bid_received">;
   /** "Declined", "No response" or "Awaiting". */
   response: string;
@@ -161,6 +166,7 @@ export function bidComparison(input: BidComparisonInput): BidComparison {
       candidateId: candidate.id,
       businessName: candidate.businessName,
       source: CANDIDATE_SOURCE_NAMES[candidate.source],
+      referralFee: referralFee(candidate),
     })),
     scopeRows,
     summaryRows,
@@ -172,6 +178,7 @@ export function bidComparison(input: BidComparisonInput): BidComparison {
               candidateId: candidate.id,
               businessName: candidate.businessName,
               source: CANDIDATE_SOURCE_NAMES[candidate.source],
+              referralFee: referralFee(candidate),
               outcome: candidate.outcome,
               response: CANDIDATE_OUTCOME_NAMES[candidate.outcome],
             },
@@ -179,6 +186,11 @@ export function bidComparison(input: BidComparisonInput): BidComparison {
     ),
     overallNote: input.overallNote,
   };
+}
+
+/** D-030's line, on a Candidate Mercurius Staff referred. */
+export function referralFee(candidate: Pick<CandidateView, "source">): string | null {
+  return candidate.source === "referral" ? REFERRAL_FEE_LINE : null;
 }
 
 /** The comparison can be produced while Open, stamped as of today (D-045); after close it gives the close date. */

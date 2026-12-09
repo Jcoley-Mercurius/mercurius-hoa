@@ -7,6 +7,7 @@ import {
   bidComparison,
   byName,
   comparisonPages,
+  referralFee,
   type AttributedNote,
   type ComparisonPage,
 } from "@/server/bid-requests/bid-comparison";
@@ -84,7 +85,7 @@ export interface PacketBidRequestInput {
     endsOn: string | null;
     thirtyDayCancellation: boolean;
   } | null;
-  /** How many Candidates in the comparison Mercurius Staff referred. The Referral side sets it. */
+  /** How many Candidates in the comparison Mercurius Staff referred (Not considered ones are out of it). */
   referredCandidates: number;
 }
 
@@ -178,7 +179,8 @@ export interface PacketBidRequest {
   competitiveBids: { answer: string; figure: string };
   currentContract: string;
   inComparison: string;
-  responses: { candidate: string; source: string; response: string }[];
+  /** How each Candidate in the comparison responded; a referred one carries the D-030 line. */
+  responses: { candidate: string; source: string; response: string; referralFee: string | null }[];
   referralDisclosure: string | null;
   statement: string;
   /** Empty when no Bid has been recorded yet. */
@@ -394,6 +396,7 @@ function bidRequestSection(
       candidate: candidate.businessName,
       source: CANDIDATE_SOURCE_NAMES[candidate.source],
       response: CANDIDATE_OUTCOME_NAMES[candidate.bid ? "bid_received" : candidate.outcome],
+      referralFee: referralFee(candidate),
     })),
     referralDisclosure: referralDisclosure(request.referredCandidates),
     statement: comparison.statement,

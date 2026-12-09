@@ -106,6 +106,7 @@ function BidTable({ version, caption }: { version: OwnerBidListVersion; caption:
           <tr key={entry.candidateId} className="border-b border-border">
             <th scope="row" className="py-2 pr-4 font-semibold">
               {entry.businessName}
+              {entry.referralFee && <span className="block text-sm font-normal">{entry.referralFee}</span>}
             </th>
             <td className="py-2 pr-4">{describeAmount(entry.amountCents, entry.priceBasis)}</td>
             <td className="py-2">{formatCalendarDate(entry.receivedOn)}</td>

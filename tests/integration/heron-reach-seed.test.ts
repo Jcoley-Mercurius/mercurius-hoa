@@ -5,7 +5,8 @@ import { sql } from "kysely";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { listAssociationDocuments } from "@/server/association-documents/queries";
-import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
+import { REFERRAL_FEE_LINE } from "@/lib/bid-requests";
+import { getAssociationRecord, listAuditEntries, listMercuriusActivity } from "@/server/associations/queries";
 import { ownerAssociationDocuments, type OwnerDocument } from "@/server/owner-area/association-documents";
 import { ownerContracts } from "@/server/owner-area/contracts";
 import { listContracts } from "@/server/contracts/queries";
@@ -108,7 +109,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
         !e.command.startsWith("access_request.") && !e.command.startsWith("association_document.") &&
         !e.command.startsWith("director_entry.") && !e.command.startsWith("copy_or_notice.") &&
         !e.command.startsWith("retention_rules.") && !e.command.startsWith("contract.") &&
-        !e.command.startsWith("notice_duty.") && !e.command.startsWith("referral_request."),
+        !e.command.startsWith("notice_duty.") && !e.command.startsWith("referral_request.") &&
+        !e.command.startsWith("referral."),
     );
     expect(audit.map((e) => [e.command, e.actor.name, e.occurredAt.toISOString()])).toEqual([
       // R−120, R−119 and R−90 at 14:00 Eastern, which is EDT (18:00Z) before 1 November.
@@ -415,6 +417,9 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       ["Gulfline Grounds LLC", "incumbent", "bid_received", null],
       ["Caloosa Turf & Tree Co.", "manager", "awaiting", null],
       ["Big Cypress Grounds", "manager", "awaiting", null],
+      // Morgan refers the two demo Vendors at R−10; Sunrise declines at R−8.
+      ["Palmetto Edge Landscaping Inc.", "referral", "awaiting", null],
+      ["Sunrise Lawn Pros", "referral", "declined", null],
     ]);
     expect(landscape?.rebidOf).toMatchObject({ party: "Gulfline Grounds LLC", subject: "Common-area landscape maintenance" });
     // Every fictional address is at example.com (D-151).
@@ -429,6 +434,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       // R−12: Wednesday 4 November 2026, 2:00 pm EST.
       ["bid_request.record_bid", DANA_WHITFIELD.name, "2026-11-04T19:00:00.000Z"],
       ["bid_request.write_note", DANA_WHITFIELD.name, "2026-11-04T19:00:00.000Z"],
+      // R−8: Sunday 8 November 2026, 2:00 pm EST.
+      ["bid_request.set_candidate_outcome", DANA_WHITFIELD.name, "2026-11-08T19:00:00.000Z"],
     ]);
   });
 
@@ -445,8 +452,8 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     expect(Buffer.from(scope!.bytes).equals(await readFile(LANDSCAPE_SCOPE_DOCUMENT.file))).toBe(true);
 
     // At R−28 Dana asks Mercurius to refer Vendors, sharing the scope document
-    // (D-102, D-103). Its alert to the staff address is kept unsent (D-151); with
-    // no answer by the R−1 due date, she sees "Mercurius has not responded" (D-109).
+    // (D-102, D-103). Its alert to the staff address is kept unsent (D-151). At
+    // R−10 Morgan refers two Vendors, so she sees them referred (D-105).
     const referrals = await getReferralSide(database, associationId, landscape.id, R);
     expect(referrals?.referralRequest).toMatchObject({
       requestedAt: new Date("2026-10-19T18:00:00.000Z"),
@@ -454,10 +461,33 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       communityZip: HERON_REACH.communityZip,
       sharedDocuments: [{ title: LANDSCAPE_SCOPE_DOCUMENT.title }],
       withdrawal: null,
-      response: { kind: "not_responded" },
+      response: { kind: "referred", referrals: 2 },
     });
-    const alert = (await listEmailCopies(database, associationId)).find((copy) => copy.kind === "referral_request");
+    const copies = await listEmailCopies(database, associationId);
+    const alert = copies.find((copy) => copy.kind === "referral_request");
     expect(alert?.status).toBe(NOT_SENT_DEMONSTRATION);
+
+    // Each referred Vendor is approved and active as of R−10, and its introduction
+    // e-mail, copying Dana, is kept marked "Not sent: demonstration" (D-107, D-151).
+    const referred = landscape.candidates.filter((c) => c.source === "referral");
+    expect(referred.map((c) => [c.businessName, c.referral?.marketplaceId, c.referral?.approvedOn])).toEqual([
+      ["Palmetto Edge Landscaping Inc.", "DEMO-0001", "2026-11-06"],
+      ["Sunrise Lawn Pros", "DEMO-0002", "2026-11-06"],
+    ]);
+    // Both were made the same moment, so they're compared in a fixed order.
+    const introductions = copies
+      .filter((copy) => copy.kind === "referral_introduction")
+      .toSorted((a, b) => a.recipients[0]!.localeCompare(b.recipients[0]!));
+    expect(introductions.map((copy) => [copy.recipients, copy.status, copy.createdAt.toISOString()])).toEqual([
+      [["bids@palmettoedge.example.com", DANA_WHITFIELD_EMAIL], NOT_SENT_DEMONSTRATION, "2026-11-06T19:00:00.000Z"],
+      [["office@sunriselawnpros.example.com", DANA_WHITFIELD_EMAIL], NOT_SENT_DEMONSTRATION, "2026-11-06T19:00:00.000Z"],
+    ]);
+    const activity = (await listMercuriusActivity(database, associationId)).filter((e) => e.command === "referral.make");
+    expect(activity.map((e) => [e.actor.name, (e.detail as { businessName: string }).businessName])).toEqual([
+      // Newest first.
+      [MORGAN_REYES.name, "Sunrise Lawn Pros"],
+      [MORGAN_REYES.name, "Palmetto Edge Landscaping Inc."],
+    ]);
 
     const gulfline = landscape.candidates.find((c) => c.businessName === "Gulfline Grounds LLC")!;
     const { versions } = (await getCandidateBids(database, associationId, landscape.id, gulfline.id))!;
@@ -510,9 +540,11 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     ]);
     expect(comparison.overallNote).toBeNull();
     // Caloosa's e-mailed Bid is left for the presenter to record (D-155).
-    expect(comparison.withoutBids.map((c) => [c.businessName, c.response])).toEqual([
-      ["Big Cypress Grounds", "Awaiting"],
-      ["Caloosa Turf & Tree Co.", "Awaiting"],
+    expect(comparison.withoutBids.map((c) => [c.businessName, c.response, c.referralFee])).toEqual([
+      ["Big Cypress Grounds", "Awaiting", null],
+      ["Caloosa Turf & Tree Co.", "Awaiting", null],
+      ["Palmetto Edge Landscaping Inc.", "Awaiting", REFERRAL_FEE_LINE],
+      ["Sunrise Lawn Pros", "Declined", REFERRAL_FEE_LINE],
     ]);
   });
 

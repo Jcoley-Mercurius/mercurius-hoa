@@ -165,8 +165,8 @@ describe("publishing the Bid List", () => {
         publishedAt: PUBLISHED,
         firstPublishedAt: PUBLISHED,
         entries: [
-          { candidateId: ids.bayside, businessName: "Bayside Turf Co.", amountCents: 4_750_00, priceBasis: "per_month", receivedOn: "2026-11-13" },
-          { candidateId: ids.gulfline, businessName: "Gulfline Grounds LLC", amountCents: 58_800_00, priceBasis: "per_year", receivedOn: "2026-11-12" },
+          { candidateId: ids.bayside, businessName: "Bayside Turf Co.", amountCents: 4_750_00, priceBasis: "per_month", receivedOn: "2026-11-13", referralFee: null },
+          { candidateId: ids.gulfline, businessName: "Gulfline Grounds LLC", amountCents: 58_800_00, priceBasis: "per_year", receivedOn: "2026-11-12", referralFee: null },
         ],
         previousVersions: [],
       },

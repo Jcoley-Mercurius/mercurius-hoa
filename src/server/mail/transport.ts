@@ -10,6 +10,10 @@ import { emailFrom, resendApiKey } from "@/server/env";
 
 export interface OutgoingEmail {
   to: string[];
+  /** Copied in, such as the Manager on a Referral's introduction (D-107). */
+  cc?: string[];
+  /** Where a reply goes, when not to the app's own address. */
+  replyTo?: string;
   subject: string;
   text: string;
 }
@@ -47,7 +51,14 @@ export function resendTransport(apiKey: string, from: string): MailTransport {
   return {
     async send(email) {
       try {
-        const { data, error } = await resend.emails.send({ from, to: email.to, subject: email.subject, text: email.text });
+        const { data, error } = await resend.emails.send({
+          from,
+          to: email.to,
+          ...(email.cc?.length ? { cc: email.cc } : {}),
+          ...(email.replyTo ? { replyTo: email.replyTo } : {}),
+          subject: email.subject,
+          text: email.text,
+        });
         if (error) return { outcome: "failed", detail: `${error.name}: ${error.message}` };
         return { outcome: "sent", detail: data?.id ?? null };
       } catch (error) {
@@ -60,7 +71,9 @@ export function resendTransport(apiKey: string, from: string): MailTransport {
 /** Writes each message to the server log. Local development only. */
 export const logTransport: MailTransport = {
   async send(email) {
-    console.info(`\n[e-mail] To: ${email.to.join(", ")}\nSubject: ${email.subject}\n\n${email.text}\n`);
+    const cc = email.cc?.length ? `\nCc: ${email.cc.join(", ")}` : "";
+    const replyTo = email.replyTo ? `\nReply-To: ${email.replyTo}` : "";
+    console.info(`\n[e-mail] To: ${email.to.join(", ")}${cc}${replyTo}\nSubject: ${email.subject}\n\n${email.text}\n`);
     return { outcome: "sent", detail: "server log" };
   },
 };

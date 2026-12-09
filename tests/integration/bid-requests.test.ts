@@ -267,6 +267,8 @@ describe("Candidates (D-021, D-043, D-110)", () => {
         phone: "(239) 555-0171",
         outcome: "awaiting",
         notConsidered: null,
+        // Added by the Manager, so no Referral (ticket 36).
+        referral: null,
         // No Bid until one is recorded (ticket 08).
         bid: null,
       },

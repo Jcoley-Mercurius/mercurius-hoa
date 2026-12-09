@@ -16,6 +16,7 @@ import type { CandidateView, ScopeLineView } from "@/server/bid-requests/queries
 import type { CompetitiveBidsAnswer } from "@/server/db/schema.generated";
 import type { FormState } from "../act";
 import { EMPTY, typed, useRoundedAction } from "../rounded-action";
+import { ReferralFacts } from "./referral-facts";
 import {
   addCandidateAction,
   addScopeLineAction,
@@ -340,6 +341,7 @@ function CandidateRow({
     <li className="rounded-md border-2 border-border p-4">
       <p className="text-lg font-semibold">{candidate.businessName}</p>
       <p>{CANDIDATE_SOURCE_NAMES[candidate.source]}</p>
+      {candidate.referral && <ReferralFacts referral={candidate.referral} />}
       {contact.length > 0 && <p className="text-muted-foreground">{contact.join(" · ")}</p>}
       <p className="mt-2">
         Outcome: <strong>{CANDIDATE_OUTCOME_NAMES[candidate.outcome]}</strong>

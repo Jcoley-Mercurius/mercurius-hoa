@@ -2,13 +2,21 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
+import { BID_REQUEST_STATE_NAMES, describeAmount } from "@/lib/bid-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
-import { openReferralRequest } from "@/server/staff-console/referral-requests";
+import { openReferralRequest, type ReferralMade } from "@/server/staff-console/referral-requests";
+import { referralChecksOn, type ReferralCheck } from "@/server/staff-console/referrals";
 import { staffServices } from "@/server/staff-console/runtime";
-import { QUEUE_STATUS_NAMES, STAFF_TIME_ZONE } from "../../describe";
+import { referableVendors } from "@/server/staff-console/vendors";
+import {
+  QUEUE_STATUS_NAMES,
+  REFERRAL_STATUS_NAMES,
+  referralOutcomeText,
+  STAFF_TIME_ZONE,
+  termsStandingText,
+} from "../../describe";
 import { PageFrame } from "../../page-frame";
-import { AnswerNoFitForm } from "../../referral-forms";
+import { AnswerNoFitForm, MakeReferralForm } from "../../referral-forms";
 import { requireStaff } from "../../session";
 
 type Props = {
@@ -22,8 +30,10 @@ export const metadata: Metadata = { title: "Referral Request" };
  * One Referral Request with only the D-103 fields: the title, scope, Scope Lines
  * and the scope documents the Manager shared; the county and ZIP; the bid due and
  * desired start dates; where bidding stands and the Association's name. Each
- * view is logged as Mercurius activity (D-114). Staff answer it here with No
- * Marketplace Vendor fits (D-109).
+ * view is logged as Mercurius activity (D-114). Staff answer it here with
+ * Referrals (D-105 to D-107) or No Marketplace Vendor fits (D-109), and see their
+ * own Referrals: each one's status, Bids and outcome, never who was selected
+ * instead (D-103, ADR-0001).
  */
 export default async function ReferralRequestPage({ params, searchParams }: Props) {
   const staff = await requireStaff();
@@ -33,7 +43,11 @@ export default async function ReferralRequestPage({ params, searchParams }: Prop
   if (!request) notFound();
 
   const date = (value: string | null) => (value ? formatCalendarDate(value) : "Not given");
-  const answerable = request.status === "waiting" && request.state === "open";
+  const referable = !request.withdrawal && request.state === "open";
+  const answerable = referable && request.status === "waiting";
+  const services = staffServices();
+  const checks = await referralChecksOn(services, request.id);
+  const vendors = referable ? await referableVendors(services, { demo: request.demo }) : [];
 
   return (
     <PageFrame title={request.title} staff={staff}>
@@ -45,6 +59,13 @@ export default async function ReferralRequestPage({ params, searchParams }: Prop
       {done === "no-fit" && (
         <p role="status" className="mb-6 font-semibold">
           Answered: No Marketplace Vendor fits. The Manager sees it on the Bid Request.
+        </p>
+      )}
+      {(done === "referred" || done === "referred-with-warning") && (
+        <p role="status" className="mb-6 font-semibold">
+          Referred. The Vendor is a Candidate on the Bid Request, and its introduction is e-mailed with the Manager
+          copied.
+          {done === "referred-with-warning" && " Note the warning recorded with it below."}
         </p>
       )}
       <p className="mb-8 max-w-prose text-muted-foreground">Your view of this Referral Request is recorded as Mercurius activity.</p>
@@ -125,20 +146,110 @@ export default async function ReferralRequestPage({ params, searchParams }: Prop
             )}
           </section>
 
+          {referable && (
+            <section aria-labelledby="refer-heading" className="mt-12 border-t border-border pt-8">
+              <h2 id="refer-heading" className="mb-4 text-2xl font-semibold">
+                Refer a Vendor
+              </h2>
+              {vendors.length === 0 ? (
+                <p className="max-w-prose">
+                  {request.demo
+                    ? "There are no demo Vendors to refer."
+                    : "There are no Vendor records yet. Add the Vendor from its Marketplace listing first."}
+                </p>
+              ) : (
+                <MakeReferralForm
+                  referralRequestId={request.id}
+                  desiredStart={request.desiredStartOn ? formatCalendarDate(request.desiredStartOn) : null}
+                  vendors={vendors.map((vendor) => ({
+                    id: vendor.id,
+                    label: `${vendor.businessName} (${vendor.marketplaceId}): ${termsStandingText(vendor.standing)}`,
+                  }))}
+                />
+              )}
+            </section>
+          )}
+
           {answerable && (
             <section aria-labelledby="answer-heading" className="mt-12 border-t border-border pt-8">
               <h2 id="answer-heading" className="mb-4 text-2xl font-semibold">
-                Answer
+                No Marketplace Vendor fits
               </h2>
-              <p className="mb-6 max-w-prose">
-                If no Marketplace Vendor fits this work, say so plainly. Referrals come from the Vendor records in a later
-                release.
-              </p>
+              <p className="mb-6 max-w-prose">If no Marketplace Vendor fits this work, say so plainly.</p>
               <AnswerNoFitForm referralRequestId={request.id} />
             </section>
           )}
         </>
       )}
+
+      <ReferralsMade referrals={request.referralsMade} checks={checks} />
     </PageFrame>
+  );
+}
+
+/**
+ * Staff's own Referrals on this request (D-103): each one's status, its own Bids
+ * and the outcome for it alone, with the check recorded when it was made.
+ */
+function ReferralsMade({
+  referrals,
+  checks,
+}: {
+  referrals: readonly ReferralMade[];
+  checks: ReadonlyMap<string, ReferralCheck>;
+}) {
+  return (
+    <section aria-labelledby="referrals-heading" className="mt-12 border-t border-border pt-8">
+      <h2 id="referrals-heading" className="mb-4 text-2xl font-semibold">
+        Your Referrals
+      </h2>
+      {referrals.length === 0 ? (
+        <p>No Vendors have been referred to this Bid Request.</p>
+      ) : (
+        <ul aria-label="Your Referrals" className="space-y-4">
+          {referrals.map((referral) => {
+            const check = checks.get(referral.candidateId);
+            return (
+              <li key={referral.candidateId} className="rounded-md border-2 border-border p-4">
+                <p className="text-lg font-semibold">
+                  {referral.businessName} ({referral.marketplaceId})
+                </p>
+                <p>
+                  Referred by {referral.staffName} on {formatInstant(referral.madeAt, STAFF_TIME_ZONE)}. The Manager
+                  sees it as approved and active on Mercurius Marketplace as of {formatCalendarDate(referral.approvedOn)}.
+                </p>
+                <p className="mt-2">
+                  Status: <strong>{REFERRAL_STATUS_NAMES[referral.status]}</strong> · Outcome:{" "}
+                  <strong>{referralOutcomeText(referral)}</strong>
+                </p>
+                {referral.bids.length > 0 && (
+                  <ol aria-label={`Bids from ${referral.businessName}`} className="mt-2 list-disc pl-6">
+                    {referral.bids.map((bid) => (
+                      <li key={bid.version}>
+                        Version {bid.version}: {describeAmount(bid.amountCents, bid.priceBasis)}, received{" "}
+                        {formatCalendarDate(bid.receivedOn)}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {check && (
+                  <div className="mt-2">
+                    <p className="text-muted-foreground">
+                      Checked against {check.termsLabel}: licence expires {formatCalendarDate(check.licenceExpiresOn)},
+                      insurance expires {formatCalendarDate(check.insuranceExpiresOn)}.
+                    </p>
+                    {check.warnings.map((warning) => (
+                      <p key={warning} className="font-semibold">
+                        Warning: {warning}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

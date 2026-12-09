@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { ACCEPTANCE_METHODS } from "@/server/referrals/terms";
+import { referralChecksOfVendor } from "@/server/staff-console/referrals";
 import { staffServices } from "@/server/staff-console/runtime";
 import { getVendor, mercuriusToday, type Acceptance, type VendorRecord } from "@/server/staff-console/vendors";
 import { STAFF_TIME_ZONE, termsStandingText } from "../../describe";
@@ -27,8 +28,9 @@ const DONE: Record<string, string> = {
 
 /**
  * One Vendor record (D-104): its Marketplace ID and copied details, where it
- * stands on the Referral Terms in effect, and every acceptance entry, corrections
- * included (D-112). A demo Vendor (D-152) is shown but can't be changed here.
+ * stands on the Referral Terms in effect, every acceptance entry, corrections
+ * included (D-112), and the check recorded with each Referral (D-105). A demo
+ * Vendor (D-152) is shown but can't be changed here.
  */
 export default async function VendorPage({ params, searchParams }: Props) {
   const staff = await requireStaff();
@@ -39,6 +41,7 @@ export default async function VendorPage({ params, searchParams }: Props) {
   if (!vendor) notFound();
   const today = mercuriusToday(services);
   const terms = vendor.terms.map(({ id, label }) => ({ id, label }));
+  const checks = await referralChecksOfVendor(services, vendor.id);
 
   return (
     <PageFrame title={vendor.businessName} staff={staff}>
@@ -99,6 +102,38 @@ export default async function VendorPage({ params, searchParams }: Props) {
               <RecordAcceptanceForm vendorId={vendor.id} terms={terms} today={today} />
             </>
           ))}
+      </section>
+
+      <section aria-labelledby="checks" className="mt-10">
+        <h2 id="checks" className="mb-3 text-2xl font-semibold">
+          Referrals
+        </h2>
+        {checks.length === 0 ? (
+          <p>Not referred yet.</p>
+        ) : (
+          <ol className="max-w-3xl space-y-4">
+            {checks.map((check) => (
+              <li key={check.candidateId} className="border-l-4 border-border pl-4">
+                <p className="font-semibold">
+                  <Link href={`/referral-requests/${check.referralRequestId}`} prefetch={false}>
+                    {check.associationName}: {check.title}
+                  </Link>
+                </p>
+                <p>
+                  Checked by {check.staffName}, {formatInstant(check.checkedAt, STAFF_TIME_ZONE)}: active on
+                  Marketplace, all nine checklist items current, {check.termsLabel} accepted. Licence expires{" "}
+                  {formatCalendarDate(check.licenceExpiresOn)}; insurance expires{" "}
+                  {formatCalendarDate(check.insuranceExpiresOn)}.
+                </p>
+                {check.warnings.map((warning) => (
+                  <p key={warning} className="font-semibold">
+                    Warning: {warning}
+                  </p>
+                ))}
+              </li>
+            ))}
+          </ol>
+        )}
       </section>
 
       {!vendor.demo && (

@@ -116,9 +116,9 @@ select is(
      from information_schema.columns
      where table_schema = 'staff_console' and table_name = 'referral_request'),
   array['association_id', 'association_name', 'bid_due_on', 'bid_request_id', 'closed_out', 'community_zip',
-    'county', 'demo', 'desired_start_on', 'id', 'no_fit_at', 'no_fit_reason', 'requested_at', 'scope', 'state',
-    'title', 'withdrawal_reason', 'withdrawn_at'],
-  'the staff view holds only the D-103 fields and the request''s own facts'
+    'county', 'demo', 'desired_start_on', 'id', 'no_fit_at', 'no_fit_reason', 'referrals', 'requested_at',
+    'requested_by_id', 'scope', 'state', 'title', 'withdrawal_reason', 'withdrawn_at'],
+  'the staff view holds only the D-103 fields and the request''s own facts, with who asked and how many were referred'
 );
 select is(
   (select array_agg(column_name::text order by column_name::text)

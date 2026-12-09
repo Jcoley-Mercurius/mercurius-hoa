@@ -1,3 +1,4 @@
+import { REFERRAL_FEE_LINE } from "@/lib/bid-requests";
 import { localDate } from "@/server/clock/calendar";
 import type { Database } from "@/server/db/database";
 import type { PriceBasis } from "@/server/db/schema.generated";
@@ -18,6 +19,8 @@ export interface OwnerBidListEntry {
   amountCents: number | null;
   priceBasis: PriceBasis;
   receivedOn: string;
+  /** "Mercurius receives a Referral Fee from this Vendor if selected.", on a referred Vendor (D-030). */
+  referralFee: string | null;
 }
 
 export interface OwnerBidListVersion {
@@ -82,6 +85,7 @@ export async function ownerBidLists(database: Database, associationId: string, n
         "bidListEntry.bidListVersionId",
         "bidListEntry.candidateId",
         "candidate.businessName",
+        "candidate.source",
         "bidVersion.amountCents",
         "bidVersion.priceBasis",
         "bidVersion.receivedOn",
@@ -104,6 +108,7 @@ export async function ownerBidLists(database: Database, associationId: string, n
           amountCents: entry.amountCents === null ? null : Number(entry.amountCents),
           priceBasis: entry.priceBasis,
           receivedOn: entry.receivedOn,
+          referralFee: entry.source === "referral" ? REFERRAL_FEE_LINE : null,
         })),
     });
 

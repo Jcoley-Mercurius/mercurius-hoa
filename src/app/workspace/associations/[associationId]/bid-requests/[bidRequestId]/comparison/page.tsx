@@ -80,6 +80,7 @@ export default async function BidComparisonPage({ params }: Props) {
             {comparison.withoutBids.map((candidate) => (
               <li key={candidate.candidateId}>
                 <strong>{candidate.businessName}</strong> ({candidate.source}): {candidate.response}
+                {candidate.referralFee && <span className="block text-muted-foreground">{candidate.referralFee}</span>}
               </li>
             ))}
           </ul>

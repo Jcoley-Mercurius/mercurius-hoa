@@ -100,6 +100,7 @@ function candidate(name: string, extra: Partial<CandidateView> = {}): CandidateV
     phone: null,
     outcome: "awaiting",
     notConsidered: null,
+    referral: null,
     bid: null,
     ...extra,
   };

@@ -21,7 +21,8 @@ import { mercuriusResponse, type MercuriusResponse } from "./response";
  *   as Candidates; no new ones can be made, and staff go on seeing the scope as
  *   it was when it was withdrawn.
  * - Making or withdrawing it e-mails the shared Mercurius Staff address, and the
- *   request is in the Staff Console's queue. The e-mail names the request and
+ *   request is in the Staff Console's queue. Staff answer it with Referrals, which
+ *   are Candidates the Manager sees on the Bid Request, or No Marketplace Vendor fits. The e-mail names the request and
  *   links to it; the scope is only in the Staff Console, where each view is logged.
  */
 
@@ -258,6 +259,12 @@ export async function getReferralSide(
         "w.reason as withdrawalReason",
         "n.answeredAt as noFitAt",
         "n.reason as noFitReason",
+        (eb) =>
+          eb
+            .selectFrom("referral")
+            .select((count) => count.fn.countAll<string>().as("count"))
+            .whereRef("referral.referralRequestId", "=", "referralRequest.id")
+            .as("referrals"),
       ])
       .where("referralRequest.bidRequestId", "=", bidRequestId)
       .executeTakeFirst();
@@ -284,6 +291,7 @@ export async function getReferralSide(
         sharedDocuments,
         withdrawal,
         response: mercuriusResponse({
+          referrals: Number(request.referrals ?? 0),
           withdrawn: withdrawal !== null,
           noFit: request.noFitAt ? { answeredAt: request.noFitAt, reason: request.noFitReason } : null,
           bidDueOn: bidRequest.bidDueOn,

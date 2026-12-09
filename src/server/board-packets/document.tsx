@@ -164,6 +164,7 @@ function BidRequestSection({ request }: { request: PacketBidRequest }) {
           {request.responses.map((response) => (
             <li key={response.candidate}>
               <strong>{response.candidate}</strong> ({response.source}): {response.response}
+              {response.referralFee && <span className="referral-fee">{response.referralFee}</span>}
             </li>
           ))}
         </ul>
@@ -303,6 +304,7 @@ thead th, .comparison-group th { background: #e8e8e8; }
 .comparison-table tr { break-inside: avoid; }
 .comparison-table thead { display: table-header-group; }
 .comparison-source, .comparison-more { display: block; font-weight: 400; color: #333; }
+.comparison-referral-fee, .referral-fee { display: block; font-weight: 400; font-size: 0.9em; }
 .comparison-flag { display: block; }
 .comparison-vendor span:first-child { display: block; font-size: 10pt; }
 .whitespace-pre-line { white-space: pre-line; }

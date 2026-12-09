@@ -37,7 +37,7 @@ import { financialReportDueOn } from "@/server/associations/fiscal-year";
 import { getLaunchChecklist } from "@/server/associations/launch-checklist";
 import { makeReferralRequest } from "@/server/referrals/referral-requests";
 import { attachScopeDocument, recordBid, type ScopeLineMarkInput } from "@/server/bid-requests/bids";
-import { addCandidate, rebidContract } from "@/server/bid-requests/commands";
+import { addCandidate, rebidContract, setCandidateOutcome } from "@/server/bid-requests/commands";
 import { enterContract, publishContractDocument } from "@/server/contracts/commands";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
 import {
@@ -54,7 +54,9 @@ import { suspendOwnerLogin } from "@/server/owner-area/logins";
 import { acceptManagerInvitation, addFictionalManager, inviteManager } from "@/server/people/invitations";
 import { retentionRulesDraft } from "@/server/retention/draft";
 import { applyRosterUpload } from "@/server/roster/commands";
+import { createStaffConsoleDatabase } from "@/server/staff-console/database";
 import { addFictionalStaffMember } from "@/server/staff-console/logins";
+import { makeReferral } from "@/server/staff-console/referrals";
 import { getRoster, getRosterOwner } from "@/server/roster/queries";
 import {
   fictionalEmail,
@@ -83,7 +85,7 @@ import {
   type SeedDocument,
 } from "./heron-reach-documents";
 import { fictionalPdf } from "./pdf";
-import { DEMO_REFERRAL_TIMELINE, seedDemoReferralSide } from "./heron-reach-vendors";
+import { DEMO_REFERRAL_TIMELINE, DEMO_VENDORS, seedDemoReferralSide } from "./heron-reach-vendors";
 import {
   GULFLINE_CONTRACT_PARTY,
   HERON_REACH_CONTRACTS,
@@ -98,7 +100,9 @@ import {
  * record and audit entry is real. Every date is relative to the reset moment R
  * in US Eastern time; the fiscal year is the calendar year.
  *
- * Later tickets extend it with the landscape Bid Request's Referrals and other Bids (D-153 to D-155).
+ * The landscape Bid Request's Referrals are made through the Staff Console as
+ * Morgan Reyes. Later tickets extend it with Palmetto Edge's and Caloosa's Bids
+ * (D-153 to D-155).
  */
 
 export const HERON_REACH_TIME_ZONE = "America/New_York";
@@ -204,6 +208,10 @@ export const HERON_REACH_TIMELINE = {
   landscapeReferralRequested: -28,
   /** Gulfline e-mails its "same price as last year" Bid, and Dana records it that day (D-155). */
   gulflineBidRecorded: -12,
+  /** Morgan Reyes refers the two demo Vendors from the Staff Console (D-105, D-155). */
+  landscapeReferred: -10,
+  /** Sunrise Lawn Pros declines to bid, and Dana marks it declined. */
+  sunriseDeclined: -8,
   /** Dana suspends one fictional owner's login (D-153). */
   ownerLoginSuspended: -5,
   /** A tenant asks for Owner Area access on the website's form (D-153). */
@@ -432,6 +440,13 @@ export const LANDSCAPE_CANDIDATES = [
     phone: "(239) 555-0137",
   },
 ] as const;
+
+/**
+ * What Morgan confirms on Marketplace for each demo Vendor she refers (D-105):
+ * active, all nine checklist items current, and licence and insurance running well
+ * past the desired start, in days from R.
+ */
+export const DEMO_REFERRAL_CHECK = { licenceExpires: 300, insuranceExpires: 300 } as const;
 
 /** Gulfline's contact, which Dana gives when she re-bids its Contract and it becomes the Incumbent. */
 export const GULFLINE_CONTACT = {
@@ -817,7 +832,7 @@ export async function seedHeronReach({
   // Dana asks Mercurius to refer Vendors, sharing the scope document (D-102,
   // D-103). Its alert to the staff address is kept unsent (D-151).
   await advance(HERON_REACH_TIMELINE.landscapeReferralRequested);
-  await run(makeReferralRequest, DANA_WHITFIELD, {
+  const { referralRequestId } = await run(makeReferralRequest, DANA_WHITFIELD, {
     associationId,
     bidRequestId,
     communityZip: HERON_REACH.communityZip,
@@ -850,6 +865,44 @@ export async function seedHeronReach({
     bidRequestId,
     candidateId: candidateIds.get("Gulfline Grounds LLC")!,
     note: DANA_GULFLINE_NOTE,
+  });
+
+  // Morgan refers the two demo Vendors from the Staff Console, the real path, as
+  // herself (D-105, D-152). Each becomes a Candidate, and its introduction e-mail
+  // is kept marked "Not sent: demonstration" (D-107, D-151).
+  await advance(HERON_REACH_TIMELINE.landscapeReferred);
+  const staffDatabase = createStaffConsoleDatabase();
+  try {
+    const vendorIds = await staffDatabase.transaction((tx) =>
+      tx
+        .selectFrom("mercurius.vendor")
+        .select(["id", "marketplaceId"])
+        .where("demo", "=", true)
+        .where("marketplaceId", "in", DEMO_VENDORS.map((vendor) => vendor.marketplaceId))
+        .execute(),
+    );
+    for (const vendor of DEMO_VENDORS) {
+      const { candidateId } = await makeReferral({ database: staffDatabase, clock, mailer }, MORGAN_REYES, referralRequestId, {
+        vendorId: vendorIds.find((row) => row.marketplaceId === vendor.marketplaceId)!.id,
+        marketplaceActive: true,
+        checklistCurrent: true,
+        licenceExpiresOn: calendarDay(DEMO_REFERRAL_CHECK.licenceExpires),
+        insuranceExpiresOn: calendarDay(DEMO_REFERRAL_CHECK.insuranceExpires),
+      });
+      candidateIds.set(vendor.businessName, candidateId);
+    }
+  } finally {
+    await staffDatabase.close();
+  }
+
+  // Sunrise declines to bid (D-155). Its reason, "Fully booked for next year",
+  // has nowhere to go yet: notes are on Bids, and Sunrise has none (#120).
+  await advance(HERON_REACH_TIMELINE.sunriseDeclined);
+  await run(setCandidateOutcome, DANA_WHITFIELD, {
+    associationId,
+    bidRequestId,
+    candidateId: candidateIds.get(DEMO_VENDORS[1]!.businessName)!,
+    outcome: "declined",
   });
 
   // One login suspended (D-153): the last owner to accept, a fictional one.

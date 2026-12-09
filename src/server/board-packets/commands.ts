@@ -256,7 +256,8 @@ async function packetBidRequest({ tx, associationId, now }: CommandContext, bidR
           thirtyDayCancellation: contract.thirtyDayCancellation,
         }
       : null,
-    // Referred Candidates join with the Referral side; until then there are none.
-    referredCandidates: 0,
+    // The D-054 disclosure counts the referred Candidates in the comparison: Not considered ones are out of it.
+    referredCandidates: detail.candidates.filter((candidate) => candidate.source === "referral" && candidate.notConsidered === null)
+      .length,
   };
 }
