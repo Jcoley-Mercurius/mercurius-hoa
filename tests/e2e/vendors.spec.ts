@@ -30,6 +30,8 @@ test("staff keep a Vendor record and its Referral Terms acceptance, corrected by
   await addStaffLogin({ name: "Robin Staff", email: staffEmail, password: PASSWORD });
   await firstStaffSignIn(page, staffEmail);
   const nav = page.getByRole("navigation", { name: "Staff Console" });
+  // Next's route announcer is an alert too, so a form's problem is looked for in main.
+  const main = page.getByRole("main");
   const suffix = randomUUID().slice(0, 6);
 
   // ---- Publish a Referral Terms version ----
@@ -43,7 +45,7 @@ test("staff keep a Vendor record and its Referral Terms acceptance, corrected by
   await page.getByLabel("Referral Fee rate (%)").fill("6.5");
   await page.getByLabel("Terms document").setInputFiles(pdf(label));
   await page.getByRole("button", { name: "Publish the Referral Terms" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Tick the box to confirm. A published version can't be changed.");
+  await expect(main.getByRole("alert")).toHaveText("Tick the box to confirm. A published version can't be changed.");
   await page.getByLabel("Terms document").setInputFiles(pdf(label));
   await page.getByLabel("Publish this version").check();
   await page.getByRole("button", { name: "Publish the Referral Terms" }).click();
@@ -65,7 +67,7 @@ test("staff keep a Vendor record and its Referral Terms acceptance, corrected by
   await page.getByRole("link", { name: "Add a Vendor" }).click();
   await page.getByLabel("Marketplace ID").fill("DEMO-0042");
   await page.getByRole("button", { name: "Add the Vendor" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Check the details below.");
+  await expect(main.getByRole("alert")).toHaveText("Check the details below.");
   await expect(page.getByText("DEMO- IDs are kept for demo Vendors.")).toBeVisible();
   await expectAxeClean(page);
 
