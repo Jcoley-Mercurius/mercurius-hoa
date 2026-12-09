@@ -145,3 +145,11 @@ export function turnstileKeys(): { siteKey: string; secretKey: string } | null {
   }
   return null;
 }
+
+/**
+ * The secret Vercel sends as a bearer token on each scheduled call (the weekday
+ * digest, D-137), so nobody else can set the job off.
+ */
+export function cronSecret(): string {
+  return required("CRON_SECRET", "local-cron-secret-not-for-production");
+}

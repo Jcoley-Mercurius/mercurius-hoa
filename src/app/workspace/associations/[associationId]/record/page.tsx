@@ -12,6 +12,7 @@ import { requireManagerOf } from "../../../session";
 import { ChangeHistory } from "../change-history";
 import {
   BudgetForm,
+  DigestEmailForm,
   FiscalYearForm,
   NamesForm,
   NoticeSettingsForm,
@@ -153,6 +154,14 @@ export default async function AssociationRecordPage({ params }: Props) {
           financialReportBylawsDate={record.financialReportBylawsDate}
           longerRetentionYears={record.longerRetentionYears}
         />
+      </Section>
+
+      <Section id="digest" title="Weekday e-mail">
+        {record.demo ? (
+          <p className="max-w-prose">A demo Association sends no weekday e-mail to its Managers.</p>
+        ) : (
+          <DigestEmailForm associationId={associationId} digestEmail={record.digestEmail} />
+        )}
       </Section>
 
       <Section id="history" title="Recent changes">

@@ -237,6 +237,10 @@ Nothing is pending from the grilling session of 2026-11-28. The open items it le
 
 | ID | Proposal or question | Status |
 | --- | --- | --- |
+| D-221 | The digest compares with the last weekday run, which keeps each open **Reminder**'s key and group even when nothing is sent. A **Reminder** that cleared and came back counts as new; one that only became less urgent sends nothing. It lists every **Overdue** and **Due within 7 days** **Reminder**, marking the new ones, and the new ones due later. Interprets D-137. | Proposed in #69 |
+| D-222 | Digests start on the first weekday whose 7:00 a.m. follows the first launch, so a launch after 7:00 waits for the next weekday, and they carry on while the site is offline. The job runs every 15 minutes, so a day's digest missed at 7:00 goes out later that day, never twice. Interprets D-137 and D-138. | Proposed in #69 |
+| D-223 | The digest goes to each current **Manager** who can sign in, one e-mail each. An **Access Request** is named in it as "Access Request", without the requester's name, which is their own data; every other line names its record as **Needs attention** does. Interprets D-128 and D-137. | Proposed in #69 |
+| D-224 | The switch is on the **Association** record, for every **Manager** at once, and audited like any change to it; a demo's record says it sends none. Switched back on, the next digest compares with the last run before it went off, so what arose meanwhile is new. Interprets D-137 and D-138. | Proposed in #69 |
 | OPEN | The **Referral Fee** rate (D-032). | Product owner |
 | OPEN | What the **Association** pays for Mercurius HOA (D-031). | Before a live pilot |
 | OPEN | Florida counsel review of L-1 to L-11. | Before a live pilot |

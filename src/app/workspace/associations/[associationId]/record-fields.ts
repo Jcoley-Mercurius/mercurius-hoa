@@ -22,6 +22,7 @@ export const RECORD_FIELD_LABELS = {
   financialReportBylawsMonth: "Bylaws' financial report date",
   financialReportBylawsDay: "Bylaws' financial report date",
   longerRetentionYears: "Longer retention",
+  digestEmail: "Weekday e-mail to Managers",
 } as const satisfies Record<string, string>;
 
 /** A field's label, or the field's own name if it has none. */

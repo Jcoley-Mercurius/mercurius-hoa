@@ -1,7 +1,7 @@
 import Link from "next/link";
 
-import { formatCalendarDate, formatInstant } from "@/lib/format";
-import { REMINDER_GROUPS, reminderCounts, type Due, type Reminder, type ReminderGroup } from "@/server/reminders/reminders";
+import { formatInstant } from "@/lib/format";
+import { describeDue, REMINDER_GROUPS, reminderCounts, type Reminder, type ReminderGroup } from "@/server/reminders/reminders";
 import { NoActionNeededForm } from "./reminder-forms";
 
 /** How the Workspace shows Reminders (D-134). */
@@ -11,11 +11,6 @@ const GROUP_NAMES: Record<ReminderGroup, string> = {
   due_soon: "Due within 7 days",
   later: "Later",
 };
-
-export function describeDue(due: Due, timeZone: string): string {
-  if (due === null) return "No deadline";
-  return `Due ${due.kind === "instant" ? formatInstant(due.at, timeZone) : formatCalendarDate(due.on)}`;
-}
 
 /** "2 overdue, 1 due within 7 days", or null when neither. */
 export function describeCounts(reminders: readonly Reminder[]): string | null {

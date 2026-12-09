@@ -85,6 +85,16 @@ test("a Manager keeps the record and homepage, and the homepage shows on the Pub
   await expect(history).toContainText("Sam Spoonbill");
   await expectAxeClean(page);
 
+  // The weekday digest is on by default, and switched off for every Manager at once (D-137).
+  const digest = page.getByRole("region", { name: "Weekday e-mail" });
+  const digestBox = digest.getByLabel("E-mail each Manager on weekday mornings when something needs attention");
+  await expect(digestBox).toBeChecked();
+  await digestBox.uncheck();
+  await digest.getByRole("button", { name: "Save e-mail setting" }).click();
+  await expect(digest.getByRole("status")).toHaveText("Saved.");
+  await expect(digestBox).not.toBeChecked();
+  await expect(history.getByRole("listitem").first()).toContainText("Changed: Weekday e-mail to Managers");
+
   // ---- The homepage ----
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Homepage" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Homepage" })).toBeVisible();

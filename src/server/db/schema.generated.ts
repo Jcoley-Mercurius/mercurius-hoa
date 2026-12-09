@@ -175,6 +175,7 @@ export interface Association {
   createdAt: Timestamp;
   declaredParcelCount: number | null;
   demo: boolean;
+  digestEmail: Generated<boolean>;
   displayName: string | null;
   financialReportBylawsDay: number | null;
   financialReportBylawsMonth: number | null;
@@ -1098,6 +1099,15 @@ export interface ReminderAction {
   subject: string;
 }
 
+export interface ReminderDigestRun {
+  associationId: string;
+  emailed: number;
+  id: Generated<string>;
+  localDate: string;
+  ranAt: Timestamp;
+  reminders: Json;
+}
+
 export interface RetentionRulesDraft {
   associationId: string;
   body: string;
@@ -1533,6 +1543,7 @@ export interface DB {
   referralRequestDocument: ReferralRequestDocument;
   referralRequestWithdrawal: ReferralRequestWithdrawal;
   reminderAction: ReminderAction;
+  reminderDigestRun: ReminderDigestRun;
   retentionRulesDraft: RetentionRulesDraft;
   rosterHolding: RosterHolding;
   rosterOwner: RosterOwner;

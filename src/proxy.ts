@@ -74,6 +74,8 @@ function hoaDomain(): string {
   return "localhost";
 }
 
+// Scheduled jobs (/api/cron/) answer on any address, outside the router: Vercel
+// calls them on the deployment's own address, and each checks the cron secret.
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/cron/).*)"],
 };
