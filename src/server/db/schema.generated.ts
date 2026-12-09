@@ -69,6 +69,8 @@ export type OwnDomainChange = "configured" | "connected" | "released";
 
 export type PriceBasis = "one_time" | "per_month" | "per_year" | "unit_rates";
 
+export type ReminderActionKind = "no_action_needed" | "opened";
+
 export type ScopeLineMark = "excluded" | "extra_cost" | "included" | "not_stated";
 
 export type ShareLinkExpiry = "meeting_date" | "seven_days_after" | "thirty_days_after";
@@ -1074,6 +1076,17 @@ export interface ReferralRequestWithdrawal {
   withdrawnByName: string;
 }
 
+export interface ReminderAction {
+  associationId: string;
+  id: string;
+  kind: ReminderActionKind;
+  reason: string | null;
+  recordedAt: Timestamp;
+  recordedById: string;
+  recordedByName: string;
+  subject: string;
+}
+
 export interface RetentionRulesDraft {
   associationId: string;
   body: string;
@@ -1507,6 +1520,7 @@ export interface DB {
   referralRequest: ReferralRequest;
   referralRequestDocument: ReferralRequestDocument;
   referralRequestWithdrawal: ReferralRequestWithdrawal;
+  reminderAction: ReminderAction;
   retentionRulesDraft: RetentionRulesDraft;
   rosterHolding: RosterHolding;
   rosterOwner: RosterOwner;

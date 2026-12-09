@@ -223,6 +223,11 @@ Nothing is pending from the grilling session of 2026-11-28. The open items it le
 
 | ID | Proposal or question | Status |
 | --- | --- | --- |
+| D-207 | B3 (review a new **Referral** or "No Marketplace Vendor fits") comes with the first **Reminders**, as the first event **Reminder**, so that opening a record clears one from the start. Opening is recorded only while an event **Reminder** on the record is open, and logged as `reminder.record_opened`; any other page view writes nothing. Moves B3 from #67 to #66 (D-135, D-139). | Proposed in #66 |
+| D-208 | N1 for an adjourned **Members' Meeting** announced before adjournment, which needs no **Notice** and so has no deadline (D-077), is due at the meeting's start, as an emergency's is. Interprets D-139. | Proposed in #66 |
+| D-209 | A due instant (a **Notice**'s website deadline) is **Overdue** once it has passed; a due date (a bid due date) once its day has ended in the **Association**'s time zone. **Due within 7 days** runs to the same moment, or day, a week ahead. Interprets D-134 and D-136. | Proposed in #66 |
+| D-210 | "Who last acted" on a **Reminder**'s line is the latest **Manager** entry in the audit log naming the record. **Mercurius Staff** actions and the recorded opening don't count. Interprets D-134. | Proposed in #66 |
+| D-211 | An **Association** that has left raises no **Reminders**, in its list, header or the switcher: its records are read-only (D-073). Interprets D-134. | Proposed in #66 |
 | OPEN | The **Referral Fee** rate (D-032). | Product owner |
 | OPEN | What the **Association** pays for Mercurius HOA (D-031). | Before a live pilot |
 | OPEN | Florida counsel review of L-1 to L-11. | Before a live pilot |

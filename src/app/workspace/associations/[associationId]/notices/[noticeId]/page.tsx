@@ -22,7 +22,10 @@ import {
 } from "@/server/notices/queries";
 import { CheckboxField, SubmitButton } from "@/components/form";
 import { peopleServices } from "@/server/people/runtime";
+import { listReminders } from "@/server/reminders/queries";
+import { remindersOn } from "@/server/reminders/reminders";
 import { requireManagerOf } from "../../../../session";
+import { RecordReminders } from "../../reminders";
 import {
   AffidavitForm,
   AgendaEditor,
@@ -54,12 +57,13 @@ export default async function NoticePage({ params }: Props) {
   const { associationId, noticeId } = await params;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
-  const [notice, notices, bidRequests, packets, checklist] = await Promise.all([
+  const [notice, notices, bidRequests, packets, checklist, reminders] = await Promise.all([
     getNotice(database, associationId, noticeId),
     listNotices(database, associationId),
     listBidRequests(database, associationId),
     listBoardPacketVersions(database, associationId, noticeId, clock.now()),
     getDutyChecklist(database, associationId, noticeId, clock.now()),
+    listReminders(database, associationId, clock.now()),
   ]);
   if (!notice) notFound();
 
@@ -104,6 +108,7 @@ export default async function NoticePage({ params }: Props) {
         {members && `${meetingName(current ?? notice)}: `}
         {meetingWhen(current ?? notice)}
       </p>
+      <RecordReminders reminders={remindersOn(reminders, { kind: "notice", id: noticeId })} timeZone={timeZone} />
       <ul aria-label="Status" className="mt-4 flex flex-wrap gap-3">
         {notice.meetingKind === "emergency" && <Badge>Emergency meeting</Badge>}
         {!published && <Badge>Draft: not on the Public Site</Badge>}
