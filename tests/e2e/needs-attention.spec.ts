@@ -133,7 +133,7 @@ test("No action needed, with a reason, clears a Contract ending", async ({ page 
   await page.goto(address("app", `/associations/${associationId}`));
   const later = page.getByRole("region", { name: "Later (1)" });
   await expect(later).toContainText(title);
-  await later.getByText("No action needed").click();
+  await later.getByText("No action needed", { exact: true }).click();
   const form = later.getByRole("form", { name: /^No action needed: Estero Aquatic Management/ });
   await form.getByRole("button", { name: "Record No action needed" }).click();
   await expect(form.getByRole("alert")).toContainText("Why no action is needed");
