@@ -5,6 +5,7 @@ import { certificateKindLabel, isDirectorCertifications } from "@/lib/associatio
 import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
 import { MAX_UNSORTED_FILES } from "@/server/association-documents/commands";
 import {
+  isClosed,
   listAssociationDocuments,
   type UnsortedFile,
   type WorkspaceDirector,
@@ -16,9 +17,12 @@ import { fiscalYearMonths, fiscalYearOf } from "@/server/associations/fiscal-yea
 import { getAssociationRecord } from "@/server/associations/queries";
 import { localDate } from "@/server/clock/calendar";
 import { peopleServices } from "@/server/people/runtime";
+import { isDocumentsLine } from "@/server/reminders/documents";
+import { listReminders } from "@/server/reminders/queries";
 import { requireManagerOf } from "../../../session";
+import { RecordReminders } from "../reminders";
 import { describeStanding } from "./describe";
-import { AddDirectorForm, ConfirmNoneForm, TickDutyForm, UploadDocumentForm, UploadSeveralForm } from "./forms";
+import { AddDirectorForm, ConfirmNoneForm, DutyNotDoneForm, TickDutyForm, UploadDocumentForm, UploadSeveralForm } from "./forms";
 
 type Props = { params: Promise<{ associationId: string }> };
 
@@ -35,16 +39,18 @@ export const metadata: Metadata = { title: "Association documents" };
  * director (D-093). The retention rules section leads to the app's draft (D-090).
  * Upload several puts files in the Unsorted tray, each sorted from its own page
  * (D-141), and the documents waiting to be published can be published together
- * with one (5)(g) confirmation (D-142).
+ * with one (5)(g) confirmation (D-142). The documents and copy-or-notice
+ * Reminders head the page, each naming its section, document or director (D-134).
  */
 export default async function AssociationDocumentsPage({ params }: Props) {
   const { associationId } = await params;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
   const now = clock.now();
-  const [{ sections, checklist, directors, duties, unsorted, waitingToPublish }, record] = await Promise.all([
+  const [{ sections, checklist, directors, duties, unsorted, waitingToPublish }, record, reminders] = await Promise.all([
     listAssociationDocuments(database, associationId, now),
     getAssociationRecord(database, associationId),
+    listReminders(database, associationId, now),
   ]);
   const timeZone = record?.timeZone ?? "America/New_York";
   const startMonth = record?.fiscalYearStartMonth ?? 1;
@@ -63,6 +69,12 @@ export default async function AssociationDocumentsPage({ params }: Props) {
         every section heading, with &ldquo;Not yet posted&rdquo; when it is empty. Uploading doesn&apos;t publish: each
         document is published on its own, after you check it against the (5)(g) list.
       </p>
+      <RecordReminders
+        associationId={associationId}
+        reminders={reminders.filter((reminder) => isDocumentsLine(reminder.code))}
+        timeZone={timeZone}
+        named
+      />
 
       <section aria-labelledby="checklist-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="checklist-heading" className="mb-2 text-2xl font-semibold">
@@ -423,7 +435,7 @@ function DutiesTable({
             </th>
             <td className="py-2 pr-4">
               {duty.description} ({duty.citation}).
-              {!duty.done && (
+              {!isClosed(duty) && (
                 <span className={duty.dueOn < today ? "block font-semibold text-problem" : "block"}>
                   {duty.dueOn < today ? "Overdue: was due" : "Due"} {formatCalendarDate(duty.dueOn)}.
                 </span>
@@ -437,8 +449,18 @@ function DutiesTable({
                     Ticked by {duty.done.recordedByName}, {formatInstant(duty.done.recordedAt, timeZone)}
                   </span>
                 </>
+              ) : duty.notDone ? (
+                <>
+                  Not done: {duty.notDone.reason}
+                  <span className="block text-sm text-muted-foreground">
+                    Closed by {duty.notDone.recordedByName}, {formatInstant(duty.notDone.recordedAt, timeZone)}
+                  </span>
+                </>
               ) : (
-                <TickDutyForm associationId={associationId} documentId={duty.documentId} title={duty.title} today={today} />
+                <>
+                  <TickDutyForm associationId={associationId} documentId={duty.documentId} title={duty.title} today={today} />
+                  {duty.dueOn < today && <DutyNotDoneForm associationId={associationId} documentId={duty.documentId} title={duty.title} />}
+                </>
               )}
             </td>
           </tr>

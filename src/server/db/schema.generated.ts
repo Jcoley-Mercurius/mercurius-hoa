@@ -521,7 +521,8 @@ export interface ContractVersion {
 export interface CopyOrNoticeDone {
   associationId: string;
   documentId: string;
-  doneOn: string;
+  doneOn: string | null;
+  notDoneReason: string | null;
   recordedAt: Timestamp;
   recordedById: string;
   recordedByName: string;
@@ -1022,6 +1023,16 @@ export interface PeopleVerification {
   value: string;
 }
 
+export interface PreviousWebsiteRetired {
+  associationId: string;
+  doneOn: string | null;
+  notDoneReason: string | null;
+  recordedAt: Timestamp;
+  recordedById: string;
+  recordedByName: string;
+  siteStatusEventId: string;
+}
+
 export interface Referral {
   approvedOn: string;
   associationId: string;
@@ -1515,6 +1526,7 @@ export interface DB {
   "people.twoFactor": PeopleTwoFactor;
   "people.user": PeopleUser;
   "people.verification": PeopleVerification;
+  previousWebsiteRetired: PreviousWebsiteRetired;
   referral: Referral;
   referralNoFit: ReferralNoFit;
   referralRequest: ReferralRequest;

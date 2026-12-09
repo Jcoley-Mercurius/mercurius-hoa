@@ -15,9 +15,19 @@ import { fiscalYearMonths } from "@/server/associations/fiscal-year";
 import { getAssociationRecord } from "@/server/associations/queries";
 import { localDate } from "@/server/clock/calendar";
 import { peopleServices } from "@/server/people/runtime";
+import { listReminders } from "@/server/reminders/queries";
+import { remindersOn } from "@/server/reminders/reminders";
 import { describeDisposal } from "@/server/retention/disposal-dates";
 import { requireManagerOf } from "../../../../session";
-import { AddAmendmentForm, PublishDocumentForm, RemoveFromOwnerAreaForm, ReplaceDocumentForm, TickDutyForm } from "../forms";
+import { RecordReminders } from "../../reminders";
+import {
+  AddAmendmentForm,
+  DutyNotDoneForm,
+  PublishDocumentForm,
+  RemoveFromOwnerAreaForm,
+  ReplaceDocumentForm,
+  TickDutyForm,
+} from "../forms";
 
 type Props = {
   params: Promise<{ associationId: string; documentId: string }>;
@@ -36,21 +46,24 @@ export const metadata: Metadata = { title: "Association document" };
  * records (D-010, D-087). A budget or financial report shows its fiscal year
  * (D-098); a director certificate, its director (D-093); the retention rules,
  * the Board's adoption (D-090). Each version shows its earliest lawful disposal
- * date, for information only (D-089).
+ * date, for information only (D-089). Its open Reminders head the page: a policy
+ * expiring, or its copy-or-notice duty (D-134).
  */
 export default async function AssociationDocumentPage({ params, searchParams }: Props) {
   const { associationId, documentId } = await params;
   const { added, replaced, sorted } = await searchParams;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
-  const [detail, record] = await Promise.all([
+  const now = clock.now();
+  const [detail, record, reminders] = await Promise.all([
     getAssociationDocumentDetail(database, associationId, documentId),
     getAssociationRecord(database, associationId),
+    listReminders(database, associationId, now),
   ]);
   if (!detail) notFound();
   const { document, base, amendments, director, duty } = detail;
   const timeZone = record?.timeZone ?? "America/New_York";
-  const today = localDate(clock.now(), timeZone);
+  const today = localDate(now, timeZone);
   const section = sectionInfo(document.section);
   const documentLink = (id: string) => `/associations/${associationId}/documents/${id}`;
   const fileLink = (file: WorkspaceDocumentFile) => `/associations/${associationId}/files/${file.id}`;
@@ -65,6 +78,11 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
         </Link>
       </p>
       <h1 className="text-3xl font-semibold">{document.title}</h1>
+      <RecordReminders
+        associationId={associationId}
+        reminders={remindersOn(reminders, { kind: "association_document", id: document.id })}
+        timeZone={timeZone}
+      />
       {added && latestUnpublished && (
         <p role="status" className="mt-4 font-semibold text-success">
           Document uploaded. It isn&apos;t in the Owner Area until you publish it below.
@@ -241,12 +259,18 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
               Done on {formatCalendarDate(duty.done.doneOn)}, ticked by {duty.done.recordedByName}{" "}
               {formatInstant(duty.done.recordedAt, timeZone)}.
             </p>
+          ) : duty.notDone ? (
+            <p className="font-semibold">
+              Not done: {duty.notDone.reason} Closed by {duty.notDone.recordedByName}{" "}
+              {formatInstant(duty.notDone.recordedAt, timeZone)}.
+            </p>
           ) : (
             <>
               <p className={duty.dueOn < today ? "mb-4 font-semibold text-problem" : "mb-4"}>
                 {duty.dueOn < today ? "Overdue: was due" : "Due"} {formatCalendarDate(duty.dueOn)}.
               </p>
               <TickDutyForm associationId={associationId} documentId={document.id} title={document.title} today={today} />
+              {duty.dueOn < today && <DutyNotDoneForm associationId={associationId} documentId={document.id} title={document.title} />}
             </>
           )}
         </section>

@@ -2,9 +2,15 @@
 
 import { useActionState, useState } from "react";
 
-import { CheckboxField, Field, FormProblem, RadioGroupField, SubmitButton } from "@/components/form";
-import { EMPTY, useRoundedAction } from "./rounded-action";
-import { launchSiteAction, takeSiteOfflineAction, tickLaunchContractsAction } from "./site-actions";
+import { CheckboxField, Field, FormProblem, RadioGroupField, SavedStatus, SubmitButton, TextAreaField } from "@/components/form";
+import { EMPTY, typed, useRoundedAction } from "./rounded-action";
+import {
+  launchSiteAction,
+  previousWebsiteNotDoneAction,
+  takeSiteOfflineAction,
+  tickLaunchContractsAction,
+  tickPreviousWebsiteRetiredAction,
+} from "./site-actions";
 
 /**
  * Launches the Public Site and Owner Area with a typed authorising director,
@@ -104,5 +110,50 @@ export function TickLaunchContractsForm({ associationId }: { associationId: stri
       <FormProblem message={state.problem} />
       <SubmitButton className="px-4 py-2 text-base">Tick: the current contracts are entered</SubmitButton>
     </form>
+  );
+}
+
+/** Ticks L2, the previous website retired or redirected, "done on <date>" (D-147). */
+export function PreviousWebsiteRetiredForm({ associationId, today }: { associationId: string; /** YYYY-MM-DD. */ today: string }) {
+  const [state, action] = useRoundedAction(tickPreviousWebsiteRetiredAction.bind(null, associationId));
+  return (
+    <form action={action} aria-label="Tick done: previous website retired or redirected" noValidate className="flex flex-wrap items-end gap-x-4">
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field
+          label="Retired or redirected on"
+          name="doneOn"
+          type="date"
+          className="mb-3 max-w-xs [&_input]:w-48"
+          defaultValue={typed(state, "doneOn", today)}
+          required
+        />
+      </div>
+      <SubmitButton className="mb-3 px-4 py-2 text-base">Tick done</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** Closes an overdue L2 as Not done, with the reason (D-135). Folded away until opened. */
+export function PreviousWebsiteNotDoneForm({ associationId }: { associationId: string }) {
+  const [state, action] = useActionState(previousWebsiteNotDoneAction.bind(null, associationId), EMPTY);
+  return (
+    <details className="mt-2" open={state.problem !== null || undefined}>
+      <summary className="cursor-pointer underline underline-offset-4">Not done</summary>
+      <form action={action} aria-label="Not done: previous website retired or redirected" className="mt-3" noValidate>
+        <FormProblem message={state.problem} />
+        <TextAreaField
+          label="Why it wasn't done"
+          hint="Kept here as the record."
+          name="reason"
+          rows={2}
+          defaultValue={typed(state, "reason", null)}
+          required
+        />
+        <SubmitButton>Close as Not done</SubmitButton>
+        <SavedStatus message={state.saved} />
+      </form>
+    </details>
   );
 }

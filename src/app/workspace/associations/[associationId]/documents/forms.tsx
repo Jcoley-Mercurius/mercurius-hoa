@@ -37,6 +37,7 @@ import {
   beginDocumentUploadAction,
   confirmNoneAction,
   directorLeftAction,
+  dutyNotDoneAction,
   publishBatchAction,
   publishDocumentAction,
   removeDocumentAction,
@@ -569,6 +570,29 @@ export function TickDutyForm({
       <SubmitButton className="mb-3 px-4 py-2 text-base">Tick done</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
+  );
+}
+
+/** Closes an overdue copy-or-notice duty as Not done, with the reason (D-135). Folded away until opened. */
+export function DutyNotDoneForm({ associationId, documentId, title }: { associationId: string; documentId: string; title: string }) {
+  const [state, action] = useActionState(dutyNotDoneAction.bind(null, associationId, documentId), EMPTY);
+  return (
+    <details className="mt-2" open={state.problem !== null || undefined}>
+      <summary className="cursor-pointer underline underline-offset-4">Not done</summary>
+      <form action={action} aria-label={`Not done: ${title}`} className="mt-3" noValidate>
+        <FormProblem message={state.problem} />
+        <TextAreaField
+          label="Why it wasn't done"
+          hint="Kept on the document as the record."
+          name="reason"
+          rows={2}
+          defaultValue={typed(state, "reason", null)}
+          required
+        />
+        <SubmitButton>Close as Not done</SubmitButton>
+        <SavedStatus message={state.saved} />
+      </form>
+    </details>
   );
 }
 

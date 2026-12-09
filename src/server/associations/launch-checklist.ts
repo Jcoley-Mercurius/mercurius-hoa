@@ -1,6 +1,7 @@
 import { listAssociationDocuments, type ChecklistLine } from "@/server/association-documents/queries";
 import { listContracts } from "@/server/contracts/queries";
 import type { Database, Tx } from "@/server/db/database";
+import { previousWebsiteAddress } from "@/server/reminders/documents";
 import { siteStatus, type SiteStatus } from "./site-status";
 
 /**
@@ -108,4 +109,65 @@ export function missingHomepageFields(homepage: {
     !homepage.firmName && "the Management Firm's name",
     !homepage.firmPhone && !homepage.firmEmail && "a Management Firm telephone or e-mail",
   ].filter((field): field is string => Boolean(field));
+}
+
+/** The launch the site is live from: its latest status event, if that is a launch (D-071). Null otherwise. */
+export async function liveLaunch(
+  tx: Tx,
+  associationId: string,
+): Promise<{ id: string; at: Date; previousWebsite: string | null } | null> {
+  const latest = await tx
+    .selectFrom("siteStatusEvent")
+    .select(["id", "change", "occurredAt", "previousWebsite"])
+    .where("associationId", "=", associationId)
+    .orderBy("occurredAt", "desc")
+    .orderBy("sequence", "desc")
+    .limit(1)
+    .executeTakeFirst();
+  return latest?.change === "launched" ? { id: latest.id, at: latest.occurredAt, previousWebsite: latest.previousWebsite } : null;
+}
+
+/** L2, "Retire or redirect the previous website", for the launch the site is live from (D-147). */
+export interface PreviousWebsiteLine {
+  /** The launch's site status event. */
+  launchId: string;
+  launchedAt: Date;
+  /** The previous website's address, as recorded at launch. */
+  address: string;
+  /** Ticked done, or closed as Not done; null while open. */
+  closed:
+    | { outcome: "done"; doneOn: string; recordedAt: Date; recordedByName: string }
+    | { outcome: "not_done"; reason: string; recordedAt: Date; recordedByName: string }
+    | null;
+}
+
+/**
+ * L2 while the site is live from a launch that recorded a previous website's
+ * address. Null before launch, offline, or when that launch recorded none or
+ * left it unanswered (D-181).
+ */
+export async function previousWebsiteLine(tx: Tx, associationId: string): Promise<PreviousWebsiteLine | null> {
+  const launch = await liveLaunch(tx, associationId);
+  const address = previousWebsiteAddress(launch?.previousWebsite ?? null);
+  if (!launch || !address) return null;
+  const record = await tx
+    .selectFrom("previousWebsiteRetired")
+    .select(["doneOn", "notDoneReason", "recordedAt", "recordedByName"])
+    .where("siteStatusEventId", "=", launch.id)
+    .executeTakeFirst();
+  return {
+    launchId: launch.id,
+    launchedAt: launch.at,
+    address,
+    closed: !record
+      ? null
+      : record.doneOn !== null
+        ? { outcome: "done", doneOn: record.doneOn, recordedAt: record.recordedAt, recordedByName: record.recordedByName }
+        : { outcome: "not_done", reason: record.notDoneReason!, recordedAt: record.recordedAt, recordedByName: record.recordedByName },
+  };
+}
+
+/** L2 as the Public Site's page shows it, read in its own transaction. */
+export async function getPreviousWebsiteLine(database: Database, associationId: string): Promise<PreviousWebsiteLine | null> {
+  return database.inAssociation(associationId, (tx) => previousWebsiteLine(tx, associationId));
 }
