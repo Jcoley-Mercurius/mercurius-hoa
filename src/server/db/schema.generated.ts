@@ -635,6 +635,91 @@ export interface ManagerRole {
   personId: string;
 }
 
+export interface MercuriusAuditLog {
+  actorId: string;
+  actorName: string;
+  command: string;
+  detail: Generated<Json>;
+  id: Generated<Int8>;
+  occurredAt: Timestamp;
+}
+
+export interface MercuriusCurrentVendor {
+  businessName: string | null;
+  contactName: string | null;
+  createdAt: Timestamp | null;
+  demo: boolean | null;
+  detailsRecordedAt: Timestamp | null;
+  email: string | null;
+  id: string | null;
+  marketplaceId: string | null;
+  phone: string | null;
+  services: string | null;
+  website: string | null;
+}
+
+export interface MercuriusReferralTerms {
+  demo: boolean;
+  documentFileId: string;
+  effectiveOn: string;
+  id: string;
+  label: string;
+  publishedAt: Timestamp;
+  rateBasisPoints: number;
+  staffId: string;
+  staffName: string;
+}
+
+export interface MercuriusReferralTermsAcceptance {
+  acceptedOn: string;
+  correctionReason: string | null;
+  correctsId: string | null;
+  demo: boolean;
+  fileId: string;
+  id: string;
+  method: string;
+  recordedAt: Timestamp;
+  signerName: string;
+  signerTitle: string;
+  staffId: string;
+  staffName: string;
+  termsId: string;
+  vendorId: string;
+}
+
+export interface MercuriusStoredFile {
+  contentType: string;
+  fileName: string | null;
+  id: string;
+  sha256: string;
+  sizeBytes: Int8;
+  storageKey: string;
+  storedAt: Timestamp;
+}
+
+export interface MercuriusVendor {
+  createdAt: Timestamp;
+  createdById: string;
+  createdByName: string;
+  demo: boolean;
+  id: string;
+  marketplaceId: string;
+}
+
+export interface MercuriusVendorDetails {
+  businessName: string;
+  contactName: string;
+  email: string;
+  id: Generated<Int8>;
+  phone: string;
+  recordedAt: Timestamp;
+  services: string;
+  staffId: string;
+  staffName: string;
+  vendorId: string;
+  website: string | null;
+}
+
 export interface Notice {
   adjournedFromNoticeId: string | null;
   announcedBeforeAdjournment: Generated<boolean>;
@@ -1236,6 +1321,13 @@ export interface DB {
   managerInvitation: ManagerInvitation;
   managerRemoval: ManagerRemoval;
   managerRole: ManagerRole;
+  "mercurius.auditLog": MercuriusAuditLog;
+  "mercurius.currentVendor": MercuriusCurrentVendor;
+  "mercurius.referralTerms": MercuriusReferralTerms;
+  "mercurius.referralTermsAcceptance": MercuriusReferralTermsAcceptance;
+  "mercurius.storedFile": MercuriusStoredFile;
+  "mercurius.vendor": MercuriusVendor;
+  "mercurius.vendorDetails": MercuriusVendorDetails;
   notice: Notice;
   noticeAffidavit: NoticeAffidavit;
   noticeDutyRecord: NoticeDutyRecord;
