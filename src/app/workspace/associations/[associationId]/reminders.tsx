@@ -96,15 +96,21 @@ export function NeedsAttention({
   );
 }
 
-/** The Reminders open on one record, shown on the record itself (D-134), with No action needed where it applies. */
+/**
+ * The Reminders open on one record, shown on the record itself (D-134), with No
+ * action needed where it applies. A page covering several records, such as
+ * Association documents, names and links each line's record.
+ */
 export function RecordReminders({
   associationId,
   reminders,
   timeZone,
+  named = false,
 }: {
   associationId: string;
   reminders: readonly Reminder[];
   timeZone: string;
+  named?: boolean;
 }) {
   if (reminders.length === 0) return null;
   return (
@@ -115,13 +121,26 @@ export function RecordReminders({
       <ul className="space-y-2">
         {reminders.map((reminder) => (
           <li key={reminder.key}>
+            {named && (
+              <>
+                <Link href={reminder.href} prefetch={false}>
+                  {reminder.record.name}
+                </Link>
+                :{" "}
+              </>
+            )}
             {reminder.title}.{" "}
             <span className={reminder.group === "overdue" ? "font-semibold text-problem" : undefined}>
               {describeDue(reminder.due, timeZone)}
               {reminder.group === "overdue" ? " (overdue)" : ""}.
             </span>
             {reminder.noActionNeeded && (
-              <NoActionNeededForm associationId={associationId} reminderKey={reminder.key} title={reminder.title} from="record" />
+              <NoActionNeededForm
+                associationId={associationId}
+                reminderKey={reminder.key}
+                title={named ? `${reminder.record.name}: ${reminder.title}` : reminder.title}
+                from="record"
+              />
             )}
           </li>
         ))}

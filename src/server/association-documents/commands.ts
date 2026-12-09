@@ -26,6 +26,7 @@ import { writePdf } from "@/server/files/pdf-writer";
 import { isNeverPublished, neverPublishedRefusal, type NeverPublishedRecord } from "@/server/owner-area/never-published";
 import { adoptionLine, RETENTION_RULES_TITLE, rulesParagraphs } from "@/server/retention/draft";
 import { flaggedContractsShown } from "@/server/contracts/queries";
+import { copyOrNoticeDuty, type CopyOrNoticeKind } from "./copy-or-notice";
 import { associationCalendar, postedDocumentCounts, postedDocuments } from "./queries";
 import { certificateDueOn } from "./section-status";
 
@@ -948,36 +949,8 @@ export const tickCopyOrNotice = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx, now, actor, associationId }, input) {
-    const document = /^[0-9a-f-]{36}$/.test(input.documentId)
-      ? await tx
-          .selectFrom("associationDocument")
-          .innerJoin("associationDocumentVersion", "associationDocumentVersion.documentId", "associationDocument.id")
-          .leftJoin("copyOrNoticeDone", "copyOrNoticeDone.documentId", "associationDocument.id")
-          .select([
-            "associationDocument.section",
-            "associationDocument.amendsDocumentId",
-            "associationDocument.proposed",
-            "associationDocumentVersion.title",
-            "copyOrNoticeDone.doneOn",
-          ])
-          .where("associationDocument.id", "=", input.documentId)
-          .orderBy("associationDocumentVersion.version", "desc")
-          .limit(1)
-          .executeTakeFirst()
-      : undefined;
-    if (!document) throw new CommandRefused(this.name, "There is no such document.");
-    const hasDuty =
-      document.amendsDocumentId !== null ||
-      (document.section === "budgets" && !document.proposed) ||
-      document.section === "financial_reports";
-    if (!hasDuty) {
-      throw new CommandRefused(this.name, "Only an amendment, an adopted budget or a financial report has a copy-or-notice duty.");
-    }
-    if (document.doneOn) {
-      throw new CommandRefused(this.name, `“${document.title}” is already ticked done on ${formatCalendarDate(document.doneOn)}.`);
-    }
+    const { document, today } = await openDuty(this.name, tx, associationId, input.documentId, now);
     if (!isCalendarDate(input.doneOn)) throw new CommandRefused(this.name, "Enter the date the copies or notice went to members.");
-    const { today } = await associationCalendar(tx, associationId, now);
     if (input.doneOn > today) throw new CommandRefused(this.name, "The date the copies or notice went to members can't be after today.");
 
     await tx
@@ -997,6 +970,96 @@ export const tickCopyOrNotice = defineCommand<
     };
   },
 });
+
+/**
+ * Closes a copy-or-notice duty as Not done, with the reason, once its due date
+ * has passed (D-135, C1–C3). Before then it can only be ticked. It stays on the
+ * document as the record.
+ */
+export const markCopyOrNoticeNotDone = defineCommand<{ associationId: string; documentId: string; reason: string }, void>({
+  name: "copy_or_notice.not_done",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId }, input) {
+    const { document, dueOn, today } = await openDuty(this.name, tx, associationId, input.documentId, now);
+    if (dueOn >= today) {
+      throw new CommandRefused(
+        this.name,
+        `“${document.title}” isn't due until ${formatCalendarDate(dueOn)}. Before then it can only be ticked.`,
+      );
+    }
+    const reason = requiredText(this.name, "Why it wasn't done", input.reason);
+    await tx
+      .insertInto("copyOrNoticeDone")
+      .values({
+        documentId: input.documentId,
+        associationId,
+        notDoneReason: reason,
+        recordedAt: now,
+        recordedById: actor.id,
+        recordedByName: actor.name,
+      })
+      .execute();
+    return {
+      output: undefined,
+      audit: { documentId: input.documentId, title: document.title, section: document.section, reason },
+    };
+  },
+});
+
+/**
+ * A document's copy-or-notice duty, refused unless it has one still open: an
+ * amendment, an adopted budget or a financial report, neither ticked nor closed
+ * as Not done (D-097).
+ */
+async function openDuty(command: string, tx: Tx, associationId: string, documentId: string, now: Date) {
+  const document = isId(documentId)
+    ? await tx
+        .selectFrom("associationDocument")
+        .innerJoin("associationDocumentVersion", "associationDocumentVersion.documentId", "associationDocument.id")
+        .leftJoin("copyOrNoticeDone", "copyOrNoticeDone.documentId", "associationDocument.id")
+        .select([
+          "associationDocument.section",
+          "associationDocument.amendsDocumentId",
+          "associationDocument.proposed",
+          "associationDocument.fiscalYear",
+          "associationDocument.createdAt",
+          "associationDocumentVersion.title",
+          "associationDocumentVersion.documentDate",
+          "copyOrNoticeDone.doneOn",
+          "copyOrNoticeDone.recordedAt as closedAt",
+        ])
+        .where("associationDocument.id", "=", documentId)
+        .orderBy("associationDocumentVersion.version", "desc")
+        .limit(1)
+        .executeTakeFirst()
+    : undefined;
+  if (!document) throw new CommandRefused(command, "There is no such document.");
+  const kind: CopyOrNoticeKind | null =
+    document.amendsDocumentId !== null
+      ? "amendment"
+      : document.section === "budgets" && !document.proposed
+        ? "budget"
+        : document.section === "financial_reports"
+          ? "financial_report"
+          : null;
+  if (!kind) {
+    throw new CommandRefused(command, "Only an amendment, an adopted budget or a financial report has a copy-or-notice duty.");
+  }
+  if (document.doneOn) {
+    throw new CommandRefused(command, `“${document.title}” is already ticked done on ${formatCalendarDate(document.doneOn)}.`);
+  }
+  if (document.closedAt) throw new CommandRefused(command, `“${document.title}” is already closed as Not done.`);
+  const { today, timeZone, calendar } = await associationCalendar(tx, associationId, now);
+  const { dueOn } = copyOrNoticeDuty({
+    kind,
+    documentDate: document.documentDate,
+    fiscalYear: document.fiscalYear,
+    addedOn: localDate(document.createdAt, timeZone),
+    fiscalYearStartMonth: calendar.fiscalYearStartMonth,
+  });
+  return { document, dueOn, today };
+}
 
 /** The most a saved draft of the retention rules may hold, in characters, as the database allows. */
 const MAX_DRAFT_LENGTH = 50_000;

@@ -11,7 +11,10 @@ import { FileRefused } from "@/server/files/file-store";
 import { MAX_PHOTO_BYTES, PHOTO_TYPES } from "@/server/files/file-types";
 import { defaultTimeZone, floridaCounty, type FloridaCounty } from "./florida-counties";
 import { monthName } from "./fiscal-year";
-import { contractsTicked, missingHomepageFields } from "./launch-checklist";
+import { formatCalendarDate } from "@/lib/format";
+import { localDate } from "@/server/clock/calendar";
+import { previousWebsiteDueOn } from "@/server/reminders/documents";
+import { contractsTicked, missingHomepageFields, previousWebsiteLine, type PreviousWebsiteLine } from "./launch-checklist";
 import { siteStatus } from "./site-status";
 
 /**
@@ -473,6 +476,83 @@ export const tickLaunchContracts = defineCommand<{ associationId: string }, void
     return { output: undefined, audit: {} };
   },
 });
+
+/**
+ * Ticks L2, "Retire or redirect the previous website", done on a date (D-147):
+ * for the launch the site is live from, when it recorded the previous website's
+ * address. The app never touches the old site; this records that the Manager did.
+ */
+export const tickPreviousWebsiteRetired = defineCommand<
+  { associationId: string; /** YYYY-MM-DD: when it was retired or redirected. */ doneOn: string },
+  { doneOn: string }
+>({
+  name: "association.previous_website_retired",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId }, input) {
+    const line = await openPreviousWebsiteLine(this.name, tx, associationId);
+    if (!isCalendarDate(input.doneOn)) throw new CommandRefused(this.name, "Enter the date the previous website was retired or redirected.");
+    if (input.doneOn > (await associationToday(tx, associationId, now)).today) {
+      throw new CommandRefused(this.name, "The date the previous website was retired or redirected can't be after today.");
+    }
+    await tx
+      .insertInto("previousWebsiteRetired")
+      .values({
+        siteStatusEventId: line.launchId,
+        associationId,
+        doneOn: input.doneOn,
+        recordedAt: now,
+        recordedById: actor.id,
+        recordedByName: actor.name,
+      })
+      .execute();
+    return { output: { doneOn: input.doneOn }, audit: { address: line.address, doneOn: input.doneOn } };
+  },
+});
+
+/** Closes L2 as Not done, with the reason, once its due date, 7 days after launch, has passed (D-135, D-147). */
+export const markPreviousWebsiteNotDone = defineCommand<{ associationId: string; reason: string }, void>({
+  name: "association.previous_website_not_done",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId }, input) {
+    const line = await openPreviousWebsiteLine(this.name, tx, associationId);
+    const { timeZone, today } = await associationToday(tx, associationId, now);
+    const dueOn = previousWebsiteDueOn(line.launchedAt, timeZone);
+    if (dueOn >= today) {
+      throw new CommandRefused(this.name, `This isn't due until ${formatCalendarDate(dueOn)}. Before then it can only be ticked.`);
+    }
+    const reason = requiredText(this.name, "Why it wasn't done", input.reason);
+    await tx
+      .insertInto("previousWebsiteRetired")
+      .values({
+        siteStatusEventId: line.launchId,
+        associationId,
+        notDoneReason: reason,
+        recordedAt: now,
+        recordedById: actor.id,
+        recordedByName: actor.name,
+      })
+      .execute();
+    return { output: undefined, audit: { address: line.address, reason } };
+  },
+});
+
+/** L2 for the launch the site is live from, refused unless it is open. */
+async function openPreviousWebsiteLine(command: string, tx: Tx, associationId: string): Promise<PreviousWebsiteLine> {
+  const line = await previousWebsiteLine(tx, associationId);
+  if (!line) throw new CommandRefused(command, "The site isn't live from a launch that recorded a previous website's address.");
+  if (line.closed?.outcome === "done") {
+    throw new CommandRefused(command, `${line.closed.recordedByName} already ticked the previous website retired on ${formatCalendarDate(line.closed.doneOn)}.`);
+  }
+  if (line.closed) throw new CommandRefused(command, `${line.closed.recordedByName} already closed it as Not done.`);
+  return line;
+}
+
+async function associationToday(tx: Tx, associationId: string, now: Date): Promise<{ timeZone: string; today: string }> {
+  const { timeZone } = await tx.selectFrom("association").select("timeZone").where("id", "=", associationId).executeTakeFirstOrThrow();
+  return { timeZone, today: localDate(now, timeZone) };
+}
 
 function previousWebsiteValue(command: string, previous: PreviousWebsite | undefined): string | null {
   if (!previous) return null;

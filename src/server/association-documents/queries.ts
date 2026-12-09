@@ -109,6 +109,8 @@ export interface WorkspaceDuty {
   /** YYYY-MM-DD. */
   dueOn: string;
   done: { doneOn: string; recordedAt: Date; recordedByName: string } | null;
+  /** Closed as Not done, with the reason, once its due date had passed (D-135). */
+  notDone: { reason: string; recordedAt: Date; recordedByName: string } | null;
 }
 
 /** A document, with its latest version's fields at the top and every version below. */
@@ -192,7 +194,7 @@ export interface WorkspaceDocuments {
   checklistAtLaunch: ChecklistLine[];
   /** Section i's entries: serving directors first, by name, then those no longer serving. */
   directors: WorkspaceDirector[];
-  /** Copy-or-notice duties (D-097): open ones first by due date, then those done. */
+  /** Copy-or-notice duties (D-097): open ones first by due date, then those done or Not done. */
   duties: WorkspaceDuty[];
 }
 
@@ -374,96 +376,105 @@ export async function listAssociationDocuments(
   associationId: string,
   now: Date,
 ): Promise<WorkspaceDocuments> {
-  return database.inAssociation(associationId, async (tx) => {
-    const association = await associationCalendar(tx, associationId, now);
-    const { today, calendar } = association;
-    const documents = await workspaceDocuments(tx, association);
-    const posted = await postedDocuments(tx);
-    const none = await standingNoneConfirmations(tx);
-    const directors = await directorEntries(tx, documents);
-    const servingDirectors = directors.filter((director) => director.departure === null);
-    const flagged = new Map<UploadSection, ContractAsItStands[]>();
-    for (const section of ["director_officer_contracts", "conflict_documents"] as const) {
-      flagged.set(section, await flaggedContractsShown(tx, section, today));
-    }
+  return database.inAssociation(associationId, (tx) => associationDocumentsIn(tx, associationId, now));
+}
 
-    // What counts for a section: what owners see now or, before launch, what
-    // will be there once it is published too.
-    const statusOf = (section: ChecklistSection, counted: readonly CountedDocument[] = posted) => {
-      const inSection = counted.filter((document) => document.section === section);
-      // A base governing document is what counts for a–c, and an adopted budget for f (D-094).
-      const counting = inSection.filter(
-        (document) =>
-          (!takesAmendments(section) || document.amendsDocumentId === null) && !document.proposed,
-      );
-      return sectionStatus(
-        section,
-        {
-          postedCount: counting.length,
-          noneAsOf: none.get(section) ?? null,
-          policies: hasExpiry(section)
-            ? inSection.map((document) => ({ title: document.title, expiresOn: document.expiresOn! }))
-            : undefined,
-          fiscalYears: hasFiscalYear(section)
-            ? { posted: counting.map((document) => document.fiscalYear!), calendar }
-            : undefined,
-          directors: isDirectorCertifications(section)
-            ? servingDirectors.map((director) => ({
-                name: director.directorName,
-                tookOfficeOn: director.tookOfficeOn,
-                certifiedOn: latestDate(
-                  inSection.filter(
-                    (document) => document.directorEntryId === director.id && document.certificateKind === "education",
-                  ),
-                ),
-              }))
-            : undefined,
-          flaggedContracts: flagged.get(section)?.map((contract) => ({
-            party: contract.party,
-            subject: contract.subject,
-            startsOn: contract.startsOn,
-            published: contract.publication !== null,
-          })),
-        },
-        today,
-      );
-    };
-    const sections = SECTIONS.filter((info): info is SectionInfo & { section: UploadSection } => !info.generated).map(
-      (info) => ({
-        info,
-        documents: withAmendmentsUnderBase(documents.filter((document) => document.section === info.section)),
-        status: info.required ? statusOf(info.section as ChecklistSection) : null,
-        flaggedContracts: flagged.get(info.section) ?? [],
-      }),
-    );
-    const checklist = CHECKLIST_SECTIONS.map((section) => ({
-      section,
-      heading: SECTIONS.find((info) => info.section === section)!.heading,
-      status: statusOf(section),
-    }));
-    // Nothing can be Published before launch, so the launch checklist counts an
-    // uploaded document waiting to be Published as there (D-071, D-094).
-    const serving = new Set(servingDirectors.map((director) => director.id));
-    const waiting = documents.filter(
+/** Association documents as the Workspace sees them, read in the caller's transaction. */
+export async function associationDocumentsIn(tx: Tx, associationId: string, now: Date): Promise<WorkspaceDocuments> {
+  const association = await associationCalendar(tx, associationId, now);
+  const { today, calendar } = association;
+  const documents = await workspaceDocuments(tx, association);
+  const posted = await postedDocuments(tx);
+  const none = await standingNoneConfirmations(tx);
+  const directors = await directorEntries(tx, documents);
+  const servingDirectors = directors.filter((director) => director.departure === null);
+  const flagged = new Map<UploadSection, ContractAsItStands[]>();
+  for (const section of ["director_officer_contracts", "conflict_documents"] as const) {
+    flagged.set(section, await flaggedContractsShown(tx, section, today));
+  }
+
+  // What counts for a section: what owners see now or, before launch, what
+  // will be there once it is published too.
+  const statusOf = (section: ChecklistSection, counted: readonly CountedDocument[] = posted) => {
+    const inSection = counted.filter((document) => document.section === section);
+    // A base governing document is what counts for a–c, and an adopted budget for f (D-094).
+    const counting = inSection.filter(
       (document) =>
-        document.ownerArea.kind === "not_published" &&
-        (document.directorEntryId === null || serving.has(document.directorEntryId)),
+        (!takesAmendments(section) || document.amendsDocumentId === null) && !document.proposed,
     );
-    const checklistAtLaunch = CHECKLIST_SECTIONS.map((section) => ({
+    return sectionStatus(
       section,
-      heading: SECTIONS.find((info) => info.section === section)!.heading,
-      status: statusOf(section, [...posted, ...waiting]),
-    }));
-    const duties = (await copyOrNoticeDuties(tx, documents, calendar)).toSorted(
-      (a, b) => Number(a.done !== null) - Number(b.done !== null) || a.dueOn.localeCompare(b.dueOn) || a.title.localeCompare(b.title),
+      {
+        postedCount: counting.length,
+        noneAsOf: none.get(section) ?? null,
+        policies: hasExpiry(section)
+          ? inSection.map((document) => ({ title: document.title, expiresOn: document.expiresOn! }))
+          : undefined,
+        fiscalYears: hasFiscalYear(section)
+          ? { posted: counting.map((document) => document.fiscalYear!), calendar }
+          : undefined,
+        directors: isDirectorCertifications(section)
+          ? servingDirectors.map((director) => ({
+              name: director.directorName,
+              tookOfficeOn: director.tookOfficeOn,
+              certifiedOn: latestDate(
+                inSection.filter(
+                  (document) => document.directorEntryId === director.id && document.certificateKind === "education",
+                ),
+              ),
+            }))
+          : undefined,
+        flaggedContracts: flagged.get(section)?.map((contract) => ({
+          party: contract.party,
+          subject: contract.subject,
+          startsOn: contract.startsOn,
+          published: contract.publication !== null,
+        })),
+      },
+      today,
     );
-    const waitingToPublish = sections.flatMap(({ info, documents: inSection }) =>
-      (isDirectorCertifications(info.section) ? servingDirectors.flatMap((director) => director.certificates) : inSection).filter(
-        (document) => document.publication === null,
-      ),
-    );
-    return { unsorted: await unsortedFiles(tx), waitingToPublish, sections, checklist, checklistAtLaunch, directors, duties };
-  });
+  };
+  const sections = SECTIONS.filter((info): info is SectionInfo & { section: UploadSection } => !info.generated).map(
+    (info) => ({
+      info,
+      documents: withAmendmentsUnderBase(documents.filter((document) => document.section === info.section)),
+      status: info.required ? statusOf(info.section as ChecklistSection) : null,
+      flaggedContracts: flagged.get(info.section) ?? [],
+    }),
+  );
+  const checklist = CHECKLIST_SECTIONS.map((section) => ({
+    section,
+    heading: SECTIONS.find((info) => info.section === section)!.heading,
+    status: statusOf(section),
+  }));
+  // Nothing can be Published before launch, so the launch checklist counts an
+  // uploaded document waiting to be Published as there (D-071, D-094).
+  const serving = new Set(servingDirectors.map((director) => director.id));
+  const waiting = documents.filter(
+    (document) =>
+      document.ownerArea.kind === "not_published" &&
+      (document.directorEntryId === null || serving.has(document.directorEntryId)),
+  );
+  const checklistAtLaunch = CHECKLIST_SECTIONS.map((section) => ({
+    section,
+    heading: SECTIONS.find((info) => info.section === section)!.heading,
+    status: statusOf(section, [...posted, ...waiting]),
+  }));
+  const duties = (await copyOrNoticeDuties(tx, documents, calendar)).toSorted(
+    (a, b) =>
+      Number(isClosed(a)) - Number(isClosed(b)) || a.dueOn.localeCompare(b.dueOn) || a.title.localeCompare(b.title),
+  );
+  const waitingToPublish = sections.flatMap(({ info, documents: inSection }) =>
+    (isDirectorCertifications(info.section) ? servingDirectors.flatMap((director) => director.certificates) : inSection).filter(
+      (document) => document.publication === null,
+    ),
+  );
+  return { unsorted: await unsortedFiles(tx), waitingToPublish, sections, checklist, checklistAtLaunch, directors, duties };
+}
+
+/** A copy-or-notice duty is closed once ticked done or closed as Not done (D-135). */
+export function isClosed(duty: Pick<WorkspaceDuty, "done" | "notDone">): boolean {
+  return duty.done !== null || duty.notDone !== null;
 }
 
 export interface WorkspaceDocumentDetail {
@@ -680,18 +691,18 @@ async function copyOrNoticeDuties(
     return kind ? [{ document, kind }] : [];
   });
   if (withDuty.length === 0) return [];
-  const done = new Map(
+  const closed = new Map(
     (
       await tx
         .selectFrom("copyOrNoticeDone")
-        .select(["documentId", "doneOn", "recordedAt", "recordedByName"])
+        .select(["documentId", "doneOn", "notDoneReason", "recordedAt", "recordedByName"])
         .where(
           "documentId",
           "in",
           withDuty.map(({ document }) => document.id),
         )
         .execute()
-    ).map((row) => [row.documentId, { doneOn: row.doneOn, recordedAt: row.recordedAt, recordedByName: row.recordedByName }]),
+    ).map((row) => [row.documentId, row]),
   );
   return withDuty.map(({ document, kind }) => {
     const duty = copyOrNoticeDuty({
@@ -707,9 +718,20 @@ async function copyOrNoticeDuties(
       section: document.section,
       kind,
       ...duty,
-      done: done.get(document.id) ?? null,
+      ...closedAs(closed.get(document.id)),
     };
   });
+}
+
+/** How a duty's line was closed, from its row: ticked done, Not done, or neither yet. */
+function closedAs(
+  row: { doneOn: string | null; notDoneReason: string | null; recordedAt: Date; recordedByName: string } | undefined,
+): Pick<WorkspaceDuty, "done" | "notDone"> {
+  if (!row) return { done: null, notDone: null };
+  const { recordedAt, recordedByName } = row;
+  return row.doneOn !== null
+    ? { done: { doneOn: row.doneOn, recordedAt, recordedByName }, notDone: null }
+    : { done: null, notDone: { reason: row.notDoneReason!, recordedAt, recordedByName } };
 }
 
 /** Base documents in date order, each followed by its own amendments in date order (D-087). */

@@ -12,6 +12,7 @@ import {
   addDirectorCertificate,
   addDirectorEntry,
   confirmNoneAsOf,
+  markCopyOrNoticeNotDone,
   publishBatchToOwnerArea,
   publishToOwnerArea,
   recordDirectorLeft,
@@ -246,6 +247,23 @@ export async function tickDutyAction(
   if (refused) return refused;
   refresh();
   return { problem: null, saved: `Ticked: done on ${formatCalendarDate(doneOn)}.` };
+}
+
+/** Closes an overdue copy-or-notice duty as Not done, with the reason (D-135). */
+export async function dutyNotDoneAction(
+  associationId: string,
+  documentId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () => peopleServices().run(markCopyOrNoticeNotDone, actor, { associationId, documentId, reason: text(form, "reason") }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Closed as Not done." };
 }
 
 /** Saves the Manager's edit of the retention rules draft (D-090). */

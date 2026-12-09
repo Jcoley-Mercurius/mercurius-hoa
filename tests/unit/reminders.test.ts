@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { addDays, localInstant } from "@/server/clock/calendar";
 import type { AgendaFlags } from "@/server/notices/deadline";
+import type { SnapshotDocuments } from "@/server/reminders/documents";
 import {
   CATALOGUE,
   groupOf,
@@ -26,7 +27,8 @@ import {
  * Roster count (when it appears, when it is due, its group and what clears it),
  * and the rules for what clears a Reminder: its condition, opening its record
  * after an event, No action needed on judgement calls only, and Not done on
- * overdue checklist lines only.
+ * overdue checklist lines only. The documents, copy-or-notice and launch lines
+ * have their own tests, in reminders-documents.test.ts.
  */
 
 const EASTERN = "America/New_York";
@@ -46,8 +48,28 @@ function snapshot(parts: Partial<ReminderSnapshot> = {}): ReminderSnapshot {
     contracts: [],
     accessRequests: [],
     parcelCounts: { declared: null, onRoster: null },
+    documents: documents(),
     actions: [],
     lastActed: new Map(),
+    ...parts,
+  };
+}
+
+/** Association documents with nothing to remind about, before launch unless a test says otherwise. */
+function documents(parts: Partial<SnapshotDocuments> = {}): SnapshotDocuments {
+  return {
+    launch: null,
+    calendar: { fiscalYearStartMonth: 1, financialReportBylawsDate: null },
+    sections: [],
+    budgetYears: [],
+    reportYears: [],
+    policies: [],
+    directors: [],
+    noneConfirmed: [],
+    flaggedContracts: [],
+    unsortedCount: 0,
+    openDuties: [],
+    contractsTicked: false,
     ...parts,
   };
 }
@@ -618,8 +640,8 @@ describe("No action needed: judgement calls only (D-135)", () => {
     expect(openReminders(snapshot({ actions: [answer(day(-6), "X9:bid-1")] }), R, [judgementCall])).toHaveLength(1);
   });
 
-  it("is allowed on N5, N6, B5 and X2 only: never on a statutory deadline or a missing document", () => {
-    expect(CATALOGUE.filter((line) => line.noActionNeeded).map((line) => line.code)).toEqual(["N5", "N6", "B5", "X2"]);
+  it("is allowed on N5, N6, B5, X2 and L2 only: never on a statutory deadline or a missing document", () => {
+    expect(CATALOGUE.filter((line) => line.noActionNeeded).map((line) => line.code)).toEqual(["N5", "N6", "B5", "X2", "L2"]);
   });
 
   it("never clears a line that doesn't allow it", () => {
@@ -668,6 +690,21 @@ describe("the Needs attention list", () => {
     contracts: [contract({ id: "gulfline", endsOn: "2027-01-15", rebidOpen: true }), contract()],
     accessRequests: [accessRequest({ id: "tenant" }), accessRequest({ id: "owner", name: "Owner", receivedOn: "2026-11-15" })],
     parcelCounts: { declared: 120, onRoster: 120 },
+    // Launched at R−90 with no previous website, every section posted: the
+    // insurance expiring R+20, Tasha Brooks's certificate pending to R+50, and one
+    // file left unsorted (D-153, D-154).
+    documents: documents({
+      launch: { id: "launch", at: day(-90), previousWebsite: "none", previousWebsiteClosed: false },
+      budgetYears: [2024, 2025, 2026],
+      reportYears: [2024, 2025],
+      policies: [{ documentId: "liability", title: "General liability policy", expiresOn: "2026-12-06" }],
+      directors: [
+        { id: "keane", name: "Marjorie Keane", tookOfficeOn: "2024-02-20", educationOn: "2024-03-31", lastCertificateOn: "2026-04-30" },
+        { id: "brooks", name: "Tasha Brooks", tookOfficeOn: "2026-10-07", educationOn: null, lastCertificateOn: null },
+      ],
+      unsortedCount: 1,
+      contractsTicked: true,
+    }),
     lastActed: new Map([["bid_request:bid-1", { name: "Dana Whitfield", at: day(-3) }]]),
   });
 
@@ -678,7 +715,10 @@ describe("the Needs attention list", () => {
       ["A1", "due_soon"],
       ["N1", "due_soon"],
       ["B5", "later"],
+      ["S5", "later"],
+      ["S6", "later"],
       ["B3", "later"],
+      ["S11", "later"],
     ]);
   });
 

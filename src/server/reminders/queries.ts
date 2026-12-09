@@ -1,6 +1,16 @@
 import { sql } from "kysely";
 
+import {
+  associationCalendar,
+  associationDocumentsIn,
+  isClosed,
+  standingNoneConfirmations,
+  type WorkspaceDocument,
+} from "@/server/association-documents/queries";
+import { CHECKLIST_SECTIONS, type ChecklistSection } from "@/server/association-documents/section-status";
+import { contractsTicked, liveLaunch } from "@/server/associations/launch-checklist";
 import { bidListAwaitsPublish } from "@/server/bid-requests/bid-list";
+import { localInstant } from "@/server/clock/calendar";
 import type { Database, Tx } from "@/server/db/database";
 import { changedParts, publishedVersions, withdrawals, workingContent, type NoticeContent } from "@/server/notices/content";
 import { checklistLines, dutyRecords, dutySettingsOf, firstAffidavits } from "@/server/notices/duty-checklist";
@@ -16,6 +26,7 @@ import {
   type SnapshotContract,
   type SnapshotNotice,
 } from "./reminders";
+import type { SnapshotDocuments } from "./documents";
 
 /**
  * Reads an Association's records into the Reminders module's snapshot (D-131,
@@ -57,12 +68,13 @@ export async function loadSnapshot(tx: Tx, associationId: string, now: Date): Pr
     .where("id", "=", associationId)
     .executeTakeFirstOrThrow();
 
-  const [notices, bidRequests, contracts, accessRequests, onRoster, actions] = await Promise.all([
+  const [notices, bidRequests, contracts, accessRequests, onRoster, documents, actions] = await Promise.all([
     loadNotices(tx, associationId, now),
     loadBidRequests(tx, associationId),
     loadContracts(tx, associationId),
     loadAccessRequests(tx, associationId),
     rosterParcelCount(tx, associationId),
+    loadDocuments(tx, associationId, now, association.timeZone),
     tx
       .selectFrom("reminderAction")
       .select(["kind", "subject", "recordedAt"])
@@ -76,9 +88,31 @@ export async function loadSnapshot(tx: Tx, associationId: string, now: Date): Pr
   const lastActed = new Map<string, LastActed>([
     ...(await lastManagerActions(tx, associationId, "noticeId", "notice", notices.map((n) => n.id))),
     ...(await lastManagerActions(tx, associationId, "bidRequestId", "bid_request", bidRequests.map((b) => b.id))),
-    ...(await lastManagerActions(tx, associationId, "contractId", "contract", contracts.map((c) => c.id))),
+    ...(await lastManagerActions(tx, associationId, "contractId", "contract", [
+      ...contracts.map((c) => c.id),
+      ...documents.flaggedContracts.map((c) => c.id),
+    ])),
     ...(await lastManagerActions(tx, associationId, "accessRequestId", "access_request", accessRequests.map((a) => a.id))),
-    ...(await lastRosterAction(tx, associationId)),
+    ...(await lastManagerActions(tx, associationId, "section", "document_section", CHECKLIST_SECTIONS)),
+    ...(await lastManagerActions(tx, associationId, "documentId", "association_document", [
+      ...documents.policies.map((p) => p.documentId),
+      ...documents.openDuties.map((d) => d.documentId),
+    ])),
+    ...(await lastManagerActions(tx, associationId, "directorEntryId", "director", documents.directors.map((d) => d.id))),
+    ...(await lastManagerCommand(tx, associationId, `roster:${associationId}`, ["roster.%"], ["roster.export"])),
+    ...(await lastManagerCommand(tx, associationId, `unsorted:${associationId}`, [
+      "association_document.upload_unsorted",
+      "association_document.sort_unsorted",
+    ])),
+    ...(await lastManagerCommand(tx, associationId, `contracts:${associationId}`, [
+      "contract.%",
+      "association.tick_launch_contracts",
+    ])),
+    ...(await lastManagerCommand(tx, associationId, `site:${associationId}`, [
+      "association.launch",
+      "association.take_offline",
+      "association.previous_website_%",
+    ])),
   ]);
 
   return {
@@ -94,6 +128,7 @@ export async function loadSnapshot(tx: Tx, associationId: string, now: Date): Pr
     contracts,
     accessRequests,
     parcelCounts: { declared: association.declaredParcelCount, onRoster },
+    documents,
     actions,
     lastActed,
   };
@@ -370,6 +405,114 @@ async function loadAccessRequests(tx: Tx, associationId: string): Promise<Snapsh
   });
 }
 
+/**
+ * Association documents, copy-or-notice duties and launch as the lines in
+ * documents.ts read them (D-139, D-147): the Workspace's own listing of the
+ * documents, the launch the site is live from, and when each flagged Contract
+ * without its document became a gap.
+ */
+async function loadDocuments(tx: Tx, associationId: string, now: Date, timeZone: string): Promise<SnapshotDocuments> {
+  const [listing, { calendar }, launch, ticked, none, flagHistory] = await Promise.all([
+    associationDocumentsIn(tx, associationId, now),
+    associationCalendar(tx, associationId, now),
+    liveLaunch(tx, associationId),
+    contractsTicked(tx, associationId),
+    standingNoneConfirmations(tx),
+    tx
+      .selectFrom("contractVersion")
+      .select(["contractId", "recordedAt", "directorOfficerInterest", "conflictOfInterest"])
+      .where("associationId", "=", associationId)
+      .orderBy("contractId")
+      .orderBy("version", "desc")
+      .execute(),
+  ]);
+  const previousWebsiteClosed = launch
+    ? (await tx
+        .selectFrom("previousWebsiteRetired")
+        .select("siteStatusEventId")
+        .where("siteStatusEventId", "=", launch.id)
+        .executeTakeFirst()) !== undefined
+    : false;
+
+  const inSection = (section: ChecklistSection) => listing.sections.find((line) => line.info.section === section);
+  const shown = (document: WorkspaceDocument) => document.ownerArea.kind === "shown";
+  const shownIn = (section: ChecklistSection) => (inSection(section)?.documents ?? []).filter(shown);
+
+  // A flagged Contract became a gap when it was flagged in an unbroken run of
+  // versions up to the latest, or when it reached the list, whichever is later.
+  const flaggedSince = new Map<string, Date>();
+  for (const [contractId, versions] of Map.groupBy(flagHistory, (version) => version.contractId)) {
+    // Newest first: walk back while the Contract stays flagged.
+    let since: Date | undefined;
+    for (const version of versions) {
+      if (!version.directorOfficerInterest && !version.conflictOfInterest) break;
+      since = version.recordedAt;
+    }
+    if (since) flaggedSince.set(contractId, since);
+  }
+  const flaggedContracts = new Map<string, SnapshotDocuments["flaggedContracts"][number] & { headings: string[] }>();
+  for (const section of ["director_officer_contracts", "conflict_documents"] as const) {
+    const line = inSection(section);
+    for (const contract of line?.flaggedContracts ?? []) {
+      if (contract.publication !== null) continue;
+      const known = flaggedContracts.get(contract.contractId);
+      if (known) {
+        known.headings.push(line!.info.heading);
+        continue;
+      }
+      const onList = localInstant(contract.startsOn, "00:00", timeZone);
+      const since = flaggedSince.get(contract.contractId) ?? onList;
+      flaggedContracts.set(contract.contractId, {
+        id: contract.contractId,
+        party: contract.party,
+        subject: contract.subject,
+        headings: [line!.info.heading],
+        neededSince: since > onList ? since : onList,
+      });
+    }
+  }
+
+  return {
+    launch: launch && { ...launch, previousWebsiteClosed },
+    calendar,
+    sections: listing.checklist,
+    budgetYears: shownIn("budgets")
+      .filter((document) => !document.proposed)
+      .map((document) => document.fiscalYear!),
+    reportYears: shownIn("financial_reports").map((document) => document.fiscalYear!),
+    // The version owners see, which a newer one waiting to be Published doesn't replace.
+    policies: shownIn("insurance").flatMap(({ id, ownerArea, versions }) => {
+      const version = ownerArea.kind === "shown" ? versions.find((candidate) => candidate.version === ownerArea.version) : undefined;
+      return version?.expiresOn ? [{ documentId: id, title: version.title, expiresOn: version.expiresOn }] : [];
+    }),
+    directors: listing.directors
+      .filter((director) => director.departure === null)
+      .map((director) => ({
+        id: director.id,
+        name: director.directorName,
+        tookOfficeOn: director.tookOfficeOn,
+        educationOn: director.standing.kind === "certified" ? director.standing.certifiedOn : null,
+        lastCertificateOn: director.certificates.reduce<string | null>(
+          (latest, { documentDate }) => (latest && latest > documentDate ? latest : documentDate),
+          null,
+        ),
+      })),
+    noneConfirmed: (["director_officer_contracts", "conflict_documents"] as const).flatMap((section) => {
+      const line = inSection(section);
+      const noneAsOf = none.get(section);
+      const nothingPosted =
+        shownIn(section).length === 0 && (line?.flaggedContracts ?? []).every((contract) => contract.publication === null);
+      return line && noneAsOf && nothingPosted ? [{ section, heading: line.info.heading, noneAsOf }] : [];
+    }),
+    flaggedContracts: [...flaggedContracts.values()],
+    unsortedCount: listing.unsorted.length,
+    openDuties: listing.duties
+      .filter((duty) => !isClosed(duty))
+      .map((duty) => ({ documentId: duty.documentId, title: duty.title, kind: duty.kind, dueOn: duty.dueOn })),
+    contractsTicked: ticked !== undefined,
+  };
+}
+
 /** Parcels on the Roster, or null while there is no Roster: none was ever recorded (D-070). */
 async function rosterParcelCount(tx: Tx, associationId: string): Promise<number | null> {
   const roster = await tx
@@ -390,8 +533,8 @@ async function rosterParcelCount(tx: Tx, associationId: string): Promise<number 
 async function lastManagerActions(
   tx: Tx,
   associationId: string,
-  detailKey: "noticeId" | "bidRequestId" | "contractId" | "accessRequestId",
-  kind: "notice" | "bid_request" | "contract" | "access_request",
+  detailKey: "noticeId" | "bidRequestId" | "contractId" | "accessRequestId" | "section" | "documentId" | "directorEntryId",
+  kind: "notice" | "bid_request" | "contract" | "access_request" | "document_section" | "association_document" | "director",
   ids: readonly string[],
 ): Promise<[string, LastActed][]> {
   if (ids.length === 0) return [];
@@ -414,18 +557,25 @@ async function lastManagerActions(
   return [...latest];
 }
 
-/** Who last changed the Roster: the latest Manager entry from a Roster command, an export aside (D-134). */
-async function lastRosterAction(tx: Tx, associationId: string): Promise<[string, LastActed][]> {
-  const row = await tx
+/**
+ * Who last acted on a record kept once per Association, such as the Roster: the
+ * latest Manager entry from one of its commands (SQL LIKE patterns), some left
+ * out, such as a Roster export (D-134, D-216).
+ */
+async function lastManagerCommand(
+  tx: Tx,
+  associationId: string,
+  key: string,
+  commands: readonly string[],
+  except: readonly string[] = [],
+): Promise<[string, LastActed][]> {
+  let query = tx
     .selectFrom("auditLog")
     .select(["actorName", "occurredAt"])
     .where("associationId", "=", associationId)
     .where("actorKind", "=", "manager")
-    .where("command", "like", "roster.%")
-    .where("command", "!=", "roster.export")
-    .orderBy("occurredAt", "desc")
-    .orderBy("id", "desc")
-    .limit(1)
-    .executeTakeFirst();
-  return row ? [[`roster:${associationId}`, { name: row.actorName, at: row.occurredAt }]] : [];
+    .where((eb) => eb.or(commands.map((command) => eb("command", "like", command))));
+  for (const command of except) query = query.where("command", "!=", command);
+  const row = await query.orderBy("occurredAt", "desc").orderBy("id", "desc").limit(1).executeTakeFirst();
+  return row ? [[key, { name: row.actorName, at: row.occurredAt }]] : [];
 }

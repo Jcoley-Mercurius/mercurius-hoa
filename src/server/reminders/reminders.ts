@@ -5,6 +5,7 @@ import { addBusinessDays, addDays, localDate, localInstant } from "@/server/cloc
 import type { BidRequestState, MeetingKind, MeetingType, NoticeDuty } from "@/server/db/schema.generated";
 import { deadlineOf, meetingDocumentDeadline, type AgendaFlags, type NoticeSettings } from "@/server/notices/deadline";
 import { mercuriusResponse } from "@/server/referrals/response";
+import { DOCUMENTS_CATALOGUE, type SnapshotDocuments } from "./documents";
 
 /**
  * The Reminders module (pure, no I/O). From a snapshot of an Association's
@@ -17,8 +18,17 @@ import { mercuriusResponse } from "@/server/referrals/response";
  * action, and not a checklist line itself: an unticked line raises one (D-133).
  */
 
-/** The D-139 catalogue lines this module raises: every one but the documents, copy-or-notice and launch lines. */
-export type ReminderCode = "N1" | "N2" | "N3" | "N4" | "N5" | "N6" | "B1" | "B2" | "B3" | "B4" | "B5" | "X1" | "A1" | "X2";
+/**
+ * The D-139 catalogue lines, with S11 and L2 from D-147. The documents,
+ * copy-or-notice and launch lines are in documents.ts.
+ */
+export type ReminderCode =
+  | "N1" | "N2" | "N3" | "N4" | "N5" | "N6"
+  | "B1" | "B2" | "B3" | "B4" | "B5" | "X1"
+  | "A1" | "X2"
+  | "S1" | "S2" | "S3" | "S4" | "S5" | "S6" | "S7" | "S8" | "S9" | "S10" | "S11"
+  | "C1" | "C2" | "C3"
+  | "L1" | "L2";
 
 /**
  * How a Reminder clears (D-135):
@@ -42,8 +52,23 @@ export const DUE_SOON_DAYS = 7;
  */
 export type Due = { kind: "instant"; at: Date } | { kind: "date"; on: string } | null;
 
-/** The kinds of record a Reminder can be about. The Roster is one record per Association, named by its id. */
-export type ReminderRecordKind = "notice" | "bid_request" | "contract" | "access_request" | "roster";
+/**
+ * The kinds of record a Reminder can be about. The Roster, the Unsorted tray,
+ * the Contracts list and the Public Site are one record per Association, named
+ * by its id; a document section is named by its section.
+ */
+export type ReminderRecordKind =
+  | "notice"
+  | "bid_request"
+  | "contract"
+  | "access_request"
+  | "roster"
+  | "document_section"
+  | "association_document"
+  | "director"
+  | "unsorted"
+  | "contracts"
+  | "site";
 
 /** The record a Reminder is about, which its line links to. */
 export interface ReminderRecord {
@@ -162,6 +187,8 @@ export interface ReminderSnapshot {
   accessRequests: readonly SnapshotAccessRequest[];
   /** The declared Parcel count and the Roster's, each null while there is none (D-070). */
   parcelCounts: { declared: number | null; onRoster: number | null };
+  /** Association documents, copy-or-notice duties and launch (documents.ts). */
+  documents: SnapshotDocuments;
   actions: readonly ReminderAction[];
   /** By record key (see recordKey). */
   lastActed: ReadonlyMap<string, LastActed>;
@@ -230,6 +257,18 @@ export function recordHref(associationId: string, record: Pick<ReminderRecord, "
       return `${base}/access-requests/${record.id}`;
     case "roster":
       return `${base}/roster`;
+    case "document_section":
+      return `${base}/documents#section-${record.id}`;
+    case "association_document":
+      return `${base}/documents/${record.id}`;
+    case "director":
+      return `${base}/documents/directors/${record.id}`;
+    case "unsorted":
+      return `${base}/documents#unsorted-heading`;
+    case "contracts":
+      return `${base}/contracts`;
+    case "site":
+      return `${base}/homepage`;
   }
 }
 
@@ -633,8 +672,11 @@ const X2: CatalogueLine = {
   },
 };
 
-/** The catalogue so far, in the order D-139 lists it. */
-export const CATALOGUE: readonly CatalogueLine[] = [N1, N2, N3, N4, N5, N6, B1, B2, B3, B4, B5, X1, A1, X2];
+/** The whole catalogue, in the order D-139 lists it, with S11 and L2 (D-147) among their own. */
+export const CATALOGUE: readonly CatalogueLine[] = [
+  N1, N2, N3, N4, N5, N6, B1, B2, B3, B4, B5, X1, A1, X2,
+  ...DOCUMENTS_CATALOGUE,
+];
 
 /**
  * Every open Reminder at `now`, Overdue first, then Due within 7 days, then

@@ -7,7 +7,10 @@ import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { getDirectorEntry } from "@/server/association-documents/queries";
 import { getAssociationRecord } from "@/server/associations/queries";
 import { peopleServices } from "@/server/people/runtime";
+import { listReminders } from "@/server/reminders/queries";
+import { remindersOn } from "@/server/reminders/reminders";
 import { requireManagerOf } from "../../../../../session";
+import { RecordReminders } from "../../../reminders";
 import { describeStanding } from "../../describe";
 import { AddCertificateForm, DirectorLeftForm } from "../../forms";
 
@@ -24,16 +27,18 @@ export const metadata: Metadata = { title: "Director certification" };
  * certification stands (pending with its 90-day date, or certified with its
  * 4-year renewal date), each certificate added to the entry, Add certificate,
  * and Mark no longer serving. This isn't a Board roster: the authorising
- * director of a Publish is always typed (D-010).
+ * director of a Publish is always typed (D-010). Their open Reminders (S6 to S8)
+ * head the page (D-134).
  */
 export default async function DirectorEntryPage({ params, searchParams }: Props) {
   const { associationId, directorEntryId } = await params;
   const { added } = await searchParams;
   await requireManagerOf(associationId);
-  const { database } = peopleServices();
-  const [director, record] = await Promise.all([
+  const { database, clock } = peopleServices();
+  const [director, record, reminders] = await Promise.all([
     getDirectorEntry(database, associationId, directorEntryId),
     getAssociationRecord(database, associationId),
+    listReminders(database, associationId, clock.now()),
   ]);
   if (!director) notFound();
   const timeZone = record?.timeZone ?? "America/New_York";
@@ -48,6 +53,11 @@ export default async function DirectorEntryPage({ params, searchParams }: Props)
       </p>
       <h1 className="text-3xl font-semibold">{director.directorName}</h1>
       <p className="mt-1 text-lg text-muted-foreground">Director certification (§ 720.303(4)(b)1.i)</p>
+      <RecordReminders
+        associationId={associationId}
+        reminders={remindersOn(reminders, { kind: "director", id: director.id })}
+        timeZone={timeZone}
+      />
       {added && (
         <p role="status" className="mt-4 font-semibold text-success">
           Director added. Add their certificate below when you have it.

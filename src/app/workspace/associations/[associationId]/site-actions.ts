@@ -3,13 +3,22 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 
-import { launchSite, takeSiteOffline, tickLaunchContracts, type PreviousWebsite } from "@/server/associations/commands";
+import { formatCalendarDate } from "@/lib/format";
+import {
+  launchSite,
+  markPreviousWebsiteNotDone,
+  takeSiteOffline,
+  tickLaunchContracts,
+  tickPreviousWebsiteRetired,
+  type PreviousWebsite,
+} from "@/server/associations/commands";
 import { peopleServices } from "@/server/people/runtime";
 import { attempt, managerActor, typedValues, type FormState } from "./act";
 
 /**
- * Launching the Public Site and Owner Area, taking them offline, and ticking
- * the launch checklist's contracts line (D-071, D-099, D-147).
+ * Launching the Public Site and Owner Area, taking them offline, ticking the
+ * launch checklist's contracts line, and recording that the previous website
+ * was retired (D-071, D-099, D-147).
  */
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? "");
@@ -72,4 +81,28 @@ export async function tickLaunchContractsAction(associationId: string): Promise<
   // same page with only a #fragment is a scroll, not a fresh render.
   refresh();
   return { problem: null };
+}
+
+/** Ticks L2: the previous website was retired or redirected on a date (D-147). */
+export async function tickPreviousWebsiteRetiredAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let doneOn = "";
+  const refused = await attempt(async () => {
+    ({ doneOn } = await peopleServices().run(tickPreviousWebsiteRetired, actor, { associationId, doneOn: text(form, "doneOn") }));
+  }, typedValues(form));
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: `Ticked: retired or redirected on ${formatCalendarDate(doneOn)}.` };
+}
+
+/** Closes an overdue L2 as Not done, with the reason (D-135, D-147). */
+export async function previousWebsiteNotDoneAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () => peopleServices().run(markPreviousWebsiteNotDone, actor, { associationId, reason: text(form, "reason") }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Closed as Not done." };
 }

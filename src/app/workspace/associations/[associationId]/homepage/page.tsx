@@ -3,24 +3,43 @@ import { notFound } from "next/navigation";
 
 import Link from "next/link";
 
+import { formatCalendarDate, formatInstant } from "@/lib/format";
+import { getPreviousWebsiteLine } from "@/server/associations/launch-checklist";
 import { getAssociationRecord, getDeparture } from "@/server/associations/queries";
+import { localDate } from "@/server/clock/calendar";
 import { siteOrigin } from "@/server/env";
 import { peopleServices } from "@/server/people/runtime";
+import { previousWebsiteDueOn } from "@/server/reminders/documents";
+import { listReminders } from "@/server/reminders/queries";
+import { remindersOn } from "@/server/reminders/reminders";
 import { requireManagerOf } from "../../../session";
 import { HomepageForm, PhotoForm } from "../record-forms";
-import { TakeSiteOfflineForm } from "../site-forms";
+import { RecordReminders } from "../reminders";
+import { PreviousWebsiteNotDoneForm, PreviousWebsiteRetiredForm, TakeSiteOfflineForm } from "../site-forms";
 
 type Props = { params: Promise<{ associationId: string }> };
 
 export const metadata: Metadata = { title: "Homepage" };
 
-/** The homepage's fixed fields (D-066). Saved changes show on the Public Site at once. */
+/**
+ * The homepage's fixed fields (D-066). Saved changes show on the Public Site at
+ * once. While the site is live from a launch that recorded a previous website,
+ * its line, "Retire or redirect the previous website" (L2), is here to tick
+ * (D-147).
+ */
 export default async function HomepagePage({ params }: Props) {
   const { associationId } = await params;
   await requireManagerOf(associationId);
-  const { database } = peopleServices();
-  const [record, departure] = await Promise.all([getAssociationRecord(database, associationId), getDeparture(database, associationId)]);
+  const { database, clock } = peopleServices();
+  const now = clock.now();
+  const [record, departure, previousWebsite, reminders] = await Promise.all([
+    getAssociationRecord(database, associationId),
+    getDeparture(database, associationId),
+    getPreviousWebsiteLine(database, associationId),
+    listReminders(database, associationId, now),
+  ]);
   if (!record) notFound();
+  const today = localDate(now, record.timeZone);
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
@@ -50,6 +69,41 @@ export default async function HomepagePage({ params }: Props) {
           </>
         )}
       </p>
+      <RecordReminders
+        associationId={associationId}
+        reminders={remindersOn(reminders, { kind: "site", id: associationId })}
+        timeZone={record.timeZone}
+      />
+
+      {previousWebsite && !departure && (
+        <section aria-labelledby="previous-website-heading" className="mt-12 border-t border-border pt-8">
+          <h2 id="previous-website-heading" className="mb-2 text-2xl font-semibold">
+            Previous website
+          </h2>
+          <p className="mb-4 max-w-prose">
+            {previousWebsite.address} was recorded at launch. Retire it or redirect it here: the app never touches it, so
+            tick it done once it is.
+          </p>
+          {previousWebsite.closed?.outcome === "done" ? (
+            <p className="font-semibold">
+              Retired or redirected on {formatCalendarDate(previousWebsite.closed.doneOn)}, ticked by{" "}
+              {previousWebsite.closed.recordedByName} {formatInstant(previousWebsite.closed.recordedAt, record.timeZone)}.
+            </p>
+          ) : previousWebsite.closed ? (
+            <p className="font-semibold">
+              Not done: {previousWebsite.closed.reason} Closed by {previousWebsite.closed.recordedByName}{" "}
+              {formatInstant(previousWebsite.closed.recordedAt, record.timeZone)}.
+            </p>
+          ) : (
+            <>
+              <PreviousWebsiteRetiredForm associationId={associationId} today={today} />
+              {previousWebsiteDueOn(previousWebsite.launchedAt, record.timeZone) < today && (
+                <PreviousWebsiteNotDoneForm associationId={associationId} />
+              )}
+            </>
+          )}
+        </section>
+      )}
 
       <section aria-labelledby="fields-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="fields-heading" className="mb-4 text-2xl font-semibold">
