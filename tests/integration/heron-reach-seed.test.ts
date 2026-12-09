@@ -48,12 +48,16 @@ import {
   MORGAN_REYES_EMAIL,
   PAST_ANNUAL_MEETING_AGENDA,
   PAST_BOARD_MEETING_CORRECTED_PLACE,
+  HERON_REACH_TIME_ZONE,
+  relativeToR,
   seedHeronReach,
 } from "@/seed/heron-reach";
+import { localDate } from "@/server/clock/calendar";
 import { MemoryTransport } from "@/server/mail/transport";
 import { createStaffConsoleDatabase } from "@/server/staff-console/database";
 import { createStaffServices, signInStaff } from "@/server/staff-console/services";
 import { listStaffMembers } from "@/server/staff-console/staff-members";
+import { getVendor, listReferralTerms, listVendors } from "@/server/staff-console/vendors";
 import { PASSWORD, testServices, uniqueEmail, uniqueSubdomain } from "./support";
 
 const database = createDatabase();
@@ -61,6 +65,8 @@ afterAll(() => database.close());
 
 // R pinned: 16 November 2026, 14:00 US Eastern (EST, so 19:00Z).
 const R = new Date("2026-11-16T19:00:00Z");
+/** R shifted by whole days, as a date on the demo's (and Mercurius's) US Eastern calendar. */
+const calendarDayFromR = (days: number) => localDate(relativeToR(R, days), HERON_REACH_TIME_ZONE);
 
 // The seed runs dozens of commands, more as later tickets extend it.
 describe("Heron Reach seed", { timeout: 30_000 }, () => {
@@ -755,6 +761,44 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
         password: PASSWORD,
       });
       expect(outcome.kind).toBe("refused");
+    } finally {
+      await staffDatabase.close();
+    }
+  });
+
+  it("makes the shared demo Vendors and Demonstration terms, left out of the Staff Console's lists (D-152)", async () => {
+    const clock = new FakeClock(R);
+    await seedHeronReach({ database, clock, resetMoment: R, subdomain: uniqueSubdomain("heronreach") });
+    const staffDatabase = createStaffConsoleDatabase();
+    try {
+      const services = createStaffServices({ database: staffDatabase, clock, mailer: new MemoryTransport() });
+      const demo = await staffDatabase.transaction((tx) =>
+        tx
+          .selectFrom("mercurius.currentVendor")
+          .select(["id", "marketplaceId", "businessName"])
+          .where("demo", "=", true)
+          .orderBy("marketplaceId")
+          .execute(),
+      );
+      expect(demo.map(({ marketplaceId, businessName }) => [marketplaceId, businessName])).toEqual([
+        ["DEMO-0001", "Palmetto Edge Landscaping Inc."],
+        ["DEMO-0002", "Sunrise Lawn Pros"],
+      ]);
+
+      // Made once, at the first seed; every later reset shares them.
+      for (const { id } of demo) {
+        const vendor = await getVendor(services, id!);
+        expect(vendor!.acceptances).toHaveLength(1);
+        expect(vendor!.standing).toMatchObject({
+          kind: "accepted",
+          terms: { label: "Demonstration terms", rateBasisPoints: 500, effectiveOn: calendarDayFromR(-210), demo: true },
+          acceptance: { acceptedOn: calendarDayFromR(-200), staffName: "Morgan Reyes" },
+        });
+      }
+
+      const listed = await listVendors(services);
+      expect(listed.filter((vendor) => demo.some((d) => d.id === vendor.id))).toEqual([]);
+      expect((await listReferralTerms(services)).filter((terms) => terms.demo)).toEqual([]);
     } finally {
       await staffDatabase.close();
     }

@@ -28,8 +28,17 @@ import { supabaseObjectStorage, type ObjectStorage } from "./object-storage";
 
 export { MAX_FILE_BYTES } from "./file-types";
 
+/**
+ * Where Mercurius-side files are kept (D-104, D-112): a Referral Terms document or
+ * a signed acceptance belongs to no Association, so it is begun, kept and keyed
+ * under this name in place of an Association's id, and recorded in the mercurius
+ * schema rather than in stored_file.
+ */
+export const MERCURIUS_FILES = "mercurius";
+
 export interface StoredFile {
   id: string;
+  /** The Association it belongs to, or MERCURIUS_FILES for a Mercurius-side file. */
   associationId: string;
   contentType: string;
   sizeBytes: number;
@@ -102,6 +111,8 @@ export interface FileStore {
   keepUnrecorded(request: KeepRequest): Promise<StoredFile & { storageKey: string }>;
   /** Writes a file the app made into records under a new key and records it. */
   keepMade(tx: Tx, file: MadeFile): Promise<StoredFile>;
+  /** As keepMade, but leaves recording the file to the caller, as keepUnrecorded does. */
+  keepMadeUnrecorded(file: MadeFile): Promise<StoredFile & { storageKey: string }>;
   /** A kept file of the transaction's Association, with its bytes, or null. */
   read(tx: Tx, fileId: string): Promise<{ file: StoredFile; bytes: Uint8Array } | null>;
   /**
@@ -161,6 +172,29 @@ export function createFileStore(
     return { ...file, storageKey };
   }
 
+  async function keepMadeUnrecorded({
+    associationId,
+    bytes,
+    type,
+    now,
+    fileName,
+  }: MadeFile): Promise<StoredFile & { storageKey: string }> {
+    if (bytes.length === 0 || bytes.length > MAX_FILE_BYTES) throw new Error(`A made file must hold 1 byte to ${MAX_FILE_BYTES}.`);
+    if (detectFileType(bytes) !== type) throw new Error(`A made file isn't the ${type} it claims to be.`);
+    const file: StoredFile = {
+      id: randomUUID(),
+      associationId,
+      contentType: CONTENT_TYPES[type],
+      sizeBytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      storedAt: now,
+      fileName: keptName(fileName),
+    };
+    const storageKey = `${associationId}/${file.id}`;
+    await storage.write("records", storageKey, bytes, file.contentType);
+    return { ...file, storageKey };
+  }
+
   return {
     async beginUpload(associationId) {
       // The quarantine key names the Association, so an upload can only ever be
@@ -177,23 +211,13 @@ export function createFileStore(
 
     keepUnrecorded,
 
-    async keepMade(tx, { associationId, bytes, type, now, fileName }) {
-      if (bytes.length === 0 || bytes.length > MAX_FILE_BYTES) throw new Error(`A made file must hold 1 byte to ${MAX_FILE_BYTES}.`);
-      if (detectFileType(bytes) !== type) throw new Error(`A made file isn't the ${type} it claims to be.`);
-      const file: StoredFile = {
-        id: randomUUID(),
-        associationId,
-        contentType: CONTENT_TYPES[type],
-        sizeBytes: bytes.length,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        storedAt: now,
-        fileName: keptName(fileName),
-      };
-      const storageKey = `${associationId}/${file.id}`;
-      await storage.write("records", storageKey, bytes, file.contentType);
+    async keepMade(tx, made) {
+      const { storageKey, ...file } = await keepMadeUnrecorded(made);
       await tx.insertInto("storedFile").values({ ...file, storageKey }).execute();
       return file;
     },
+
+    keepMadeUnrecorded,
 
     async read(tx, fileId) {
       if (!new RegExp(`^${UUID}$`).test(fileId)) return null;

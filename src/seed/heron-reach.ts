@@ -83,6 +83,7 @@ import {
   type SeedDocument,
 } from "./heron-reach-documents";
 import { fictionalPdf } from "./pdf";
+import { DEMO_REFERRAL_TIMELINE, seedDemoReferralSide } from "./heron-reach-vendors";
 import {
   GULFLINE_CONTRACT_PARTY,
   HERON_REACH_CONTRACTS,
@@ -474,8 +475,13 @@ export async function seedHeronReach({
   const at = (days: number) => clock.set(relativeToR(resetMoment, days));
   const year = new TZDate(resetMoment, HERON_REACH_TIME_ZONE).getFullYear();
 
-  at(HERON_REACH_TIMELINE.created);
+  // Mercurius's side, shared by every demo (D-152): the Demonstration terms and
+  // the two demo Vendors that accepted them, made only the first time the seed runs.
+  at(DEMO_REFERRAL_TIMELINE.termsPublished);
   await addFictionalStaffMember(database, { ...MORGAN_REYES, email: MORGAN_REYES_EMAIL }, clock.now());
+  await seedDemoReferralSide({ database, files, resetMoment, staffId: MORGAN_REYES.id });
+
+  at(HERON_REACH_TIMELINE.created);
   const { associationId } = await run(createAssociation, MORGAN_REYES, {
     legalName: HERON_REACH.legalName,
     county: HERON_REACH.county,

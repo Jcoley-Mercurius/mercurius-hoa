@@ -1,3 +1,5 @@
+import { formatCalendarDate } from "@/lib/format";
+import type { AcceptanceEntry, TermsStanding, TermsVersion } from "@/server/referrals/terms";
 import type { QueueStatus } from "@/server/staff-console/referral-requests";
 import type { SiteStatus } from "@/server/associations/site-status";
 import type { ManagerInvitationStatus } from "@/server/people/invitation-status";
@@ -31,3 +33,15 @@ export const QUEUE_STATUS_NAMES: Record<QueueStatus, string> = {
   no_fit: "No Marketplace Vendor fits",
   withdrawn: "Withdrawn by the Manager",
 };
+
+/** Where a Vendor stands on the Referral Terms in effect today (D-112). */
+export function termsStandingText(standing: TermsStanding<{ label: string } & TermsVersion, AcceptanceEntry>): string {
+  switch (standing.kind) {
+    case "no_terms":
+      return "No Referral Terms are in effect yet";
+    case "accepted":
+      return `Accepted ${standing.terms.label} on ${formatCalendarDate(standing.acceptance.acceptedOn)}`;
+    case "not_accepted":
+      return `Hasn't accepted ${standing.terms.label}, which is in effect`;
+  }
+}

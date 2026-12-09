@@ -153,13 +153,26 @@ function Labelled({
 export function TextAreaField({
   label,
   hint,
+  problem,
   className,
   ...textarea
-}: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { label: string; hint?: React.ReactNode }) {
+}: React.TextareaHTMLAttributes<HTMLTextAreaElement> & {
+  label: string;
+  hint?: React.ReactNode;
+  /** What's wrong with this field; marks it invalid and is read with it. */
+  problem?: string;
+}) {
   return (
-    <Labelled label={label} hint={hint} className={className}>
+    <Labelled label={label} hint={hint} problem={problem} className={className}>
       {({ id, describedBy }) => (
-        <textarea id={id} aria-describedby={describedBy} rows={4} className={cn(CONTROL, "max-w-xl")} {...textarea} />
+        <textarea
+          id={id}
+          aria-describedby={describedBy}
+          aria-invalid={problem ? true : undefined}
+          rows={4}
+          className={cn(CONTROL, "max-w-xl")}
+          {...textarea}
+        />
       )}
     </Labelled>
   );
