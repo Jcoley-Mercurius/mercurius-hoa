@@ -1,3 +1,4 @@
+import { formatCalendarDate } from "@/lib/format";
 import { formatDollars } from "@/lib/money";
 import type { CompetitiveBidsFigure } from "@/server/bid-requests/competitive-bids";
 import type {
@@ -42,7 +43,20 @@ export const NOT_CONSIDERED_WARNING =
 export const CANDIDATE_SOURCE_NAMES: Record<CandidateSource, string> = {
   manager: "Added by the Manager",
   incumbent: "Incumbent",
+  referral: "Referred by Mercurius",
 };
+
+/** Carried on each referred Candidate in the Bid Comparison, Board Packet and Bid List (D-030; L-10). */
+export const REFERRAL_FEE_LINE = "Mercurius receives a Referral Fee from this Vendor if selected.";
+
+/**
+ * All a Manager is told of a referred Vendor's standing (D-105): never licensed,
+ * insured or vetted, since Marketplace records that a document was reviewed, not
+ * that it is sufficient.
+ */
+export function approvedLine(approvedOn: string): string {
+  return `Approved and active on Mercurius Marketplace as of ${formatCalendarDate(approvedOn)}`;
+}
 
 export const CANDIDATE_OUTCOME_NAMES: Record<CandidateOutcome, string> = {
   awaiting: "Awaiting",

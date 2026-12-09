@@ -84,6 +84,7 @@ function candidate(
     phone: null,
     outcome: outcome ?? (latest ? "bid_received" : "awaiting"),
     notConsidered: notConsidered ? { at: new Date("2026-11-10T15:00:00Z"), reason: "No workers' compensation cover" } : null,
+    referral: null,
     bid: latest ? { latest, versionCount } : null,
   };
 }

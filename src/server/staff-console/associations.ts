@@ -460,7 +460,10 @@ async function inviteManagerFromConsole(
   return { invitationId, pending: messageId ? { messageId, associationId, email: invitation.send } : null };
 }
 
-export async function deliverFromConsole(services: StaffServices, pending: PendingEmail | null) {
+export async function deliverFromConsole(
+  services: Pick<StaffServices, "database" | "clock" | "mailer">,
+  pending: PendingEmail | null,
+) {
   if (!pending) return;
   await deliverRecorded({ transport: services.mailer, clock: services.clock }, [pending], (attempt) =>
     services.database.transaction(async (tx) => {

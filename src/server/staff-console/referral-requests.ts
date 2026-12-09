@@ -1,7 +1,8 @@
 import { sql } from "kysely";
 
 import { CommandRefused } from "@/server/commands/command";
-import type { BidRequestState } from "@/server/db/schema.generated";
+import type { BidRequestState, PriceBasis } from "@/server/db/schema.generated";
+import type { Tx } from "@/server/db/database";
 import type { StoredFile } from "@/server/files/file-store";
 import { isPostgresError } from "./database";
 import type { SignedInStaff, StaffServices } from "./services";
@@ -12,16 +13,18 @@ import type { SignedInStaff, StaffServices } from "./services";
  * The queue lists every Referral Request by name. Opening one goes through
  * staff_console.open_referral_request, which returns only the D-103 fields and
  * logs the view as Mercurius activity; so does opening a shared scope document.
- * Staff answer with No Marketplace Vendor fits through staff_console.answer_no_fit.
- * Referrals come with a later ticket.
+ * Staff answer with No Marketplace Vendor fits through staff_console.answer_no_fit,
+ * or with Referrals (referrals.ts). Opening a request shows staff their own
+ * Referrals on it: each one's status, Bids and outcome, never who was selected
+ * instead (D-103, ADR-0001).
  */
 
 export const ANSWER_NO_FIT = "referral_request.no_fit";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** Where a Referral Request stands for staff. */
-export type QueueStatus = "waiting" | "no_fit" | "withdrawn";
+/** Where a Referral Request stands for staff. A Referral replaces a no-fit answer (D-109). */
+export type QueueStatus = "waiting" | "no_fit" | "referred" | "withdrawn";
 
 export interface QueuedReferralRequest {
   id: string;
@@ -34,6 +37,31 @@ export interface QueuedReferralRequest {
   /** Null once the Bid Request is Contracted or Cancelled (D-103). */
   bidDueOn: string | null;
   status: QueueStatus;
+  /** How many Vendors have been referred to it. */
+  referrals: number;
+}
+
+/** A referred Candidate's status, as staff see it: Not considered shows without its reason (D-110). */
+export type ReferralStatus = "awaiting" | "bid_received" | "declined" | "no_response" | "not_considered";
+
+/** How a Referral came out, for it alone: never who was selected instead (D-103). */
+export type ReferralOutcome = "selected" | "not_selected" | "cancelled";
+
+/** One of staff's own Referrals on a Referral Request (D-103). */
+export interface ReferralMade {
+  candidateId: string;
+  businessName: string;
+  marketplaceId: string;
+  madeAt: Date;
+  staffName: string;
+  approvedOn: string;
+  status: ReferralStatus;
+  /** Null until the Board selects, or the Bid Request is cancelled. */
+  outcome: ReferralOutcome | null;
+  /** The first-year Contract value, when this Vendor was selected. */
+  firstYearValueCents: number | null;
+  /** Its own Bid's versions, oldest first. */
+  bids: { version: number; receivedOn: string; amountCents: number | null; priceBasis: PriceBasis; recordedAt: Date }[];
 }
 
 export interface OpenedReferralRequest extends QueuedReferralRequest {
@@ -48,10 +76,14 @@ export interface OpenedReferralRequest extends QueuedReferralRequest {
   documents: { id: string; title: string; contentType: string; sizeBytes: number }[];
   withdrawal: { withdrawnAt: Date; reason: string } | null;
   noFit: { answeredAt: Date; reason: string | null } | null;
+  /** The Manager who asked, whom an introduction copies while they manage the Association. */
+  requestedById: string;
+  referralsMade: ReferralMade[];
 }
 
-function status(row: { withdrawnAt: unknown; noFitAt: unknown }): QueueStatus {
+function status(row: { withdrawnAt: unknown; noFitAt: unknown; referrals: number | null }): QueueStatus {
   if (row.withdrawnAt) return "withdrawn";
+  if ((row.referrals ?? 0) > 0) return "referred";
   if (row.noFitAt) return "no_fit";
   return "waiting";
 }
@@ -61,7 +93,19 @@ export async function listReferralQueue(services: StaffServices): Promise<Queued
   const rows = await services.database.transaction((tx) =>
     tx
       .selectFrom("staffConsole.referralQueue")
-      .select(["id", "associationId", "associationName", "demo", "title", "state", "requestedAt", "bidDueOn", "withdrawnAt", "noFitAt"])
+      .select([
+        "id",
+        "associationId",
+        "associationName",
+        "demo",
+        "title",
+        "state",
+        "requestedAt",
+        "bidDueOn",
+        "withdrawnAt",
+        "noFitAt",
+        "referrals",
+      ])
       .orderBy("requestedAt", "desc")
       .orderBy("id")
       .execute(),
@@ -77,6 +121,7 @@ export async function listReferralQueue(services: StaffServices): Promise<Queued
       requestedAt: new Date(row.requestedAt!),
       bidDueOn: row.bidDueOn,
       status: status(row),
+      referrals: row.referrals ?? 0,
     }),
   );
   const waiting = (request: QueuedReferralRequest) => (request.status === "waiting" && request.state === "open" ? 0 : 1);
@@ -108,6 +153,15 @@ interface OpenedRow {
   communityZip: string | null;
   scopeLines: string[];
   documents: { id: string; title: string; contentType: string; sizeBytes: number }[];
+  requestedById: string;
+  referrals: number;
+  referralsMade: (Omit<ReferralMade, "madeAt" | "firstYearValueCents" | "bids" | "status" | "outcome"> & {
+    madeAt: string;
+    status: string;
+    outcome: string | null;
+    firstYearValueCents: string | number | null;
+    bids: { version: number; receivedOn: string; amountCents: string | number | null; priceBasis: string; recordedAt: string }[];
+  })[];
 }
 
 /** Opens one Referral Request, logging the view as Mercurius activity (D-114); null if there's none. */
@@ -118,26 +172,55 @@ export async function openReferralRequest(
 ): Promise<OpenedReferralRequest | null> {
   if (!UUID.test(referralRequestId)) return null;
   try {
-    const row = await services.database.transaction(async (tx) => {
-      const { rows } = await sql<{ opened: OpenedRow }>`
-        select staff_console.open_referral_request(${staff.id}::uuid, ${services.clock.now()}, ${referralRequestId}::uuid) as opened
-      `.execute(tx);
-      return rows[0]!.opened;
-    });
-    const { withdrawnAt, withdrawalReason, noFitAt, noFitReason, ...rest } = row;
-    return {
-      ...rest,
-      state: row.state as BidRequestState,
-      requestedAt: new Date(row.requestedAt),
-      status: status(row),
-      documents: row.documents.map((document) => ({ ...document, sizeBytes: Number(document.sizeBytes) })),
-      withdrawal: withdrawnAt ? { withdrawnAt: new Date(withdrawnAt), reason: withdrawalReason! } : null,
-      noFit: noFitAt ? { answeredAt: new Date(noFitAt), reason: noFitReason } : null,
-    };
+    return await services.database.transaction((tx) => openReferralRequestIn(tx, staff.id, services.clock.now(), referralRequestId));
   } catch (error) {
     if (isPostgresError(error, "P0002")) return null;
     throw error;
   }
+}
+
+/**
+ * The same, inside a Staff Console transaction already open, such as a
+ * Referral's. A request that doesn't exist raises Postgres's no_data_found.
+ */
+export async function openReferralRequestIn(
+  tx: Tx,
+  staffId: string,
+  now: Date,
+  referralRequestId: string,
+): Promise<OpenedReferralRequest> {
+  const { rows } = await sql<{ opened: OpenedRow }>`
+    select staff_console.open_referral_request(${staffId}::uuid, ${now}, ${referralRequestId}::uuid) as opened
+  `.execute(tx);
+  const row = rows[0]!.opened;
+  const { withdrawnAt, withdrawalReason, noFitAt, noFitReason, referralsMade, ...rest } = row;
+  return {
+    ...rest,
+    state: row.state as BidRequestState,
+    requestedAt: new Date(row.requestedAt),
+    status: status(row),
+    documents: row.documents.map((document) => ({ ...document, sizeBytes: Number(document.sizeBytes) })),
+    withdrawal: withdrawnAt ? { withdrawnAt: new Date(withdrawnAt), reason: withdrawalReason! } : null,
+    noFit: noFitAt ? { answeredAt: new Date(noFitAt), reason: noFitReason } : null,
+    referralsMade: referralsMade.map((made) => ({
+      candidateId: made.candidateId,
+      businessName: made.businessName,
+      marketplaceId: made.marketplaceId,
+      madeAt: new Date(made.madeAt),
+      staffName: made.staffName,
+      approvedOn: made.approvedOn,
+      status: made.status as ReferralStatus,
+      outcome: made.outcome as ReferralOutcome | null,
+      firstYearValueCents: made.firstYearValueCents === null ? null : Number(made.firstYearValueCents),
+      bids: made.bids.map((bid) => ({
+        version: bid.version,
+        receivedOn: bid.receivedOn,
+        amountCents: bid.amountCents === null ? null : Number(bid.amountCents),
+        priceBasis: bid.priceBasis as PriceBasis,
+        recordedAt: new Date(bid.recordedAt),
+      })),
+    })),
+  };
 }
 
 /**

@@ -27,6 +27,7 @@ import {
   type FirmChange,
 } from "@/server/staff-console/managers";
 import { answerNoFit } from "@/server/staff-console/referral-requests";
+import { makeReferral } from "@/server/staff-console/referrals";
 import { staffServices } from "@/server/staff-console/runtime";
 import { signInStaff } from "@/server/staff-console/services";
 import { resetStaffSecondFactor } from "@/server/staff-console/staff-members";
@@ -315,4 +316,34 @@ export async function answerNoFitAction(referralRequestId: string, _previous: Fo
   }
   revalidatePath("/referral-requests");
   redirect(`/referral-requests/${referralRequestId}?done=no-fit`);
+}
+
+export async function makeReferralAction(referralRequestId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const values = {
+    vendorId: text(form, "vendorId"),
+    marketplaceActive: form.get("marketplaceActive") === "yes" ? "yes" : "",
+    checklistCurrent: form.get("checklistCurrent") === "yes" ? "yes" : "",
+    licenceExpiresOn: text(form, "licenceExpiresOn"),
+    insuranceExpiresOn: text(form, "insuranceExpiresOn"),
+  };
+  if (!values.vendorId) {
+    return { problem: "Check the details below.", fieldProblems: { vendorId: "Choose the Vendor to refer." }, values };
+  }
+  let warned: boolean;
+  try {
+    const { warnings } = await makeReferral(staffServices(), staff, referralRequestId, {
+      vendorId: values.vendorId,
+      marketplaceActive: values.marketplaceActive === "yes",
+      checklistCurrent: values.checklistCurrent === "yes",
+      licenceExpiresOn: values.licenceExpiresOn,
+      insuranceExpiresOn: values.insuranceExpiresOn,
+    });
+    warned = warnings.length > 0;
+  } catch (error) {
+    if (error instanceof CommandRefused) return { problem: error.message, values };
+    throw error;
+  }
+  revalidatePath("/referral-requests");
+  redirect(`/referral-requests/${referralRequestId}?done=${warned ? "referred-with-warning" : "referred"}`);
 }

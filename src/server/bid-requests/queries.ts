@@ -57,6 +57,12 @@ export interface CandidateView {
   outcome: CandidateOutcome;
   /** Set once the Manager marks it Not considered (D-110). */
   notConsidered: { at: Date; reason: string } | null;
+  /**
+   * For a Candidate Mercurius Staff referred: what the Referral copied from the
+   * Vendor record (D-104), and the day it was checked, for "Approved and active on
+   * Mercurius Marketplace as of <date>" (D-105).
+   */
+  referral: { approvedOn: string; marketplaceId: string; website: string | null; services: string } | null;
   /** Its Bid's latest version and how many there are, once one is recorded. */
   bid: { latest: BidVersionView; versionCount: number } | null;
 }
@@ -128,7 +134,15 @@ export interface BidListView {
   /** Its Publish to the Owner Area (D-010); null while it is not published. */
   published: { at: Date; by: string; authorisingDirector: string } | null;
   /** In the order listed: alphabetical by Vendor. */
-  entries: { candidateId: string; businessName: string; amountCents: number | null; priceBasis: PriceBasis; receivedOn: string }[];
+  entries: {
+    candidateId: string;
+    businessName: string;
+    amountCents: number | null;
+    priceBasis: PriceBasis;
+    receivedOn: string;
+    /** Mercurius Staff referred it, so the list carries the D-030 line. */
+    referred: boolean;
+  }[];
 }
 
 export interface BidRequestDetail extends BidRequestSummary {
@@ -439,6 +453,7 @@ async function bidListsOf(tx: Tx, bidRequestId: string): Promise<BidListView[]> 
       "bidListEntry.bidListVersionId",
       "bidListEntry.candidateId",
       "candidate.businessName",
+      "candidate.source",
       "bidVersion.amountCents",
       "bidVersion.priceBasis",
       "bidVersion.receivedOn",
@@ -469,6 +484,7 @@ async function bidListsOf(tx: Tx, bidRequestId: string): Promise<BidListView[]> 
         amountCents: entry.amountCents === null ? null : Number(entry.amountCents),
         priceBasis: entry.priceBasis,
         receivedOn: entry.receivedOn,
+        referred: entry.source === "referral",
       })),
   }));
 }
@@ -488,10 +504,26 @@ async function currentScopeLines(tx: Tx, bidRequestId: string): Promise<ScopeLin
 async function candidatesOf(tx: Tx, bidRequestId: string): Promise<Omit<CandidateView, "bid">[]> {
   const rows = await tx
     .selectFrom("candidate")
-    .selectAll()
-    .where("bidRequestId", "=", bidRequestId)
-    .orderBy("createdAt")
-    .orderBy("sequence")
+    .leftJoin("referral", "referral.candidateId", "candidate.id")
+    .select([
+      "candidate.id",
+      "candidate.createdAt",
+      "candidate.source",
+      "candidate.businessName",
+      "candidate.contactName",
+      "candidate.email",
+      "candidate.phone",
+      "candidate.outcome",
+      "candidate.notConsideredAt",
+      "candidate.notConsideredReason",
+      "referral.approvedOn",
+      "referral.marketplaceId",
+      "referral.website",
+      "referral.services",
+    ])
+    .where("candidate.bidRequestId", "=", bidRequestId)
+    .orderBy("candidate.createdAt")
+    .orderBy("candidate.sequence")
     .execute();
   return rows.map((row) => ({
     id: row.id,
@@ -504,6 +536,10 @@ async function candidatesOf(tx: Tx, bidRequestId: string): Promise<Omit<Candidat
     outcome: row.outcome,
     notConsidered:
       row.notConsideredAt && row.notConsideredReason ? { at: row.notConsideredAt, reason: row.notConsideredReason } : null,
+    referral:
+      row.approvedOn && row.marketplaceId && row.services
+        ? { approvedOn: row.approvedOn, marketplaceId: row.marketplaceId, website: row.website, services: row.services }
+        : null,
   }));
 }
 

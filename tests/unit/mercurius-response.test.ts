@@ -22,6 +22,16 @@ describe("mercuriusResponse", () => {
     expect(mercuriusResponse({ ...base, noFit, today: "2026-12-01" })).toEqual({ kind: "no_fit", ...noFit });
   });
 
+  it("shows Referrals in place of a no-fit answer or no response, even once withdrawn", () => {
+    const noFit = { answeredAt, reason: "None nearby." };
+    expect(mercuriusResponse({ ...base, referrals: 2, today: "2026-11-19" })).toEqual({ kind: "referred", referrals: 2 });
+    expect(mercuriusResponse({ ...base, referrals: 1, noFit, today: "2026-12-01" })).toEqual({ kind: "referred", referrals: 1 });
+    expect(mercuriusResponse({ ...base, referrals: 1, withdrawn: true, today: "2026-12-01" })).toEqual({
+      kind: "referred",
+      referrals: 1,
+    });
+  });
+
   it("expects nothing once withdrawn", () => {
     expect(mercuriusResponse({ ...base, withdrawn: true, today: "2026-12-01" })).toEqual({ kind: "withdrawn" });
     expect(

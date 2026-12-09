@@ -29,7 +29,7 @@ export type BidStatement = "no" | "not_stated" | "yes";
 
 export type CandidateOutcome = "awaiting" | "bid_received" | "declined" | "no_response";
 
-export type CandidateSource = "incumbent" | "manager";
+export type CandidateSource = "incumbent" | "manager" | "referral";
 
 export type ClosedSessionSubject = "attorney_litigation" | "personnel";
 
@@ -460,6 +460,7 @@ export interface Candidate {
   createdAt: Timestamp;
   email: string | null;
   id: string;
+  matchKeys: Generated<string[]>;
   notConsideredAt: Timestamp | null;
   notConsideredReason: string | null;
   outcome: Generated<CandidateOutcome>;
@@ -656,6 +657,26 @@ export interface MercuriusCurrentVendor {
   phone: string | null;
   services: string | null;
   website: string | null;
+}
+
+export interface MercuriusReferralCheck {
+  acceptanceId: string;
+  associationId: string;
+  candidateId: string;
+  checkedAt: Timestamp;
+  checkedOn: string;
+  checklistCurrent: boolean;
+  demo: boolean;
+  insuranceExpiresOn: string;
+  licenceExpiresOn: string;
+  marketplaceActive: boolean;
+  referralRequestId: string;
+  staffId: string;
+  staffName: string;
+  termsId: string;
+  vendorDetailsId: Int8;
+  vendorId: string;
+  warnings: Generated<string[]>;
 }
 
 export interface MercuriusReferralTerms {
@@ -933,6 +954,20 @@ export interface PeopleVerification {
   value: string;
 }
 
+export interface Referral {
+  approvedOn: string;
+  associationId: string;
+  bidRequestId: string;
+  candidateId: string;
+  madeAt: Timestamp;
+  marketplaceId: string;
+  referralRequestId: string;
+  services: string;
+  staffId: string;
+  staffName: string;
+  website: string | null;
+}
+
 export interface ReferralNoFit {
   answeredAt: Timestamp;
   associationId: string;
@@ -1153,6 +1188,29 @@ export interface StaffConsoleManagerInvitation {
   withdrawn: boolean | null;
 }
 
+export interface StaffConsoleReferralBid {
+  amountCents: Int8 | null;
+  candidateId: string | null;
+  priceBasis: string | null;
+  receivedOn: string | null;
+  recordedAt: Timestamp | null;
+  version: number | null;
+}
+
+export interface StaffConsoleReferralMade {
+  approvedOn: string | null;
+  associationId: string | null;
+  businessName: string | null;
+  candidateId: string | null;
+  firstYearValueCents: Int8 | null;
+  madeAt: Timestamp | null;
+  marketplaceId: string | null;
+  outcome: string | null;
+  referralRequestId: string | null;
+  staffName: string | null;
+  status: string | null;
+}
+
 export interface StaffConsoleReferralQueue {
   associationId: string | null;
   associationName: string | null;
@@ -1160,6 +1218,7 @@ export interface StaffConsoleReferralQueue {
   demo: boolean | null;
   id: string | null;
   noFitAt: Timestamp | null;
+  referrals: number | null;
   requestedAt: Timestamp | null;
   state: string | null;
   title: string | null;
@@ -1179,7 +1238,9 @@ export interface StaffConsoleReferralRequest {
   id: string | null;
   noFitAt: Timestamp | null;
   noFitReason: string | null;
+  referrals: number | null;
   requestedAt: Timestamp | null;
+  requestedById: string | null;
   scope: string | null;
   state: string | null;
   title: string | null;
@@ -1323,6 +1384,7 @@ export interface DB {
   managerRole: ManagerRole;
   "mercurius.auditLog": MercuriusAuditLog;
   "mercurius.currentVendor": MercuriusCurrentVendor;
+  "mercurius.referralCheck": MercuriusReferralCheck;
   "mercurius.referralTerms": MercuriusReferralTerms;
   "mercurius.referralTermsAcceptance": MercuriusReferralTermsAcceptance;
   "mercurius.storedFile": MercuriusStoredFile;
@@ -1345,6 +1407,7 @@ export interface DB {
   "people.twoFactor": PeopleTwoFactor;
   "people.user": PeopleUser;
   "people.verification": PeopleVerification;
+  referral: Referral;
   referralNoFit: ReferralNoFit;
   referralRequest: ReferralRequest;
   referralRequestDocument: ReferralRequestDocument;
@@ -1369,6 +1432,8 @@ export interface DB {
   "staffConsole.formerSubdomain": StaffConsoleFormerSubdomain;
   "staffConsole.managementFirmChange": StaffConsoleManagementFirmChange;
   "staffConsole.managerInvitation": StaffConsoleManagerInvitation;
+  "staffConsole.referralBid": StaffConsoleReferralBid;
+  "staffConsole.referralMade": StaffConsoleReferralMade;
   "staffConsole.referralQueue": StaffConsoleReferralQueue;
   "staffConsole.referralRequest": StaffConsoleReferralRequest;
   "staffConsole.referralRequestDocument": StaffConsoleReferralRequestDocument;

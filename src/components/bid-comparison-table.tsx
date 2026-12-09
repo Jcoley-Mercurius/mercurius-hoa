@@ -45,6 +45,9 @@ export function BidComparisonTable({
             <th key={vendor.candidateId} scope="col" className="comparison-vendor min-w-56 p-3 align-top">
               <span className="block text-lg">{vendor.businessName}</span>
               <span className="comparison-source block font-normal">{vendor.source}</span>
+              {vendor.referralFee && (
+                <span className="comparison-referral-fee mt-1 block text-sm font-normal">{vendor.referralFee}</span>
+              )}
             </th>
           ))}
         </tr>

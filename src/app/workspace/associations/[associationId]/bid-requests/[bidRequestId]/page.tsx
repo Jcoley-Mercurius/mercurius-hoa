@@ -7,6 +7,7 @@ import {
   COMPETITIVE_BIDS_ANSWER_NAMES,
   describeAmount,
   describeCompetitiveBidsFigure,
+  REFERRAL_FEE_LINE,
 } from "@/lib/bid-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { meetingName, meetingWhen } from "@/lib/meetings";
@@ -253,6 +254,13 @@ function MercuriusReferrals({
             {referrals.county} County and ZIP {made.communityZip}
             {made.sharedDocuments.length === 0 ? " and no scope documents" : <> and {made.sharedDocuments.map((d) => d.title).join(", ")}</>}.
           </p>
+          {made.response.kind === "referred" && (
+            <p className="mb-4 max-w-prose">
+              Mercurius referred {made.response.referrals === 1 ? "1 Vendor" : `${made.response.referrals} Vendors`}, listed
+              under Candidates as Referred by Mercurius. Each was approved and active on Mercurius Marketplace on the day
+              shown; deal with them directly.
+            </p>
+          )}
           {made.response.kind === "waiting" && (
             <p className="mb-4 max-w-prose">Waiting for Mercurius to refer Vendors or say that none fits.</p>
           )}
@@ -695,6 +703,7 @@ function BidListVersion({ list, timeZone }: { list: BidListView; timeZone: strin
               <tr key={entry.candidateId} className="border-b border-border">
                 <th scope="row" className="py-2 pr-4 font-semibold">
                   {entry.businessName}
+                  {entry.referred && <span className="block text-sm font-normal">{REFERRAL_FEE_LINE}</span>}
                 </th>
                 <td className="py-2 pr-4">{describeAmount(entry.amountCents, entry.priceBasis)}</td>
                 <td className="py-2">{formatCalendarDate(entry.receivedOn)}</td>

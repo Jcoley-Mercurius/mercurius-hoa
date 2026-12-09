@@ -56,6 +56,8 @@ function describe(entry: AuditEntry): string {
       return `Viewed the Referral Request on ${String(detail.title)}`;
     case "referral_request.open_document":
       return `Opened ${String(detail.documentTitle)}, shared on the Referral Request on ${String(detail.title)}`;
+    case "referral.make":
+      return `Referred ${String(detail.businessName)} (Marketplace ID ${String(detail.marketplaceId)}) to ${String(detail.title)}, introducing it by e-mail to ${String(detail.introducedTo)} with ${String(detail.managerCopied)} copied`;
     case "referral_request.no_fit":
       return `Answered the Referral Request on ${String(detail.title)}: No Marketplace Vendor fits${detail.reason ? `. ${String(detail.reason)}` : ""}`;
     default:
@@ -82,7 +84,7 @@ export default async function MercuriusActivityPage({ params }: Props) {
       <p className="mt-4 mb-8 max-w-prose">
         Everything Mercurius Staff have done for this Association, newest first. Mercurius Staff see only its setup
         facts (names, county, Managers, address, demo flag, whether the site is live and the Management Firm&apos;s
-        name and telephone), never its budget, Roster, Owner Area or Bids.
+        name and telephone), never its budget, Roster, Owner Area or Bids beyond those of the Vendors they referred.
       </p>
       {entries.length === 0 ? (
         <p>Mercurius Staff haven&apos;t done anything for this Association yet.</p>

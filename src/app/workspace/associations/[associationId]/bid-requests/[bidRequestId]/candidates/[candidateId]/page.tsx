@@ -19,6 +19,7 @@ import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../../../session";
 import { RecordBidForm } from "../../../bid-forms";
 import { ComparisonNoteForm } from "../../../note-forms";
+import { ReferralFacts } from "../../../referral-facts";
 
 type Props = { params: Promise<{ associationId: string; bidRequestId: string; candidateId: string }> };
 
@@ -53,6 +54,7 @@ export default async function CandidateBidPage({ params }: Props) {
       <p className="mt-2 text-lg">
         {CANDIDATE_SOURCE_NAMES[candidate.source]} · Outcome: <strong>{CANDIDATE_OUTCOME_NAMES[candidate.outcome]}</strong>
       </p>
+      {candidate.referral && <ReferralFacts referral={candidate.referral} />}
       {candidate.notConsidered && (
         <p className="mt-4 max-w-prose rounded-md bg-notice p-3 text-notice-foreground">
           <strong>Not considered:</strong> {candidate.notConsidered.reason}
