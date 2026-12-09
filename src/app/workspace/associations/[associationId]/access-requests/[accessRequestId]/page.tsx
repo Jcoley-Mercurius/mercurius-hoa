@@ -6,7 +6,10 @@ import { ACCESS_REQUEST_CHANNELS, PROMPT_AFTER_BUSINESS_DAYS, REFUSAL_REASONS } 
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { personKey, viewAccessRequest, type SuggestedPerson } from "@/server/owner-area/access-requests";
 import { peopleServices } from "@/server/people/runtime";
+import { listReminders } from "@/server/reminders/queries";
+import { remindersOn } from "@/server/reminders/reminders";
 import { requireManagerOf } from "../../../../session";
+import { RecordReminders } from "../../reminders";
 import { GrantForm, GrantToOtherForm, HoldForm, RefuseForm } from "../forms";
 
 export const metadata: Metadata = { title: "Access Request" };
@@ -43,7 +46,11 @@ export default async function AccessRequestPage({ params, searchParams }: Props)
   const { done } = await searchParams;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
-  const request = await viewAccessRequest(database, associationId, accessRequestId, clock.now());
+  const now = clock.now();
+  const [request, reminders] = await Promise.all([
+    viewAccessRequest(database, associationId, accessRequestId, now),
+    listReminders(database, associationId, now),
+  ]);
   if (!request) notFound();
   const open = request.state.kind === "waiting" || request.state.kind === "held";
   const { timeZone } = request;
@@ -54,6 +61,11 @@ export default async function AccessRequestPage({ params, searchParams }: Props)
         <Link href={`/associations/${associationId}/access-requests`}>Access Requests</Link>
       </p>
       <h1 className="text-3xl font-semibold">Access Request from {request.name}</h1>
+      <RecordReminders
+        associationId={associationId}
+        reminders={remindersOn(reminders, { kind: "access_request", id: accessRequestId })}
+        timeZone={timeZone}
+      />
       <p role="status" className="mt-4 min-h-6 font-semibold text-success">
         {done ? DONE[done] : null}
       </p>

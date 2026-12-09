@@ -14,15 +14,19 @@ import {
   type Due,
   type ReminderAction,
   type ReminderSnapshot,
+  type SnapshotAccessRequest,
   type SnapshotBidRequest,
+  type SnapshotContract,
+  type SnapshotNotice,
 } from "@/server/reminders/reminders";
 
 /**
- * The Reminders module (D-133 to D-136, D-139): grouping by due date, the first
- * catalogue lines (N1, B1, and B3 as the first event Reminder), and the rules for
- * what clears a Reminder: its condition, opening its record after an event, No
- * action needed on judgement calls only, and Not done on overdue checklist lines
- * only.
+ * The Reminders module (D-133 to D-136, D-139): grouping by due date, each
+ * catalogue line for Notices, Bid Requests and Contracts, Access Requests and the
+ * Roster count (when it appears, when it is due, its group and what clears it),
+ * and the rules for what clears a Reminder: its condition, opening its record
+ * after an event, No action needed on judgement calls only, and Not done on
+ * overdue checklist lines only.
  */
 
 const EASTERN = "America/New_York";
@@ -37,11 +41,52 @@ function snapshot(parts: Partial<ReminderSnapshot> = {}): ReminderSnapshot {
     timeZone: EASTERN,
     noticeSettings: { membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false },
     draftNotices: [],
+    notices: [],
     bidRequests: [],
+    contracts: [],
+    accessRequests: [],
+    parcelCounts: { declared: null, onRoster: null },
     actions: [],
     lastActed: new Map(),
     ...parts,
   };
+}
+
+/** Heron Reach's next Board Meeting, at R+7, published unless a test says otherwise. */
+function notice(parts: Partial<SnapshotNotice> = {}, meeting: Partial<SnapshotNotice["meeting"]> = {}): SnapshotNotice {
+  return {
+    id: "notice-1",
+    meeting: {
+      meetingType: "board_meeting",
+      meetingKind: "regular",
+      meetingDate: "2026-11-23",
+      startTime: "18:30",
+      announcedBeforeAdjournment: false,
+      agenda: [PLAIN],
+      ...meeting,
+    },
+    published: true,
+    agendaBidRequestIds: [],
+    postedDocumentsWaiting: [],
+    openDuties: [],
+    agendaChangedSinceSent: null,
+    ...parts,
+  };
+}
+
+function contract(parts: Partial<SnapshotContract> = {}): SnapshotContract {
+  return {
+    id: "contract-1",
+    party: "Estero Aquatic Management",
+    subject: "Lake and wetland maintenance",
+    endsOn: "2027-02-24",
+    rebidOpen: false,
+    ...parts,
+  };
+}
+
+function accessRequest(parts: Partial<SnapshotAccessRequest> = {}): SnapshotAccessRequest {
+  return { id: "request-1", name: "Jordan Pike", receivedOn: "2026-11-13", held: false, ...parts };
 }
 
 function draft(parts: Partial<DraftNotice> = {}): DraftNotice {
@@ -64,9 +109,19 @@ function bidRequest(parts: Partial<SnapshotBidRequest> = {}): SnapshotBidRequest
     state: "open",
     bidDueOn: "2026-11-15",
     lastArrival: null,
+    referralRequest: null,
+    bidListWaiting: null,
+    cancelledAt: null,
     ...parts,
   };
 }
+
+/** The open Reminders a snapshot raises at `now` under one catalogue line. */
+function raised(code: string, parts: Partial<ReminderSnapshot>, now = R) {
+  return openReminders(snapshot(parts), now).filter((r) => r.code === code);
+}
+
+const answer = (at: Date, subject: string): ReminderAction => ({ kind: "no_action_needed", subject, recordedAt: at });
 
 const instant = (at: Date): Due => ({ kind: "instant", at });
 const date = (on: string): Due => ({ kind: "date", on });
@@ -205,6 +260,344 @@ describe("B3: a new Referral or No Marketplace Vendor fits to review (D-109, D-1
   });
 });
 
+describe("N2: a document marked for posting, not Published (D-080, D-139)", () => {
+  const n2 = (parts: Partial<SnapshotNotice>, meeting: Partial<SnapshotNotice["meeting"]> = {}, now = R) =>
+    raised("N2", { notices: [notice(parts, meeting)] }, now);
+  const waiting = { postedDocumentsWaiting: ["Draft minutes"] };
+
+  it("is due by the Board Meeting Notice's deadline: 48 hours before the meeting at R+7", () => {
+    expect(n2(waiting)).toMatchObject([
+      {
+        key: "N2:notice-1",
+        kind: "condition",
+        title: "Publish “Draft minutes” to the Owner Area",
+        record: { kind: "notice", id: "notice-1", name: "Board Meeting, Monday, November 23, 2026, 6:30 PM" },
+        href: "/associations/assoc/notices/notice-1",
+        due: instant(new Date("2026-11-21T23:30:00Z")),
+        group: "due_soon",
+        noActionNeeded: false,
+      },
+    ]);
+  });
+
+  it.each<[string, Partial<SnapshotNotice["meeting"]>, Date, string]>([
+    ["a Members' Meeting: 7 days before it", { meetingType: "members_meeting", meetingKind: "annual", meetingDate: "2026-12-10", startTime: "19:00" }, new Date("2026-12-04T00:00:00Z"), "later"],
+    ["an emergency, which has no deadline: the meeting's start", { meetingKind: "emergency" }, new Date("2026-11-23T23:30:00Z"), "later"],
+    ["a meeting already held: Overdue", { meetingDate: "2026-11-10" }, new Date("2026-11-08T23:30:00Z"), "overdue"],
+  ])("for %s", (_, meeting, due, group) => {
+    expect(n2(waiting, meeting)).toMatchObject([{ due: instant(due), group }]);
+  });
+
+  it("appears on a draft Notice too, once a document is marked", () => {
+    expect(n2({ ...waiting, published: false })).toHaveLength(1);
+  });
+
+  it("names how many documents are waiting, one line per Notice", () => {
+    expect(n2({ postedDocumentsWaiting: ["Draft minutes", "Financial statement"] })).toMatchObject([
+      { title: "Publish 2 documents to the Owner Area" },
+    ]);
+  });
+
+  it("clears once Published or no longer marked", () => {
+    expect(n2({ postedDocumentsWaiting: [] })).toEqual([]);
+  });
+});
+
+describe("N3 and N4: the notice duty checklist (D-079, L-15, D-139)", () => {
+  const meetingStart = new Date("2026-11-23T23:30:00Z");
+  const posting = { duty: "board_posting" as const, dueAt: new Date("2026-11-21T23:30:00Z") };
+  const affidavit = { duty: "affidavit" as const, dueAt: meetingStart };
+
+  it("N3: an open line other than the affidavit, a checklist line due by that duty's deadline", () => {
+    expect(raised("N3", { notices: [notice({ openDuties: [posting, affidavit] })] })).toMatchObject([
+      {
+        key: "N3:notice-1",
+        kind: "checklist",
+        title: "Do the notice duty outside the app, then tick it done",
+        due: instant(posting.dueAt),
+        group: "due_soon",
+        noActionNeeded: false,
+        notDone: false,
+      },
+    ]);
+  });
+
+  it("N4: the affidavit not uploaded, due by the meeting's start", () => {
+    expect(raised("N4", { notices: [notice({ openDuties: [posting, affidavit] })] })).toMatchObject([
+      { key: "N4:notice-1", kind: "checklist", title: "Upload the signed affidavit of notice", due: instant(meetingStart), notDone: false },
+    ]);
+  });
+
+  it.each<[string, Date, string, boolean]>([
+    ["before its deadline", day(1), "due_soon", false],
+    ["more than 7 days before it", day(10), "later", false],
+    ["once its deadline has passed, when it may be closed as Not done", day(-1), "overdue", true],
+  ])("is grouped %s", (_, dueAt, group, notDone) => {
+    const reminders = openReminders(snapshot({ notices: [notice({ openDuties: [{ duty: "fourteen_day", dueAt }, { duty: "affidavit", dueAt }] })] }), R);
+    expect(reminders.map((r) => [r.code, r.group, r.notDone])).toEqual([
+      ["N3", group, notDone],
+      ["N4", group, notDone],
+    ]);
+  });
+
+  it("clears once ticked, uploaded or closed as Not done: the line is no longer open", () => {
+    expect(openReminders(snapshot({ notices: [notice({ openDuties: [] })] }), R)).toEqual([]);
+  });
+});
+
+describe("N5: the agenda changed since the Board Packet was sent (D-082, D-139)", () => {
+  const changed = notice({ agendaChangedSinceSent: day(-1) });
+
+  it("appears once the agenda is corrected after sending, due by the meeting's start, as a judgement call", () => {
+    expect(raised("N5", { notices: [changed] })).toMatchObject([
+      {
+        key: "N5:notice-1",
+        title: "Agenda changed since the Board Packet was sent: send a new version",
+        due: instant(new Date("2026-11-23T23:30:00Z")),
+        group: "later",
+        noActionNeeded: true,
+      },
+    ]);
+  });
+
+  it("is Overdue once the meeting has started", () => {
+    expect(raised("N5", { notices: [changed] }, day(8))).toMatchObject([{ group: "overdue" }]);
+  });
+
+  it("clears once a new version is sent", () => {
+    expect(raised("N5", { notices: [notice()] })).toEqual([]);
+  });
+
+  it("clears with No action needed recorded since the change, but not before it", () => {
+    expect(raised("N5", { notices: [changed], actions: [answer(day(0), "N5:notice-1")] })).toEqual([]);
+    expect(raised("N5", { notices: [changed], actions: [answer(day(-2), "N5:notice-1")] })).toHaveLength(1);
+  });
+});
+
+describe("N6: a Cancelled Bid Request still on an agenda (D-082, D-139)", () => {
+  const cancelled = bidRequest({ state: "cancelled", cancelledAt: day(-2) });
+  const onAgenda = notice({ agendaBidRequestIds: ["bid-1"] });
+
+  it("appears on cancellation, due by the meeting's start, as a judgement call", () => {
+    expect(raised("N6", { notices: [onAgenda], bidRequests: [cancelled] })).toMatchObject([
+      {
+        key: "N6:notice-1",
+        title: "Correct the Notice: “Landscape maintenance” on its agenda was Cancelled",
+        record: { kind: "notice", id: "notice-1" },
+        due: instant(new Date("2026-11-23T23:30:00Z")),
+        group: "later",
+        noActionNeeded: true,
+      },
+    ]);
+  });
+
+  it("names how many were Cancelled", () => {
+    const other = bidRequest({ id: "bid-2", title: "Pool resurfacing", state: "cancelled", cancelledAt: day(-1) });
+    expect(
+      raised("N6", { notices: [notice({ agendaBidRequestIds: ["bid-1", "bid-2"] })], bidRequests: [cancelled, other] }),
+    ).toMatchObject([{ title: "Correct the Notice: 2 Bid Requests on its agenda were Cancelled" }]);
+  });
+
+  it("doesn't appear for a Bid Request Cancelled after the meeting was held, or not on the agenda", () => {
+    expect(raised("N6", { notices: [notice({ agendaBidRequestIds: ["bid-1"] }, { meetingDate: "2026-11-10" })], bidRequests: [cancelled] })).toEqual([]);
+    expect(raised("N6", { notices: [notice()], bidRequests: [cancelled] })).toEqual([]);
+  });
+
+  it("clears once the Notice is corrected to leave it off", () => {
+    expect(raised("N6", { notices: [notice({ agendaBidRequestIds: [] })], bidRequests: [cancelled] })).toEqual([]);
+  });
+
+  it("clears with No action needed recorded since the cancellation", () => {
+    expect(raised("N6", { notices: [onAgenda], bidRequests: [cancelled], actions: [answer(day(-1), "N6:notice-1")] })).toEqual([]);
+  });
+});
+
+describe("B2: the Bid List ready, not Published (D-046, D-139)", () => {
+  const b2 = (closedOn: string | null) =>
+    raised("B2", { bidRequests: [bidRequest({ state: "bidding_closed", bidListWaiting: closedOn ? { closedOn } : null })] });
+
+  it("appears at close, due 7 days after the close date", () => {
+    expect(b2("2026-11-16")).toMatchObject([
+      {
+        key: "B2:bid-1",
+        title: "Publish the Bid List",
+        record: { kind: "bid_request", id: "bid-1" },
+        due: date("2026-11-23"),
+        group: "due_soon",
+        noActionNeeded: false,
+      },
+    ]);
+  });
+
+  it.each<[string, string]>([
+    ["2026-11-08", "overdue"],
+    ["2026-11-09", "due_soon"],
+  ])("closed on %s is %s", (closedOn, group) => {
+    expect(b2(closedOn)).toMatchObject([{ group }]);
+  });
+
+  it("clears once Published", () => {
+    expect(b2(null)).toEqual([]);
+  });
+});
+
+describe("B4: Mercurius has not responded (D-109, D-139)", () => {
+  const asked = { referrals: 0, withdrawn: false, noFit: false };
+  const b4 = (parts: Partial<SnapshotBidRequest>, now = R) =>
+    raised("B4", { bidRequests: [bidRequest({ referralRequest: asked, ...parts })] }, now);
+
+  it("appears once the bid due date passes with neither a Referral nor a no-fit answer, Overdue at once", () => {
+    expect(b4({})).toMatchObject([
+      {
+        key: "B4:bid-1",
+        title: "Mercurius has not responded to the Referral Request",
+        due: date("2026-11-15"),
+        group: "overdue",
+        noActionNeeded: false,
+      },
+    ]);
+  });
+
+  it("doesn't appear on the due date itself, or with no Referral Request", () => {
+    expect(b4({ bidDueOn: "2026-11-16" })).toEqual([]);
+    expect(b4({ referralRequest: null })).toEqual([]);
+  });
+
+  it.each<[string, Partial<SnapshotBidRequest>]>([
+    ["a Referral arrives", { referralRequest: { ...asked, referrals: 1 } }],
+    ["Mercurius answers that no Vendor fits", { referralRequest: { ...asked, noFit: true } }],
+    ["the request is withdrawn", { referralRequest: { ...asked, withdrawn: true } }],
+    ["bidding closes", { state: "bidding_closed" }],
+    ["the Bid Request is Cancelled", { state: "cancelled" }],
+  ])("clears once %s", (_, parts) => {
+    expect(b4(parts)).toEqual([]);
+  });
+});
+
+describe("B5: a Contract ending (D-047, D-049, D-136, D-139)", () => {
+  const b5 = (parts: Partial<SnapshotContract> = {}, now = R, actions: ReminderAction[] = []) =>
+    raised("B5", { contracts: [contract(parts)], actions }, now);
+
+  it("Estero Aquatic's, ending R+100, is due R+10 to start renewal or re-bid, under Later", () => {
+    expect(b5()).toMatchObject([
+      {
+        key: "B5:contract-1",
+        title: "Start renewal or re-bid: it ends February 24, 2027",
+        record: { kind: "contract", id: "contract-1", name: "Estero Aquatic Management: Lake and wetland maintenance" },
+        href: "/associations/assoc/contracts/contract-1",
+        due: date("2026-11-26"),
+        group: "later",
+        noActionNeeded: true,
+      },
+    ]);
+  });
+
+  it.each<[string, string, string | null]>([
+    ["120 days before its end: it appears", "2027-03-16", "later"],
+    ["121 days before its end: not yet", "2027-03-17", null],
+    ["95 days before its end: due within 7 days", "2027-02-19", "due_soon"],
+    ["60 days before its end: Overdue", "2027-01-15", "overdue"],
+    ["after its end date: still Overdue", "2026-11-01", "overdue"],
+  ])("%s", (_, endsOn, group) => {
+    expect(b5({ endsOn }).map((r) => r.group)).toEqual(group ? [group] : []);
+  });
+
+  it.each<[string, Partial<SnapshotContract>]>([
+    ["a renewal moves the end date", { endsOn: "2027-11-16" }],
+    ["a linked re-bid is opened", { rebidOpen: true }],
+  ])("clears once %s", (_, parts) => {
+    expect(b5(parts)).toEqual([]);
+  });
+
+  it("clears with No action needed, letting it end, and comes back for the next term after a renewal", () => {
+    const lettingItEnd = [answer(day(-10), "B5:contract-1")];
+    expect(b5({}, R, lettingItEnd)).toEqual([]);
+    expect(b5({ endsOn: "2027-11-16" }, day(270), lettingItEnd)).toHaveLength(1);
+  });
+});
+
+describe("X1: a Selection without a Contract (D-045, D-139)", () => {
+  it("appears with the Selection, with no deadline", () => {
+    expect(raised("X1", { bidRequests: [bidRequest({ state: "selected" })] })).toMatchObject([
+      { key: "X1:bid-1", title: "Attach the signed Contract for the Selection", due: null, group: "later", noActionNeeded: false },
+    ]);
+  });
+
+  it.each<[string, SnapshotBidRequest["state"]]>([
+    ["Contracted", "contracted"],
+    ["the Selection is undone", "bidding_closed"],
+  ])("clears once %s", (_, state) => {
+    expect(raised("X1", { bidRequests: [bidRequest({ state })] })).toEqual([]);
+  });
+});
+
+describe("A1: an Access Request waiting (D-058, D-136, D-139)", () => {
+  const a1 = (parts: Partial<SnapshotAccessRequest> = {}) => raised("A1", { accessRequests: [accessRequest(parts)] });
+
+  it("is due 5 business days after receipt: Heron Reach's tenant asked on Friday R−3, due Friday R+4", () => {
+    expect(a1()).toMatchObject([
+      {
+        key: "A1:request-1",
+        title: "Grant or refuse the Access Request",
+        record: { kind: "access_request", id: "request-1", name: "Access Request from Jordan Pike" },
+        href: "/associations/assoc/access-requests/request-1",
+        due: date("2026-11-20"),
+        group: "due_soon",
+        noActionNeeded: false,
+      },
+    ]);
+  });
+
+  it.each<[string, string, string, string]>([
+    ["received on a Sunday: counted from Monday", "2026-11-15", "2026-11-20", "due_soon"],
+    ["received on a Monday", "2026-11-09", "2026-11-16", "due_soon"],
+    ["received the Friday before last", "2026-11-06", "2026-11-13", "overdue"],
+  ])("%s", (_, receivedOn, dueOn, group) => {
+    expect(a1({ receivedOn })).toMatchObject([{ due: date(dueOn), group }]);
+  });
+
+  it("stays while held", () => {
+    expect(a1({ held: true })).toMatchObject([{ title: "Grant or refuse the held Access Request", group: "due_soon" }]);
+  });
+
+  it("clears once granted or refused: the request is no longer waiting", () => {
+    expect(raised("A1", { accessRequests: [] })).toEqual([]);
+  });
+});
+
+describe("X2: the Roster's Parcel count differs from the declared count (D-070, D-139)", () => {
+  const x2 = (declared: number | null, onRoster: number | null, actions: ReminderAction[] = []) =>
+    raised("X2", { parcelCounts: { declared, onRoster }, actions });
+
+  it("appears when the counts differ, with no deadline, as a judgement call on the Roster", () => {
+    expect(x2(120, 118)).toMatchObject([
+      {
+        key: "X2:assoc:120-118",
+        title: "The Roster has 118 Parcels; 120 were declared",
+        record: { kind: "roster", id: "assoc", name: "Roster" },
+        href: "/associations/assoc/roster",
+        due: null,
+        group: "later",
+        noActionNeeded: true,
+      },
+    ]);
+  });
+
+  it.each<[string, number | null, number | null]>([
+    ["the counts match", 120, 120],
+    ["there is no Roster yet", 120, null],
+    ["no count was declared", null, 118],
+  ])("doesn't appear when %s", (_, declared, onRoster) => {
+    expect(x2(declared, onRoster)).toEqual([]);
+  });
+
+  it("clears with No action needed for those two counts only", () => {
+    const answered = [answer(day(-1), "X2:assoc:120-118")];
+    expect(x2(120, 118, answered)).toEqual([]);
+    expect(x2(120, 117, answered)).toHaveLength(1);
+  });
+});
+
 describe("No action needed: judgement calls only (D-135)", () => {
   const judgementCall: CatalogueLine = {
     code: "X9",
@@ -212,7 +605,6 @@ describe("No action needed: judgement calls only (D-135)", () => {
     noActionNeeded: true,
     raise: () => [{ record: { kind: "bid_request", id: "bid-1", name: "Pool" }, title: "Decide", due: null, raisedAt: day(-5) }],
   };
-  const answer = (at: Date, subject: string): ReminderAction => ({ kind: "no_action_needed", subject, recordedAt: at });
 
   it("is offered on a judgement call", () => {
     expect(openReminders(snapshot(), R, [judgementCall])).toMatchObject([{ key: "X9:bid-1", noActionNeeded: true }]);
@@ -226,7 +618,11 @@ describe("No action needed: judgement calls only (D-135)", () => {
     expect(openReminders(snapshot({ actions: [answer(day(-6), "X9:bid-1")] }), R, [judgementCall])).toHaveLength(1);
   });
 
-  it("is never offered on, and never clears, N1, B1 or B3", () => {
+  it("is allowed on N5, N6, B5 and X2 only: never on a statutory deadline or a missing document", () => {
+    expect(CATALOGUE.filter((line) => line.noActionNeeded).map((line) => line.code)).toEqual(["N5", "N6", "B5", "X2"]);
+  });
+
+  it("never clears a line that doesn't allow it", () => {
     const snap = snapshot({
       draftNotices: [draft()],
       bidRequests: [bidRequest({ lastArrival: { kind: "referral", at: day(-10) } })],
@@ -235,7 +631,6 @@ describe("No action needed: judgement calls only (D-135)", () => {
     const reminders = openReminders(snap, R);
     expect(reminders.map((r) => r.code).sort()).toEqual(["B1", "B3", "N1"]);
     expect(reminders.every((r) => !r.noActionNeeded)).toBe(true);
-    expect(CATALOGUE.every((line) => !line.noActionNeeded)).toBe(true);
   });
 });
 
@@ -263,14 +658,26 @@ describe("Not done: overdue checklist lines only (D-135)", () => {
 describe("the Needs attention list", () => {
   const heronReachAtR = snapshot({
     draftNotices: [draft()],
-    bidRequests: [bidRequest({ lastArrival: { kind: "referral", at: day(-10) } })],
+    notices: [notice({ published: false })],
+    bidRequests: [
+      bidRequest({
+        lastArrival: { kind: "referral", at: day(-10) },
+        referralRequest: { referrals: 2, withdrawn: false, noFit: false },
+      }),
+    ],
+    contracts: [contract({ id: "gulfline", endsOn: "2027-01-15", rebidOpen: true }), contract()],
+    accessRequests: [accessRequest({ id: "tenant" }), accessRequest({ id: "owner", name: "Owner", receivedOn: "2026-11-15" })],
+    parcelCounts: { declared: 120, onRoster: 120 },
     lastActed: new Map([["bid_request:bid-1", { name: "Dana Whitfield", at: day(-3) }]]),
   });
 
   it("lists Overdue, then Due within 7 days, then Later", () => {
     expect(openReminders(heronReachAtR, R).map((r) => [r.code, r.group])).toEqual([
       ["B1", "overdue"],
+      ["A1", "due_soon"],
+      ["A1", "due_soon"],
       ["N1", "due_soon"],
+      ["B5", "later"],
       ["B3", "later"],
     ]);
   });
@@ -296,7 +703,7 @@ describe("the Needs attention list", () => {
   });
 
   it("counts Overdue and Due within 7 days for the header", () => {
-    expect(reminderCounts(openReminders(heronReachAtR, R))).toEqual({ overdue: 1, dueSoon: 1 });
+    expect(reminderCounts(openReminders(heronReachAtR, R))).toEqual({ overdue: 1, dueSoon: 3 });
   });
 
   it("picks out one record's Reminders for its own page", () => {

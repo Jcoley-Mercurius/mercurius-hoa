@@ -12,8 +12,9 @@ import { DANA_WHITFIELD, MARJORIE_KEANE, seedHeronReach } from "@/seed/heron-rea
 import { uniqueSubdomain } from "./support";
 
 /**
- * Reminders against real records (D-133 to D-135): Heron Reach at R, opening an
- * event Reminder's record, and the records that clear N1 and B1.
+ * Reminders against real records (D-133 to D-135, D-139): Heron Reach at R,
+ * opening an event Reminder's record, No action needed on a judgement call, and
+ * the records that clear N1 and B1 and raise B2.
  */
 
 const database = createDatabase();
@@ -51,12 +52,34 @@ async function refusal(work: Promise<unknown>): Promise<string> {
 }
 
 describe("Reminders on the Heron Reach seed", { timeout: 60_000 }, () => {
-  it("shows B1 under Overdue and N1 under Due within 7 days at R, each with who last acted", async () => {
+  it("shows B1 under Overdue, A1 ×2 and N1 under Due within 7 days, and B5 and B3 under Later at R", async () => {
     const reminders = await listReminders(database, associationId, R);
-    expect(reminders.filter((r) => r.code !== "B3").map((r) => [r.code, r.group])).toEqual([
+    expect(reminders.map((r) => [r.code, r.group])).toEqual([
       ["B1", "overdue"],
+      ["A1", "due_soon"],
+      ["A1", "due_soon"],
       ["N1", "due_soon"],
+      ["B5", "later"],
+      ["B3", "later"],
     ]);
+    // The tenant asked on Friday R−3 and the owner on Sunday R−1: both are due Friday R+4.
+    const accessRequests = reminders.filter((r) => r.code === "A1");
+    expect(accessRequests.map((r) => r.due)).toEqual([
+      { kind: "date", on: "2026-11-20" },
+      { kind: "date", on: "2026-11-20" },
+    ]);
+    expect(accessRequests.map((r) => r.record.name)).toContain("Access Request from Jordan Pike");
+    // Gulfline's Contract is being re-bid, so only Estero Aquatic's is ending: due R+10.
+    expect(reminders.find((r) => r.code === "B5")).toMatchObject({
+      record: { kind: "contract", name: "Estero Aquatic Management: Lake and wetland maintenance" },
+      due: { kind: "date", on: "2026-11-26" },
+      noActionNeeded: true,
+      lastActed: { name: DANA_WHITFIELD.name },
+    });
+  });
+
+  it("names who last acted on each record", async () => {
+    const reminders = await listReminders(database, associationId, R);
     expect(reminders.find((r) => r.code === "B1")).toMatchObject({
       record: { kind: "bid_request", name: expect.stringContaining("Common-area landscape maintenance") },
       href: `/associations/${associationId}/bid-requests/${landscapeId}`,
@@ -76,7 +99,7 @@ describe("Reminders on the Heron Reach seed", { timeout: 60_000 }, () => {
     const services = { database, run };
     const stillOpen = await openRecord(services, DANA_WHITFIELD, associationId, { kind: "bid_request", id: landscapeId }, R);
     expect(stillOpen.map((r) => r.code)).toEqual(["B1"]);
-    expect((await listReminders(database, associationId, R)).map((r) => r.code)).toEqual(["B1", "N1"]);
+    expect((await listReminders(database, associationId, R)).map((r) => r.code)).toEqual(["B1", "A1", "A1", "N1", "B5"]);
 
     // Opening it again writes nothing: there's nothing left to clear.
     const entries = (await listAuditEntries(database, associationId)).filter((e) => e.command === "reminder.record_opened");
@@ -86,7 +109,16 @@ describe("Reminders on the Heron Reach seed", { timeout: 60_000 }, () => {
     expect((await listAuditEntries(database, associationId)).filter((e) => e.command === "reminder.record_opened")).toHaveLength(1);
   });
 
-  it("refuses No action needed on B1 and N1, which clear only once done", async () => {
+  it("clears B5 with No action needed and a reason, logged, for every Manager", async () => {
+    const b5 = (await listReminders(database, associationId, R)).find((r) => r.code === "B5")!;
+    const reason = "The Board will let the lake contract end and bring the work in-house.";
+    await run(recordNoActionNeeded, DANA_WHITFIELD, { associationId, key: b5.key, reason });
+    expect((await listReminders(database, associationId, R)).map((r) => r.code)).toEqual(["B1", "A1", "A1", "N1"]);
+    const entry = (await listAuditEntries(database, associationId)).find((e) => e.command === "reminder.no_action_needed");
+    expect(entry?.detail).toEqual({ reminder: b5.key, code: "B5", title: b5.title, reason });
+  });
+
+  it("refuses No action needed on B1, N1 and A1, which clear only once done", async () => {
     const reason = "The Board wants to wait for one more Bid";
     expect(await refusal(run(recordNoActionNeeded, DANA_WHITFIELD, { associationId, key: `B1:${landscapeId}`, reason }))).toBe(
       "“Close bidding: the bid due date has passed” can't be marked No action needed: it clears only once it is done.",
@@ -94,21 +126,40 @@ describe("Reminders on the Heron Reach seed", { timeout: 60_000 }, () => {
     expect(await refusal(run(recordNoActionNeeded, DANA_WHITFIELD, { associationId, key: `N1:${draftNoticeId}`, reason }))).toBe(
       "“Publish the draft Notice” can't be marked No action needed: it clears only once it is done.",
     );
+    const a1 = (await listReminders(database, associationId, R)).find((r) => r.code === "A1")!;
+    expect(await refusal(run(recordNoActionNeeded, DANA_WHITFIELD, { associationId, key: a1.key, reason }))).toBe(
+      "“Grant or refuse the Access Request” can't be marked No action needed: it clears only once it is done.",
+    );
     expect(await refusal(run(recordNoActionNeeded, DANA_WHITFIELD, { associationId, key: "B1:nothing", reason }))).toBe(
       "That Reminder is no longer open.",
     );
   });
 
-  it("clears B1 when bidding closes and N1 when the Notice is Published", async () => {
+  it("closing the landscape bidding clears B1 and raises B2, due 7 days after close", async () => {
     await run(closeBidding, DANA_WHITFIELD, {
       associationId,
       bidRequestId: landscapeId,
       closedOn: "2026-11-16",
       authorisingDirector: MARJORIE_KEANE,
     });
-    expect((await listReminders(database, associationId, R)).map((r) => r.code)).toEqual(["N1"]);
+    const reminders = await listReminders(database, associationId, R);
+    expect(reminders.map((r) => r.code)).toEqual(["A1", "A1", "N1", "B2"]);
+    expect(reminders.find((r) => r.code === "B2")).toMatchObject({
+      record: { id: landscapeId },
+      title: "Publish the Bid List",
+      due: { kind: "date", on: "2026-11-23" },
+      group: "due_soon",
+    });
+  });
 
+  it("publishing the Notice clears N1 and raises its posting duty, N3", async () => {
     await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: draftNoticeId });
-    expect(await listReminders(database, associationId, R)).toEqual([]);
+    const reminders = await listReminders(database, associationId, R);
+    expect(reminders.map((r) => r.code)).toEqual(["A1", "A1", "N3", "B2"]);
+    expect(reminders.find((r) => r.code === "N3")).toMatchObject({
+      record: { id: draftNoticeId },
+      kind: "checklist",
+      due: { kind: "instant", at: new Date("2026-11-21T23:30:00Z") },
+    });
   });
 });

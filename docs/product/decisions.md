@@ -228,6 +228,11 @@ Nothing is pending from the grilling session of 2026-11-28. The open items it le
 
 | ID | Proposal or question | Status |
 | --- | --- | --- |
+| D-212 | The **Notice** lines after N1 are worked out from the meeting and agenda as last **Published**, or as drafted while a draft, and raise one line per **Notice**: N2 names each document waiting. N2 also applies to a draft, due by the document's own deadline (D-080), or at the meeting's start in an emergency. N6 is raised only for a **Bid Request** **Cancelled** before the meeting's start. Unlike N1, N2 to N6 stay after the meeting until they clear: N3 and N4 by **Not done**, N5 and N6 by **No action needed**. Interprets D-139. | Proposed in #67 |
+| D-213 | B2 is due 7 days after the close date on the **Bid List** version waiting to be **Published**. A version prepared by a later correction keeps that close date, so it may be **Overdue** at once. Interprets D-046 and D-139. | Proposed in #67 |
+| D-214 | B5 clears for a linked re-bid only while that **Bid Request** isn't **Cancelled**, and only if it was opened after the **Contract**'s latest renewal. After the end date, B5 stays **Overdue** until a renewal, a re-bid or **No action needed**. **No action needed** covers one term: after a renewal, B5 appears again 120 days before the new end date. Interprets D-136 and D-139. | Proposed in #67 |
+| D-215 | A1 is due on the 5th business day after the day an **Access Request** was received, so one received at a weekend counts from Monday. It is **Overdue** once that day ends, which on a weekend comes a day or two before the **Access Requests** page's own "more than 5 business days" prompt (D-058). Interprets D-136 and D-139. | Proposed in #67 |
+| D-216 | X2 sits on the **Roster**. **No action needed** on it holds for the two counts it was recorded against: a different mismatch raises it again. "Who last acted" on the **Roster** is the latest **Manager** change to it, exports aside. Interprets D-070, D-139 and D-210. | Proposed in #67 |
 | OPEN | The **Referral Fee** rate (D-032). | Product owner |
 | OPEN | What the **Association** pays for Mercurius HOA (D-031). | Before a live pilot |
 | OPEN | Florida counsel review of L-1 to L-11. | Before a live pilot |

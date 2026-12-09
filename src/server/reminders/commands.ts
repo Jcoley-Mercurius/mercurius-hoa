@@ -23,7 +23,7 @@ export const recordOpened = defineCommand<{ associationId: string; record: Recor
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx, actor, now, associationId }, { record }) {
-    const events = remindersOn(openReminders(await loadSnapshot(tx, associationId), now), record).filter(
+    const events = remindersOn(openReminders(await loadSnapshot(tx, associationId, now), now), record).filter(
       (reminder) => reminder.kind === "event",
     );
     if (events.length === 0) throw new CommandRefused(this.name, "Nothing on this record is waiting to be opened.");
@@ -55,7 +55,7 @@ export const recordNoActionNeeded = defineCommand<{ associationId: string; key: 
   associationId: (input) => input.associationId,
   async execute({ tx, actor, now, associationId }, input) {
     const reason = requiredText(this.name, "Why no action is needed", input.reason);
-    const reminder = openReminders(await loadSnapshot(tx, associationId), now).find((r) => r.key === input.key);
+    const reminder = openReminders(await loadSnapshot(tx, associationId, now), now).find((r) => r.key === input.key);
     if (!reminder) throw new CommandRefused(this.name, "That Reminder is no longer open.");
     if (!reminder.noActionNeeded) {
       throw new CommandRefused(this.name, `“${reminder.title}” can't be marked No action needed: it clears only once it is done.`);

@@ -6,13 +6,16 @@ import { openBidRequest } from "@/server/bid-requests/commands";
 import { addDays, localDate } from "@/server/clock/calendar";
 import { systemClock } from "@/server/clock/clock";
 import { createCommandRunner } from "@/server/commands/command";
+import { enterContract } from "@/server/contracts/commands";
 import { createDatabase } from "@/server/db/database";
+import { createFileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
 import { createNotice } from "@/server/notices/commands";
 import { inviteManager } from "@/server/people/invitations";
 import { formatCalendarDate } from "@/lib/format";
 import { LANDSCAPE_BID_REQUEST } from "@/seed/heron-reach";
-import { STAFF, uniqueEmail, uniqueSubdomain } from "../integration/support";
+import { fictionalPdf } from "@/seed/pdf";
+import { STAFF, uniqueEmail, uniqueSubdomain, upload } from "../integration/support";
 import { address } from "./addresses";
 import { acceptAndEnrol, expect, expectAxeClean } from "./workspace";
 
@@ -21,8 +24,12 @@ import { acceptAndEnrol, expect, expectAxeClean } from "./workspace";
  * Workspace screen for an Association. With bidding open past its due date (B1)
  * and a draft Board Meeting Notice due in two days (N1), it lists B1 under
  * Overdue and N1 under Due within 7 days, each linking its record and naming who
- * last acted, and the header counts both. axe runs on it. The server runs on the
- * real clock, so dates are set from today.
+ * last acted, and the header counts both. axe runs on it.
+ *
+ * Ticket 40: a Contract ending in 100 days (B5) shows under Later and on the
+ * Contract, and No action needed with a reason clears it (D-135).
+ *
+ * The server runs on the real clock, so dates are set from today.
  */
 
 test.describe.configure({ timeout: 300_000 });
@@ -31,6 +38,7 @@ const database = createDatabase();
 test.afterAll(() => database.close());
 
 const mailer = new MemoryTransport();
+const files = createFileStore();
 const run = createCommandRunner({ database, clock: systemClock, mailer });
 const EASTERN = "America/New_York";
 
@@ -89,6 +97,52 @@ test("Needs attention lists the overdue bidding and the draft Notice due soon, a
   await expect(page.getByRole("region", { name: "Needs attention" })).toContainText(
     `Close bidding: the bid due date has passed. Due ${formatCalendarDate(day(-1))} (overdue).`,
   );
+});
+
+test("No action needed, with a reason, clears a Contract ending", async ({ page }) => {
+  const { associationId } = await run(createAssociation, STAFF, {
+    legalName: "Egret Point Homeowners' Association, Inc.",
+    county: "Lee",
+    subdomain: uniqueSubdomain("e2e"),
+    demo: false,
+  });
+  const email = uniqueEmail("e2e");
+  await run(inviteManager, STAFF, { associationId, email });
+  const link = mailer.linksTo(email).find((url) => url.includes("/invitation/"))!;
+  await acceptAndEnrol(page, link, "Sam Egret");
+  await expect(page).toHaveURL(address("app", `/associations/${associationId}`));
+  const manager = { kind: "manager" as const, id: (await managerId(email))!, name: "Sam Egret" };
+
+  const signed = fictionalPdf({ title: "Lake maintenance agreement", paragraphs: ["Estero Aquatic treats the lakes monthly."] });
+  const { contractId } = await run(enterContract, manager, {
+    associationId,
+    party: "Estero Aquatic Management",
+    subject: "Lake and wetland maintenance",
+    signedOn: day(-280),
+    startsOn: day(-265),
+    endsOn: day(100),
+    firstYearValueCents: 9_600_00,
+    thirtyDayCancellation: true,
+    signedFile: { uploadId: await upload(files, associationId, signed, "application/pdf"), fileName: "signed.pdf" },
+  });
+  const title = `Start renewal or re-bid: it ends ${formatCalendarDate(day(100))}.`;
+
+  await page.goto(address("app", `/associations/${associationId}/contracts/${contractId}`));
+  await expect(page.getByRole("region", { name: "Needs attention" })).toContainText(`${title} Due ${formatCalendarDate(day(10))}.`);
+
+  await page.goto(address("app", `/associations/${associationId}`));
+  const later = page.getByRole("region", { name: "Later (1)" });
+  await expect(later).toContainText(title);
+  await later.getByText("No action needed").click();
+  const form = later.getByRole("form", { name: /^No action needed: Estero Aquatic Management/ });
+  await form.getByRole("button", { name: "Record No action needed" }).click();
+  await expect(form.getByRole("alert")).toContainText("Why no action is needed");
+  await expectAxeClean(page);
+
+  await form.getByLabel("Why no action is needed").fill("The Board is letting it end and will bring the work in-house.");
+  await form.getByRole("button", { name: "Record No action needed" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Recorded No action needed" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Needs attention", exact: true })).toContainText("Nothing needs attention.");
 });
 
 async function managerId(email: string): Promise<string | undefined> {

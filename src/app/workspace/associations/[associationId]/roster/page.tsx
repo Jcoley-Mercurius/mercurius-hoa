@@ -5,9 +5,12 @@ import { notFound } from "next/navigation";
 import { parcelCountNotes } from "@/server/associations/parcel-count";
 import { getAssociationRecord } from "@/server/associations/queries";
 import { peopleServices } from "@/server/people/runtime";
+import { listReminders } from "@/server/reminders/queries";
+import { remindersOn } from "@/server/reminders/reminders";
 import { getRoster, listRosterChanges } from "@/server/roster/queries";
 import { CheckboxField, SubmitButton } from "@/components/form";
 import { requireManagerOf } from "../../../session";
+import { RecordReminders } from "../reminders";
 import { AddParcelForm } from "./forms";
 import { RosterHistory } from "./history";
 
@@ -26,11 +29,12 @@ export default async function RosterPage({ params, searchParams }: Props) {
   const { associationId } = await params;
   const { uploaded, removed, invited } = await searchParams;
   await requireManagerOf(associationId);
-  const { database } = peopleServices();
-  const [record, roster, changes] = await Promise.all([
+  const { database, clock } = peopleServices();
+  const [record, roster, changes, reminders] = await Promise.all([
     getAssociationRecord(database, associationId),
     getRoster(database, associationId),
     listRosterChanges(database, associationId, 20),
+    listReminders(database, associationId, clock.now()),
   ]);
   if (!record) notFound();
   const differs = parcelCountNotes({ declared: record.declaredParcelCount, onRoster: record.rosterParcelCount }).find(
@@ -40,6 +44,11 @@ export default async function RosterPage({ params, searchParams }: Props) {
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
       <h1 className="text-3xl font-semibold">Roster</h1>
+      <RecordReminders
+        associationId={associationId}
+        reminders={remindersOn(reminders, { kind: "roster", id: associationId })}
+        timeZone={record.timeZone}
+      />
       <p className="mt-4 max-w-prose">
         Every Parcel and its owners, with each owner&apos;s mailing address and any notice e-mail they consented to.
         Owner Area access follows it: a person holding no Parcel here has no access. Only Managers see the Roster, and
