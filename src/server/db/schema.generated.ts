@@ -1190,11 +1190,34 @@ export interface StaffConsoleManagerInvitation {
 
 export interface StaffConsoleReferralBid {
   amountCents: Int8 | null;
+  beyondScope: string | null;
   candidateId: string | null;
+  channel: string | null;
+  enteredByKind: string | null;
+  enteredByName: string | null;
+  generalLiability: string | null;
+  generalLiabilityExpiresOn: string | null;
+  id: string | null;
+  licencesStated: string | null;
+  otherExclusions: string | null;
   priceBasis: string | null;
+  priceTerms: string | null;
+  reason: string | null;
   receivedOn: string | null;
   recordedAt: Timestamp | null;
+  startOn: string | null;
+  termMonths: number | null;
+  thirtyDayCancellation: string | null;
   version: number | null;
+  workersComp: string | null;
+  workersCompExpiresOn: string | null;
+}
+
+export interface StaffConsoleReferralBidMark {
+  bidVersionId: string | null;
+  mark: string | null;
+  note: string | null;
+  scopeLineId: string | null;
 }
 
 export interface StaffConsoleReferralMade {
@@ -1243,6 +1266,7 @@ export interface StaffConsoleReferralRequest {
   requestedById: string | null;
   scope: string | null;
   state: string | null;
+  timeZone: string | null;
   title: string | null;
   withdrawalReason: string | null;
   withdrawnAt: Timestamp | null;
@@ -1260,6 +1284,7 @@ export interface StaffConsoleReferralRequestScopeLine {
   description: string | null;
   position: number | null;
   referralRequestId: string | null;
+  scopeLineId: string | null;
 }
 
 export interface StaffConsoleStaffMember {
@@ -1433,6 +1458,7 @@ export interface DB {
   "staffConsole.managementFirmChange": StaffConsoleManagementFirmChange;
   "staffConsole.managerInvitation": StaffConsoleManagerInvitation;
   "staffConsole.referralBid": StaffConsoleReferralBid;
+  "staffConsole.referralBidMark": StaffConsoleReferralBidMark;
   "staffConsole.referralMade": StaffConsoleReferralMade;
   "staffConsole.referralQueue": StaffConsoleReferralQueue;
   "staffConsole.referralRequest": StaffConsoleReferralRequest;

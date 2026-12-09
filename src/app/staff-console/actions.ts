@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { safeNext } from "@/lib/routing/next-path";
+import { readBidForm } from "@/server/bid-requests/bid-form-data";
 import { CommandRefused } from "@/server/commands/command";
 import { withCookies } from "@/server/people/accept";
 import { currentRequest } from "@/server/people/runtime";
@@ -26,6 +27,7 @@ import {
   resetManagerSecondFactor,
   type FirmChange,
 } from "@/server/staff-console/managers";
+import { recordReferralBid } from "@/server/staff-console/referral-bids";
 import { answerNoFit } from "@/server/staff-console/referral-requests";
 import { makeReferral } from "@/server/staff-console/referrals";
 import { staffServices } from "@/server/staff-console/runtime";
@@ -346,4 +348,47 @@ export async function makeReferralAction(referralRequestId: string, _previous: F
   }
   revalidatePath("/referral-requests");
   redirect(`/referral-requests/${referralRequestId}?done=${warned ? "referred-with-warning" : "referred"}`);
+}
+
+// ---------------------------------------------------------------------------
+// Bids from Referrals (D-052, D-108)
+// ---------------------------------------------------------------------------
+
+/** A one-time address in quarantine for a referred Vendor's Bid, kept for its Association (D-123). */
+export async function beginReferralBidUploadAction(associationId: string): Promise<{ uploadId: string; url: string }> {
+  await requireStaff();
+  return staffServices().files.beginUpload(associationId);
+}
+
+/** Records a referred Candidate's Bid, or its next version, from the D-052 form. */
+export async function recordReferralBidAction(
+  referralRequestId: string,
+  candidateId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const staff = await requireStaff();
+  // What was typed, without the upload: the file is chosen again after a problem.
+  const values = Object.fromEntries(
+    [...form.entries()]
+      .filter(([key]) => !key.startsWith("$") && !key.startsWith("bidUploadId"))
+      .map(([key, value]) => [key, String(value)]),
+  );
+  const read = readBidForm(form, "bidUploadId");
+  if ("problem" in read) return { problem: read.problem, values };
+  let version: number;
+  try {
+    ({ version } = await recordReferralBid(staffServices(), staff, referralRequestId, candidateId, read.bid));
+  } catch (error) {
+    if (error instanceof CommandRefused) return { problem: error.message, values };
+    throw error;
+  }
+  revalidatePath(`/referral-requests/${referralRequestId}`);
+  return {
+    problem: null,
+    done:
+      version > 1
+        ? `Version ${version} recorded. Every earlier version is kept, and the Manager sees it on the Bid Request.`
+        : "Bid recorded. The Manager sees it on the Bid Request, entered by you.",
+  };
 }

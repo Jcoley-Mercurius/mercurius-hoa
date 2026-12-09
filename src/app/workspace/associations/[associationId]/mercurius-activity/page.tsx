@@ -58,6 +58,10 @@ function describe(entry: AuditEntry): string {
       return `Opened ${String(detail.documentTitle)}, shared on the Referral Request on ${String(detail.title)}`;
     case "referral.make":
       return `Referred ${String(detail.businessName)} (Marketplace ID ${String(detail.marketplaceId)}) to ${String(detail.title)}, introducing it by e-mail to ${String(detail.introducedTo)} with ${String(detail.managerCopied)} copied`;
+    case "bid_request.record_bid":
+      return Number(detail.version) > 1
+        ? `Recorded version ${String(detail.version)} of ${String(detail.businessName)}'s Bid on ${String(detail.title)}: ${String(detail.reason)}`
+        : `Recorded ${String(detail.businessName)}'s Bid on ${String(detail.title)}`;
     case "referral_request.no_fit":
       return `Answered the Referral Request on ${String(detail.title)}: No Marketplace Vendor fits${detail.reason ? `. ${String(detail.reason)}` : ""}`;
     default:

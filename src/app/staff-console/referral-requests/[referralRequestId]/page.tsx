@@ -182,19 +182,22 @@ export default async function ReferralRequestPage({ params, searchParams }: Prop
         </>
       )}
 
-      <ReferralsMade referrals={request.referralsMade} checks={checks} />
+      <ReferralsMade referralRequestId={request.id} referrals={request.referralsMade} checks={checks} />
     </PageFrame>
   );
 }
 
 /**
  * Staff's own Referrals on this request (D-103): each one's status, its own Bids
- * and the outcome for it alone, with the check recorded when it was made.
+ * and the outcome for it alone, with the check recorded when it was made, and a
+ * link to its Bid in full, where staff record it (D-108).
  */
 function ReferralsMade({
+  referralRequestId,
   referrals,
   checks,
 }: {
+  referralRequestId: string;
   referrals: readonly ReferralMade[];
   checks: ReadonlyMap<string, ReferralCheck>;
 }) {
@@ -227,11 +230,17 @@ function ReferralsMade({
                     {referral.bids.map((bid) => (
                       <li key={bid.version}>
                         Version {bid.version}: {describeAmount(bid.amountCents, bid.priceBasis)}, received{" "}
-                        {formatCalendarDate(bid.receivedOn)}
+                        {formatCalendarDate(bid.receivedOn)}, entered by {bid.enteredBy.name}
+                        {bid.possibleDuplicateOf !== null && ` (possible duplicate of version ${bid.possibleDuplicateOf})`}
                       </li>
                     ))}
                   </ol>
                 )}
+                <p className="mt-2">
+                  <Link href={`/referral-requests/${referralRequestId}/referrals/${referral.candidateId}`} prefetch={false}>
+                    {referral.bids.length > 0 ? `${referral.businessName}'s Bid, in full` : `Record ${referral.businessName}'s Bid`}
+                  </Link>
+                </p>
                 {check && (
                   <div className="mt-2">
                     <p className="text-muted-foreground">

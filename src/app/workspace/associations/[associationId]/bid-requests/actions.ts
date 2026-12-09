@@ -4,7 +4,8 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { parseDollars } from "@/lib/money";
-import { attachScopeDocument, recordBid, type BidForm } from "@/server/bid-requests/bids";
+import { readBidForm } from "@/server/bid-requests/bid-form-data";
+import { attachScopeDocument, recordBid } from "@/server/bid-requests/bids";
 import { writeComparisonNote } from "@/server/bid-requests/notes";
 import { cancelBidRequest, closeBidding, reopenBidding } from "@/server/bid-requests/closing";
 import { publishBidList } from "@/server/bid-requests/publish-bid-list";
@@ -22,16 +23,7 @@ import {
   type BidRequestDetails,
   type ManualOutcome,
 } from "@/server/bid-requests/commands";
-import type {
-  BidChannel,
-  BidStatement,
-  CandidateSource,
-  CompetitiveBidsAnswer,
-  GeneralLiabilityCover,
-  PriceBasis,
-  ScopeLineMark,
-  WorkersCompCover,
-} from "@/server/db/schema.generated";
+import type { CandidateSource, CompetitiveBidsAnswer } from "@/server/db/schema.generated";
 import { getFileStore } from "@/server/files/runtime";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../session";
@@ -253,8 +245,7 @@ export async function attachScopeDocumentAction(
 }
 
 /**
- * Records a Bid, or its next version, from the D-052 form. Each Scope Line's
- * mark and note arrive as mark:<id> and note:<id>.
+ * Records a Bid, or its next version, from the D-052 form.
  */
 export async function recordBidAction(
   associationId: string,
@@ -265,41 +256,9 @@ export async function recordBidAction(
 ): Promise<FormState> {
   const actor = await managerActor(associationId);
   const values = typedWithoutUpload(form, "bidUploadId");
-
-  const amount = text(form, "amount").trim();
-  const amountCents = amount === "" ? null : parseDollars(amount);
-  if (amount !== "" && amountCents === null) return { problem: "Enter the amount in dollars, such as 58,800.", values };
-  const term = text(form, "termMonths").trim();
-  const termMonths = term === "" ? null : /^\d+$/.test(term) ? Number(term) : NaN;
-  if (Number.isNaN(termMonths)) return { problem: "The term must be a whole number of months, such as 12.", values };
-
-  const scopeLines = [...form.keys()]
-    .filter((key) => key.startsWith("mark:"))
-    .map((key) => {
-      const scopeLineId = key.slice("mark:".length);
-      return { scopeLineId, mark: text(form, key) as ScopeLineMark, note: text(form, `note:${scopeLineId}`) };
-    });
-
-  const bid: BidForm = {
-    uploadId: text(form, "bidUploadId"),
-    receivedOn: text(form, "receivedOn"),
-    channel: text(form, "channel") as BidChannel,
-    amountCents,
-    priceBasis: text(form, "priceBasis") as PriceBasis,
-    termMonths,
-    startOn: text(form, "startOn"),
-    thirtyDayCancellation: text(form, "thirtyDayCancellation") as BidStatement,
-    generalLiability: text(form, "generalLiability") as GeneralLiabilityCover,
-    generalLiabilityExpiresOn: text(form, "generalLiabilityExpiresOn"),
-    workersComp: text(form, "workersComp") as WorkersCompCover,
-    workersCompExpiresOn: text(form, "workersCompExpiresOn"),
-    scopeLines,
-    priceTerms: text(form, "priceTerms"),
-    beyondScope: text(form, "beyondScope"),
-    otherExclusions: text(form, "otherExclusions"),
-    licencesStated: text(form, "licencesStated"),
-    reason: text(form, "reason"),
-  };
+  const read = readBidForm(form, "bidUploadId");
+  if ("problem" in read) return { problem: read.problem, values };
+  const { bid } = read;
   let version = 0;
   const refused = await attempt(async () => {
     ({ version } = await peopleServices().run(recordBid, actor, { associationId, bidRequestId, candidateId, ...bid }));

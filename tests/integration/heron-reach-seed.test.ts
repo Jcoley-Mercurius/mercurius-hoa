@@ -36,6 +36,7 @@ import { withCookies } from "@/server/people/accept";
 import { requestPasswordReset, resetPassword, signIn } from "@/server/people/sign-in";
 import {
   DANA_GULFLINE_NOTE,
+  DANA_PALMETTO_NOTE,
   DANA_WHITFIELD,
   DANA_WHITFIELD_EMAIL,
   GULFLINE_BID_FILE,
@@ -46,6 +47,7 @@ import {
   LANDSCAPE_SCOPE_DOCUMENT,
   MARJORIE_KEANE,
   MORGAN_REYES,
+  PALMETTO_BID_V2,
   MORGAN_REYES_EMAIL,
   PAST_ANNUAL_MEETING_AGENDA,
   PAST_BOARD_MEETING_CORRECTED_PLACE,
@@ -70,7 +72,7 @@ const R = new Date("2026-11-16T19:00:00Z");
 const calendarDayFromR = (days: number) => localDate(relativeToR(R, days), HERON_REACH_TIME_ZONE);
 
 // The seed runs dozens of commands, more as later tickets extend it.
-describe("Heron Reach seed", { timeout: 30_000 }, () => {
+describe("Heron Reach seed", { timeout: 60_000 }, () => {
   it("creates and launches the D-153 Association through the app's commands", async () => {
     // A further demo copy takes its own subdomain (D-150); the canonical one is
     // covered on a fresh database by the end-to-end tests.
@@ -417,8 +419,9 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       ["Gulfline Grounds LLC", "incumbent", "bid_received", null],
       ["Caloosa Turf & Tree Co.", "manager", "awaiting", null],
       ["Big Cypress Grounds", "manager", "awaiting", null],
-      // Morgan refers the two demo Vendors at R−10; Sunrise declines at R−8.
-      ["Palmetto Edge Landscaping Inc.", "referral", "awaiting", null],
+      // Morgan refers the two demo Vendors at R−10; Sunrise declines at R−8, and
+      // Morgan records Palmetto's Bid at R−6.
+      ["Palmetto Edge Landscaping Inc.", "referral", "bid_received", null],
       ["Sunrise Lawn Pros", "referral", "declined", null],
     ]);
     expect(landscape?.rebidOf).toMatchObject({ party: "Gulfline Grounds LLC", subject: "Common-area landscape maintenance" });
@@ -436,6 +439,10 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       ["bid_request.write_note", DANA_WHITFIELD.name, "2026-11-04T19:00:00.000Z"],
       // R−8: Sunday 8 November 2026, 2:00 pm EST.
       ["bid_request.set_candidate_outcome", DANA_WHITFIELD.name, "2026-11-08T19:00:00.000Z"],
+      // R−6 and R−3: Morgan records Palmetto's Bid and its revision; Dana notes it.
+      ["bid_request.record_bid", MORGAN_REYES.name, "2026-11-10T19:00:00.000Z"],
+      ["bid_request.record_bid", MORGAN_REYES.name, "2026-11-13T19:00:00.000Z"],
+      ["bid_request.write_note", DANA_WHITFIELD.name, "2026-11-13T19:00:00.000Z"],
     ]);
   });
 
@@ -527,23 +534,94 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
     expect(Buffer.from(original!.bytes).equals(await readFile(GULFLINE_BID_FILE))).toBe(true);
   });
 
-  it("has Dana's note on Gulfline's Bid in the Bid Comparison, and leaves the overall note to the presenter (D-053)", async () => {
+  it("has Morgan record Palmetto's v1 at R−6 and v2 at R−3 from the Staff Console (D-108, D-155)", async () => {
+    const subdomain = uniqueSubdomain("heronreach");
+    const files = createFileStore();
+    const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain, files });
+    const [summary] = await listBidRequests(database, associationId);
+    const landscape = (await getBidRequest(database, associationId, summary!.id, R))!;
+    const palmetto = landscape.candidates.find((c) => c.businessName === "Palmetto Edge Landscaping Inc.")!;
+    const { versions } = (await getCandidateBids(database, associationId, landscape.id, palmetto.id))!;
+
+    // Newest first, each entered by Morgan.
+    expect(versions).toHaveLength(2);
+    expect(versions[1]).toMatchObject({
+      version: 1,
+      reason: null,
+      recordedAt: new Date("2026-11-10T19:00:00.000Z"),
+      enteredBy: { kind: "staff", name: MORGAN_REYES.name },
+      receivedOn: "2026-11-10", // R−6
+      channel: "email",
+      amountCents: 56_900_00,
+      priceBasis: "per_year",
+      termMonths: 12,
+      thirtyDayCancellation: "yes",
+      late: false,
+      possibleDuplicateOf: null,
+    });
+    expect(versions[0]).toMatchObject({
+      version: 2,
+      reason: PALMETTO_BID_V2.reason,
+      recordedAt: new Date("2026-11-13T19:00:00.000Z"),
+      enteredBy: { kind: "staff", name: MORGAN_REYES.name },
+      receivedOn: "2026-11-13", // R−3
+      amountCents: 54_200_00,
+      annualEquivalentCents: 54_200_00,
+      termMonths: 24,
+      startOn: "2027-01-16", // the desired start, R+61
+      // 60 days' notice, so not on 30 (D-052).
+      thirtyDayCancellation: "no",
+      priceTerms: "Fixed at $54,200 a year for 24 months. Either party may end it on 60 days' notice.",
+      generalLiability: "on_file",
+      workersComp: "on_file",
+      late: false,
+      possibleDuplicateOf: null,
+    });
+    expect(versions[0]!.fileId).not.toBe(versions[1]!.fileId);
+    // Annual mulch and irrigation repairs at extra cost; the rest included.
+    expect(versions[0]!.marks.map((m) => [m.mark, m.note])).toEqual([
+      ["included", null],
+      ["included", null],
+      ["included", null],
+      ["included", null],
+      ["included", null],
+      ["extra_cost", "$60/hr"],
+      ["extra_cost", "$48 per cubic yard installed"],
+      ["included", null],
+    ]);
+    const original = await database.inAssociation(associationId, (tx) => files.read(tx, versions[0]!.fileId));
+    expect(original?.file.contentType).toBe("application/pdf");
+
+    // Dana reads what Morgan recorded as Mercurius activity (D-114).
+    const activity = (await listMercuriusActivity(database, associationId)).filter(
+      (e) => e.command === "bid_request.record_bid",
+    );
+    expect(activity.map((e) => [e.actor.name, (e.detail as { version: number }).version])).toEqual([
+      [MORGAN_REYES.name, 2],
+      [MORGAN_REYES.name, 1],
+    ]);
+  });
+
+  it("has Dana's notes on Gulfline's and Palmetto's Bids in the Bid Comparison, and leaves the overall note to the presenter (D-053)", async () => {
     const subdomain = uniqueSubdomain("heronreach");
     const { associationId } = await seedHeronReach({ database, clock: new FakeClock(R), resetMoment: R, subdomain });
     const [summary] = await listBidRequests(database, associationId);
     const { comparison } = (await getBidComparison(database, associationId, summary!.id, R))!;
 
     expect(comparison.stamp).toBe("Bidding open as of November 16, 2026");
-    expect(comparison.vendors.map((v) => [v.businessName, v.source])).toEqual([["Gulfline Grounds LLC", "Incumbent"]]);
+    expect(comparison.vendors.map((v) => [v.businessName, v.source, v.referralFee])).toEqual([
+      ["Gulfline Grounds LLC", "Incumbent", null],
+      ["Palmetto Edge Landscaping Inc.", expect.any(String), REFERRAL_FEE_LINE],
+    ]);
     expect(comparison.summaryRows.find((row) => row.key === "managerNote")!.cells).toEqual([
       { lines: [DANA_GULFLINE_NOTE], flags: [], writtenBy: DANA_WHITFIELD.name },
+      { lines: [DANA_PALMETTO_NOTE], flags: [], writtenBy: DANA_WHITFIELD.name },
     ]);
     expect(comparison.overallNote).toBeNull();
     // Caloosa's e-mailed Bid is left for the presenter to record (D-155).
     expect(comparison.withoutBids.map((c) => [c.businessName, c.response, c.referralFee])).toEqual([
       ["Big Cypress Grounds", "Awaiting", null],
       ["Caloosa Turf & Tree Co.", "Awaiting", null],
-      ["Palmetto Edge Landscaping Inc.", "Awaiting", REFERRAL_FEE_LINE],
       ["Sunrise Lawn Pros", "Declined", REFERRAL_FEE_LINE],
     ]);
   });
