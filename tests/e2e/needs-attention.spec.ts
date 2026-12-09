@@ -39,7 +39,7 @@ test.afterAll(() => database.close());
 
 const mailer = new MemoryTransport();
 const files = createFileStore();
-const run = createCommandRunner({ database, clock: systemClock, mailer });
+const run = createCommandRunner({ database, clock: systemClock, mailer, files });
 const EASTERN = "America/New_York";
 
 /** A day from today in US Eastern, YYYY-MM-DD. */
