@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { sectionInfo } from "@/lib/association-documents";
-import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
+import { BID_REQUEST_STATE_NAMES, CONTRACT_REFERRAL_FEE_LINE } from "@/lib/bid-requests";
 import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
 import { formatDollars } from "@/lib/money";
 import { getContract, type ContractHistoryEntry } from "@/server/contracts/queries";
@@ -37,7 +37,7 @@ export default async function ContractPage({ params }: Props) {
   const { database, clock } = peopleServices();
   const detail = await getContract(database, associationId, contractId, clock.now());
   if (!detail) notFound();
-  const { contract, history, publications, rebids, fromBidRequest, disposal, today, timeZone } = detail;
+  const { contract, history, publications, rebids, fromBidRequest, referralFee, disposal, today, timeZone } = detail;
   const fileHref = (fileId: string) => `/associations/${associationId}/files/${fileId}`;
 
   return (
@@ -59,6 +59,7 @@ export default async function ContractPage({ params }: Props) {
           </Link>
         </p>
       )}
+      {referralFee && <p className="mt-2">{CONTRACT_REFERRAL_FEE_LINE}</p>}
       {contract.flaggedSections.map((section) => (
         <p key={section} className="mt-2 w-fit rounded-md bg-notice px-2 py-1 text-notice-foreground">
           Flagged: also listed under {sectionInfo(section).heading} ({sectionInfo(section).citation}).

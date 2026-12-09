@@ -55,6 +55,11 @@ export function PageFrame({
                     </Link>
                   </li>
                   <li>
+                    <Link href="/referral-fees" prefetch={false}>
+                      Referral Fees
+                    </Link>
+                  </li>
+                  <li>
                     <Link href="/staff" prefetch={false}>
                       Staff
                     </Link>

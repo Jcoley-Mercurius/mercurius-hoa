@@ -108,6 +108,10 @@ export const correctContract = defineCommand<
   async execute(context, { contractId, changes }) {
     const current = await currentVersion(context.tx, this.name, contractId);
     const next = contractDetails(this.name, { ...detailsOf(current), ...changes });
+    if (next.firstYearValueCents === null && (await firstTermFromSelection(context.tx, contractId))) {
+      // Required on a Contract from a Bid Request (D-173); a Referral Fee is worked out from it (D-113).
+      throw new CommandRefused(this.name, "The first-year value is required for a Contract from a Bid Request.");
+    }
 
     const changed: Record<string, Json> = {};
     for (const [field, value] of Object.entries(next) as [keyof CheckedDetails, Json][]) {
@@ -283,6 +287,27 @@ export async function currentVersion(tx: Tx, command: string, contractId: string
 }
 
 type CurrentVersion = Awaited<ReturnType<typeof currentVersion>>;
+
+/**
+ * Whether a Contract was signed after a Selection and is still in its first
+ * term: its first-year value is then the one the Bid Request recorded, and a
+ * Referral Fee follows it. A renewal's value is optional, as at entry (D-049).
+ */
+async function firstTermFromSelection(tx: Tx, contractId: string): Promise<boolean> {
+  const contract = await tx
+    .selectFrom("contract")
+    .select(["selectionId"])
+    .where("id", "=", contractId)
+    .executeTakeFirst();
+  if (!contract?.selectionId) return false;
+  const renewal = await tx
+    .selectFrom("contractVersion")
+    .select("id")
+    .where("contractId", "=", contractId)
+    .where("change", "=", "renewed")
+    .executeTakeFirst();
+  return !renewal;
+}
 
 function detailsOf(version: CurrentVersion): CheckedDetails {
   return {

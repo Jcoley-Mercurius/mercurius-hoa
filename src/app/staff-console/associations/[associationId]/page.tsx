@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { formatInstant } from "@/lib/format";
+import { formatDollars } from "@/lib/money";
+import { feeAmountCents, FEE_STATUS_LABELS } from "@/server/referrals/fee";
+import { referralFeesOf } from "@/server/staff-console/referral-fees";
 import { hoaDomain, siteOrigin } from "@/server/env";
 import { getAssociationSetup, setupName } from "@/server/staff-console/associations";
 import { staffServices } from "@/server/staff-console/runtime";
@@ -56,6 +60,7 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
   const { firm } = association;
   const doneMessage = done && Object.hasOwn(DONE, done) ? DONE[done as AddressDone] : null;
   const { ownDomain, departure } = association;
+  const fees = await referralFeesOf(services, association.id);
 
   return (
     <PageFrame title={setupName(association)} staff={staff}>
@@ -274,6 +279,33 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
                 <ReleaseDomainForm associationId={association.id} domain={ownDomain.domain} />
               </>
             )}
+          </>
+        )}
+      </section>
+
+      <section aria-labelledby="fees-heading" className="mt-12 border-t border-border pt-8">
+        <h2 id="fees-heading" className="mb-4 text-2xl font-semibold">
+          Referral Fees
+        </h2>
+        {fees.length === 0 ? (
+          <p>No Referral Fees from this Association.</p>
+        ) : (
+          <>
+            {association.demo && (
+              <p className="mb-4 max-w-prose">
+                Demo entries: they show only here, and are left out of the ledger&apos;s totals and export.
+              </p>
+            )}
+            <ul className="max-w-3xl list-disc pl-6">
+              {fees.map((fee) => (
+                <li key={fee.id} className="mb-2">
+                  <Link href={`/referral-fees/${fee.id}`} prefetch={false}>
+                    {fee.businessName}
+                  </Link>
+                  , {fee.bidRequestTitle}: {formatDollars(feeAmountCents(fee))}, {FEE_STATUS_LABELS[fee.status]}
+                </li>
+              ))}
+            </ul>
           </>
         )}
       </section>
