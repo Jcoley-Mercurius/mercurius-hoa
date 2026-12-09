@@ -474,7 +474,10 @@ describe("Heron Reach seed", { timeout: 30_000 }, () => {
       ["Palmetto Edge Landscaping Inc.", "DEMO-0001", "2026-11-06"],
       ["Sunrise Lawn Pros", "DEMO-0002", "2026-11-06"],
     ]);
-    const introductions = copies.filter((copy) => copy.kind === "referral_introduction");
+    // Both were made the same moment, so they're compared in a fixed order.
+    const introductions = copies
+      .filter((copy) => copy.kind === "referral_introduction")
+      .toSorted((a, b) => a.recipients[0]!.localeCompare(b.recipients[0]!));
     expect(introductions.map((copy) => [copy.recipients, copy.status, copy.createdAt.toISOString()])).toEqual([
       [["bids@palmettoedge.example.com", DANA_WHITFIELD_EMAIL], NOT_SENT_DEMONSTRATION, "2026-11-06T19:00:00.000Z"],
       [["office@sunriselawnpros.example.com", DANA_WHITFIELD_EMAIL], NOT_SENT_DEMONSTRATION, "2026-11-06T19:00:00.000Z"],

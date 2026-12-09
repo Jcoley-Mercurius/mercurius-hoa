@@ -210,6 +210,7 @@ describe("closing bidding", () => {
             amountCents: 4_600_00,
             priceBasis: "per_month",
             receivedOn: "2026-11-14",
+            referred: false,
           },
           {
             candidateId: ids.gulfline,
@@ -217,6 +218,7 @@ describe("closing bidding", () => {
             amountCents: 58_800_00,
             priceBasis: "per_year",
             receivedOn: "2026-11-12",
+            referred: false,
           },
         ],
       },
