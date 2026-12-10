@@ -78,7 +78,8 @@ test("a presenter resets their demo, and staff find the old copy archived", asyn
   const row = archived.getByRole("row", { name: new RegExp(`${subdomain}\\.localhost`) });
   await expect(row).toContainText("by Pat Presenter (Manager)");
   await expectAxeClean(page);
-  await row.getByRole("link", { name: "Heron Reach" }).click();
+  // The "Replaced by" cell links to the fresh copy under the same name; open the archived one.
+  await row.getByRole("rowheader").getByRole("link", { name: "Heron Reach" }).click();
   await expect(page.getByRole("status")).toContainText("An archived demo");
   await expect(page.getByRole("button", { name: "Reset the demo" })).toHaveCount(0);
   await expectAxeClean(page);
