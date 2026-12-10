@@ -116,8 +116,9 @@ export interface FileStore {
   /** A kept file of the transaction's Association, with its bytes, or null. */
   read(tx: Tx, fileId: string): Promise<{ file: StoredFile; bytes: Uint8Array } | null>;
   /**
-   * The bytes of a kept file by its records key, for a Staff Console function
-   * that has checked the file may be read and returned its key.
+   * The bytes of a kept file by its records key, for a command that has checked
+   * the file may be read and returned its key: a Staff Console function, or the
+   * records export, which reads its files after its transaction (D-073).
    */
   readKept(storageKey: string): Promise<Uint8Array>;
 }

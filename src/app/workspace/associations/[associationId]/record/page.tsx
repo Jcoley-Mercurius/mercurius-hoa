@@ -8,6 +8,7 @@ import { fiscalYearMonths, fiscalYearOf } from "@/server/associations/fiscal-yea
 import { parcelCountNotes } from "@/server/associations/parcel-count";
 import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
 import { peopleServices } from "@/server/people/runtime";
+import { CheckboxField, SubmitButton } from "@/components/form";
 import { requireManagerOf } from "../../../session";
 import { ChangeHistory } from "../change-history";
 import {
@@ -32,10 +33,9 @@ export default async function AssociationRecordPage({ params }: Props) {
   const { database, clock } = peopleServices();
   const record = await getAssociationRecord(database, associationId);
   if (!record) notFound();
-  const history = (await listAuditEntries(database, associationId))
-    .filter((entry) => entry.command.startsWith("association."))
-    .reverse()
-    .slice(0, 15);
+  const entries = (await listAuditEntries(database, associationId)).reverse();
+  const history = entries.filter((entry) => entry.command.startsWith("association.")).slice(0, 15);
+  const exports = entries.filter((entry) => entry.command === "records.export").slice(0, 5);
 
   const currentYear = fiscalYearOf(clock.now(), record.fiscalYearStartMonth, record.timeZone);
   const years = [...new Set([currentYear + 1, currentYear, currentYear - 1, currentYear - 2, ...record.budgets.map((b) => b.fiscalYear)])]
@@ -161,6 +161,30 @@ export default async function AssociationRecordPage({ params }: Props) {
           <p className="max-w-prose">A demo Association sends no weekday e-mail to its Managers.</p>
         ) : (
           <DigestEmailForm associationId={associationId} digestEmail={record.digestEmail} />
+        )}
+      </Section>
+
+      <Section id="export" title="Records export">
+        <p className="mb-4 max-w-prose">
+          Everything the Association keeps here, so it never loses its Official Records: every Notice and each of its
+          versions and affidavits, the Association documents, Contracts, Bid Requests and Bids, Board Packets, the
+          Roster, the access history and the full log of changes, with every file. It downloads as a ZIP of CSVs and
+          files. Owners&apos; e-mail addresses and telephone numbers are left out unless you include them, and every
+          export is logged with whether it did.
+        </p>
+        <form method="post" action={`/associations/${associationId}/records-export`} aria-label="Download the records export">
+          <CheckboxField
+            name="includeContacts"
+            label="Include owners' e-mail addresses and telephone numbers"
+            hint="From the Roster, the Owner Area invitations and the Access Requests. Keep the file private: they are not accessible to other owners (§ 720.303(5)(g)6)."
+          />
+          <SubmitButton>Download the records export</SubmitButton>
+        </form>
+        {exports.length > 0 && (
+          <>
+            <h3 className="mt-6 mb-3 text-xl font-semibold">Latest exports</h3>
+            <ChangeHistory entries={exports} timeZone={record.timeZone} />
+          </>
         )}
       </Section>
 

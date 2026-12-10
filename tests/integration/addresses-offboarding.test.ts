@@ -8,6 +8,7 @@ import { CommandRefused, createCommandRunner, READ_ONLY } from "@/server/command
 import { createDatabase } from "@/server/db/database";
 import { FAKE_APEX_IP, FakeDomainHosting } from "@/server/domains/hosting";
 import { MemoryTransport } from "@/server/mail/transport";
+import { exportRecords } from "@/server/records-export/export";
 import { exportRoster } from "@/server/roster/commands";
 import { loadPublicSite } from "@/server/site/public-site";
 import {
@@ -235,6 +236,9 @@ describe("leaving Mercurius HOA", () => {
     );
     const exported = await run(exportRoster, manager, { associationId, includeContacts: false });
     expect(exported.csv).toBeTruthy();
+    // So it keeps its Official Records (D-073).
+    const records = await run(exportRecords, manager, { associationId, includeContacts: false });
+    expect(records.documents.find((d) => d.path === "association/departure.csv")?.text).toContain("Dana Director");
 
     // Nor can staff, and it leaves only once.
     await expect(changeSubdomain(services, staff, associationId, uniqueSubdomain())).rejects.toThrow(
