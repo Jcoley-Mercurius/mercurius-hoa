@@ -117,8 +117,9 @@ export function createCommandRunner({
       if (actor.kind === "manager" && !(await holdsManagerRole(tx, associationId, actor.id))) {
         throw new CommandRefused(command.name, `${actor.name} is not a Manager of this Association.`);
       }
-      if (!command.readsOnly && (await hasLeft(tx, associationId))) {
-        throw new CommandRefused(command.name, READ_ONLY);
+      if (!command.readsOnly) {
+        const reason = await readOnlyReason(tx, associationId);
+        if (reason) throw new CommandRefused(command.name, reason);
       }
 
       const sendEmail = async (email: EmailToSend) => {
@@ -176,13 +177,23 @@ export function createCommandRunner({
 /** Why nothing changes for an Association that has left (D-073). Row-level security refuses it too. */
 export const READ_ONLY = "This Association has left Mercurius HOA, so its records are read-only.";
 
-async function hasLeft(tx: Tx, associationId: string): Promise<boolean> {
+/** Why nothing changes for a demo archived by a reset (D-157). */
+export const ARCHIVED_DEMO = "This demo was reset, so this copy is archived and its records are read-only.";
+
+/** Why the Association's records are read-only, or null while they aren't. */
+async function readOnlyReason(tx: Tx, associationId: string): Promise<string | null> {
   const departure = await tx
     .selectFrom("associationDeparture")
     .select("associationId")
     .where("associationId", "=", associationId)
     .executeTakeFirst();
-  return departure !== undefined;
+  if (departure) return READ_ONLY;
+  const archived = await tx
+    .selectFrom("demoArchive")
+    .select("associationId")
+    .where("associationId", "=", associationId)
+    .executeTakeFirst();
+  return archived ? ARCHIVED_DEMO : null;
 }
 
 async function holdsManagerRole(tx: Tx, associationId: string, personId: string): Promise<boolean> {

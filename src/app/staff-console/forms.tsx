@@ -4,7 +4,16 @@ import { useActionState } from "react";
 
 import { EnrolStep } from "@/components/enrol-step";
 import { withUploadedFile } from "@/components/upload-file";
-import { CheckboxField, CodeField, Field, FormProblem, SavedStatus, SelectField, SubmitButton } from "@/components/form";
+import {
+  CheckboxField,
+  CodeField,
+  Field,
+  FormProblem,
+  PendingStatus,
+  SavedStatus,
+  SelectField,
+  SubmitButton,
+} from "@/components/form";
 import type { Enrolment } from "@/server/people/sign-in";
 import {
   beginEnrolmentAction,
@@ -17,9 +26,11 @@ import {
   createAssociationAction,
   recordDepartureAction,
   releaseDomainAction,
+  resetDemoAction,
   resetManagerFactorAction,
   resetSecondFactorAction,
   secondFactorAction,
+  setUpDemoAction,
   signInAction,
   type FormState,
 } from "./actions";
@@ -265,6 +276,64 @@ export function RecordDepartureForm({ associationId }: { associationId: string }
         value="yes"
       />
       <SubmitButton>Record that the Association has left</SubmitButton>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Demos (D-150, D-157)
+// ---------------------------------------------------------------------------
+
+/** The seed takes a while: say so while it runs. */
+const SEEDING = "Building the demo from the Heron Reach seed. This takes a minute or two: keep this page open.";
+
+export function SetUpDemoForm() {
+  const [state, action] = useActionState(setUpDemoAction, EMPTY);
+  const problems = state.fieldProblems ?? {};
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <Field
+        label="Mercurius subdomain"
+        hint="The demo's own address, such as the prospect's name followed by -demo. Lower-case letters, digits and hyphens."
+        name="subdomain"
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        defaultValue={state.values?.subdomain}
+        required
+        problem={problems.subdomain}
+      />
+      <Field
+        label="Presenter's e-mail address"
+        hint="They are e-mailed a Manager invitation that lasts 7 days. A Mercurius address may manage a demo."
+        name="managerEmail"
+        type="email"
+        autoComplete="off"
+        spellCheck={false}
+        defaultValue={state.values?.managerEmail}
+        required
+        problem={problems.managerEmail}
+      />
+      <SubmitButton>Set up the demo and invite the presenter</SubmitButton>
+      <PendingStatus>{SEEDING}</PendingStatus>
+    </form>
+  );
+}
+
+export function ResetDemoForm({ associationId, address }: { associationId: string; address: string }) {
+  const [state, action] = useActionState(resetDemoAction.bind(null, associationId), EMPTY);
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <CheckboxField
+        label="Replace this demo with a fresh copy of the seed"
+        hint={`Everything done in it since it was seeded is left behind in the archived copy. The fresh copy serves ${address}, and its Managers sign in to it as before.`}
+        name="confirm"
+        value="yes"
+      />
+      <SubmitButton>Reset the demo</SubmitButton>
+      <PendingStatus>{SEEDING}</PendingStatus>
     </form>
   );
 }

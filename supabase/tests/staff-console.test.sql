@@ -137,7 +137,10 @@ select columns_are('staff_console', 'association_setup',
     'left_at', 'left_authorising_director', 'left_written_instruction',
     -- The Management Firm's name and telephone, already public on the homepage,
     -- for the phone check before a Manager's second factor is reset (ticket 32).
-    'firm_name', 'firm_phone'],
+    'firm_name', 'firm_phone',
+    -- Whether a demo is archived by a reset, by whom, and which copy replaced
+    -- which (ticket 46).
+    'archived_at', 'archived_from_subdomain', 'replaced_by', 'archived_by_kind', 'archived_by_name', 'replaces'],
   'the setup view shows no budget, and no record or homepage field but the firm''s public contact');
 select columns_are('staff_console', 'association_manager',
   array['association_id', 'person_id', 'name', 'email', 'granted_at',

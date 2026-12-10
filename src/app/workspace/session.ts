@@ -3,6 +3,7 @@ import "server-only";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 
+import { currentReplacement } from "@/server/demo/reset";
 import { managedAssociations, type ManagedAssociation } from "@/server/people/invitations";
 import { currentRequest, peopleServices } from "@/server/people/runtime";
 import { signedInPerson, type SignedInPerson } from "@/server/people/sign-in";
@@ -31,12 +32,19 @@ export const currentManager = cache(async () => {
   return { person, associations };
 });
 
-/** The Association a Workspace screen covers; a 404 for anyone who doesn't manage it. */
+/**
+ * The Association a Workspace screen covers; a 404 for anyone who doesn't
+ * manage it. A demo that was reset sends its Managers on to the fresh copy (D-157).
+ */
 export async function requireManagerOf(
   associationId: string,
 ): Promise<{ person: SignedInPerson; association: ManagedAssociation; associations: ManagedAssociation[] }> {
   const { person, associations } = await currentManager();
   const association = associations.find((a) => a.id === associationId);
-  if (!association) notFound();
+  if (!association) {
+    const replacement = await currentReplacement(peopleServices().database, associationId);
+    if (replacement && associations.some((a) => a.id === replacement)) redirect(`/associations/${replacement}`);
+    notFound();
+  }
   return { person, association, associations };
 }

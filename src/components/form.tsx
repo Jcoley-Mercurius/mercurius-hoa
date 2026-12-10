@@ -117,6 +117,19 @@ export function SubmitButton({ children, className }: { children: React.ReactNod
   );
 }
 
+/**
+ * Says what is happening while the form's action runs, for an action that takes
+ * a while. The live region is always there, so a screen reader announces it.
+ */
+export function PendingStatus({ children }: { children: React.ReactNode }) {
+  const { pending } = useFormStatus();
+  return (
+    <p role="status" className="mt-3 max-w-prose font-semibold">
+      {pending ? children : null}
+    </p>
+  );
+}
+
 const CONTROL = "mt-2 block w-full max-w-md rounded-md border-2 border-foreground/60 bg-white px-3 py-2 text-lg";
 
 function Labelled({

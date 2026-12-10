@@ -35,16 +35,15 @@ import type { SnapshotDocuments } from "./documents";
 
 /**
  * Every open Reminder for an Association at `now`, most urgent first. One that
- * has left Mercurius HOA has none: its records are read-only (D-073).
+ * has left Mercurius HOA, or a demo archived by a reset, has none: its records
+ * are read-only (D-073, D-157).
  */
 export async function listReminders(database: Database, associationId: string, now: Date): Promise<Reminder[]> {
   return database.inAssociation(associationId, async (tx) => {
-    const departure = await tx
-      .selectFrom("associationDeparture")
-      .select("associationId")
-      .where("associationId", "=", associationId)
-      .executeTakeFirst();
-    return departure ? [] : openReminders(await loadSnapshot(tx, associationId, now), now);
+    const { rows } = await sql<{ readOnly: boolean }>`
+      select public.association_read_only(${associationId}::uuid) as "readOnly"
+    `.execute(tx);
+    return rows[0]?.readOnly ? [] : openReminders(await loadSnapshot(tx, associationId, now), now);
   });
 }
 

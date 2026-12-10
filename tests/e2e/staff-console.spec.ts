@@ -32,7 +32,8 @@ test("staff sign in, enrol, and set up an Association by inviting its first Mana
   const setupKey = await firstStaffSignIn(page, email);
 
   // Setup facts only: the seeded demo is listed with its status, nothing more.
-  const heronReach = page.getByRole("row", { name: /Heron Reach/ });
+  // By its address: other demos made from the seed share its name (D-150).
+  const heronReach = page.getByRole("row", { name: /heronreach-demo\.localhost/ });
   await expect(heronReach).toContainText("Demo");
   await expect(heronReach).toContainText("heronreach-demo.localhost");
   await expect(heronReach).toContainText("Live");

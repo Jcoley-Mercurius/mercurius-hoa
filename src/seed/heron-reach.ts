@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 
 import { TZDate } from "@date-fns/tz";
 
@@ -105,6 +106,16 @@ import {
  * recorded, through the Staff Console as Morgan Reyes (D-153 to D-155).
  */
 
+/**
+ * A file the seed uploads, by its path from the project root. Not
+ * `new URL(..., import.meta.url)`: inside the app, where a demo reset runs the
+ * seed (D-157), the bundler turns that into a URL Node can't read. The reset's
+ * pages ship these files through outputFileTracingIncludes in next.config.ts.
+ */
+function seedFile(name: string): string {
+  return path.join(process.cwd(), "src", "seed", "files", name);
+}
+
 export const HERON_REACH_TIME_ZONE = "America/New_York";
 export const HERON_REACH_SUBDOMAIN = "heronreach-demo";
 
@@ -164,7 +175,7 @@ export const HERON_REACH = {
     "This website carries the Association's meeting notices and, for parcel owners, its official documents.",
   /** An illustration, not a photograph: Heron Reach is fictional. */
   homepagePhoto: {
-    file: new URL("./files/heron-reach-homepage.jpg", import.meta.url),
+    file: seedFile("heron-reach-homepage.jpg"),
     contentType: "image/jpeg",
     altText: "Illustration of a heron standing in the lake at sunrise, with homes and palms along the far shore.",
   },
@@ -392,7 +403,7 @@ export const LANDSCAPE_BID_REQUEST = {
 /** The scope document Dana attaches when she opens it (D-042): a short watermarked fictional PDF (D-154). */
 export const LANDSCAPE_SCOPE_DOCUMENT = {
   title: "Landscape maintenance scope of work",
-  file: new URL("./files/landscape-scope-of-work.pdf", import.meta.url),
+  file: seedFile("landscape-scope-of-work.pdf"),
 } as const;
 
 /**
@@ -400,7 +411,7 @@ export const LANDSCAPE_SCOPE_DOCUMENT = {
  * $58,800 a year billed monthly, 12 months, the Board may cancel on 30 days'
  * notice, and every Scope Line included but irrigation repairs at $65 an hour.
  */
-export const GULFLINE_BID_FILE = new URL("./files/gulfline-landscape-bid.pdf", import.meta.url);
+export const GULFLINE_BID_FILE = seedFile("gulfline-landscape-bid.pdf");
 export const GULFLINE_BID_EXTRA_COST = { scopeLine: "Irrigation repairs", note: "$65/hr" } as const;
 export const GULFLINE_BID = {
   channel: "email",
@@ -531,6 +542,7 @@ export async function seedHeronReach({
   presenter,
   patAlvarezPassword = randomBytes(24).toString("base64url"),
   files = createFileStore(),
+  onCreated,
 }: {
   database: Database;
   clock: FakeClock;
@@ -545,6 +557,11 @@ export async function seedHeronReach({
    * gets a random password nobody knows.
    */
   patAlvarezPassword?: string;
+  /**
+   * Told the Association's id as soon as it exists, so a demo reset can archive
+   * a seed that fails partway (D-157).
+   */
+  onCreated?: (associationId: string) => void;
 }): Promise<{ associationId: string; presenterId: string | null }> {
   // The seed e-mails nobody: every message it sends stays in memory, and its
   // copy is kept like any other (D-151).
@@ -566,6 +583,7 @@ export async function seedHeronReach({
     subdomain,
     demo: true,
   });
+  onCreated?.(associationId);
 
   await run(addFictionalManager, MORGAN_REYES, {
     associationId,

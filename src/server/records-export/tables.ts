@@ -156,4 +156,5 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = {
   reminder_action: "The Workspace's Reminders, not a record of the Association",
   reminder_digest_run: "The weekday e-mail's runs, not a record of the Association",
   retention_rules_draft: "Drafts; adopted retention rules are exported as a document",
+  demo_archive: "A demo's archiving by a reset (D-157); a demo keeps no Official Records, and the audit log records each reset",
 };

@@ -538,6 +538,16 @@ export interface CurrentManagerRole {
   personId: string | null;
 }
 
+export interface DemoArchive {
+  actorId: string;
+  actorKind: string;
+  actorName: string;
+  archivedAt: Timestamp;
+  associationId: string;
+  replacedBy: string | null;
+  subdomain: string;
+}
+
 export interface DirectorDeparture {
   associationId: string;
   directorEntryId: string;
@@ -638,6 +648,7 @@ export interface ManagerRole {
   grantedAt: Timestamp;
   id: Generated<string>;
   invitationId: string | null;
+  movedFrom: string | null;
   personId: string;
 }
 
@@ -1254,6 +1265,10 @@ export interface StaffConsoleAssociationManager {
 }
 
 export interface StaffConsoleAssociationSetup {
+  archivedAt: Timestamp | null;
+  archivedByKind: string | null;
+  archivedByName: string | null;
+  archivedFromSubdomain: string | null;
   county: string | null;
   createdAt: Timestamp | null;
   demo: boolean | null;
@@ -1269,6 +1284,8 @@ export interface StaffConsoleAssociationSetup {
   ownDomainConfigured: boolean | null;
   ownDomainConnectedAt: Timestamp | null;
   ownDomainDnsRecords: Json | null;
+  replacedBy: string | null;
+  replaces: string | null;
   siteStatus: string | null;
   subdomain: string | null;
 }
@@ -1509,6 +1526,7 @@ export interface DB {
   contractVersion: ContractVersion;
   copyOrNoticeDone: CopyOrNoticeDone;
   currentManagerRole: CurrentManagerRole;
+  demoArchive: DemoArchive;
   directorDeparture: DirectorDeparture;
   directorEntry: DirectorEntry;
   emailDelivery: EmailDelivery;

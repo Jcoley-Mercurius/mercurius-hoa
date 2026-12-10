@@ -50,6 +50,20 @@ export interface AssociationSetup {
   departure: SetupDeparture | null;
   /** The Management Firm on file: the contact staff phone before resetting a Manager's second factor (D-126). */
   firm: { name: string | null; phone: string | null };
+  /** When a demo was archived by a reset, if it was (D-157). */
+  archive: SetupArchive | null;
+  /** The archived demo this one replaced, if a reset made it. */
+  replaces: string | null;
+}
+
+export interface SetupArchive {
+  archivedAt: Date;
+  /** The subdomain it had, which now serves the demo that replaced it, if one did. */
+  fromSubdomain: string;
+  /** The fresh demo that replaced it; null for a reset's seed that never finished. */
+  replacedBy: string | null;
+  /** Who reset it: a staff member, or a Manager of the demo. */
+  by: { kind: "staff" | "manager"; name: string };
 }
 
 export interface SetupOwnDomain {
@@ -138,6 +152,12 @@ function setupQuery(tx: Tx) {
       "leftWrittenInstruction",
       "firmName",
       "firmPhone",
+      "archivedAt",
+      "archivedFromSubdomain",
+      "replacedBy",
+      "archivedByKind",
+      "archivedByName",
+      "replaces",
     ]);
 }
 
@@ -169,6 +189,15 @@ function toSetup(row: SetupRow): AssociationSetup {
         }
       : null,
     firm: { name: row.firmName, phone: row.firmPhone },
+    archive: row.archivedAt
+      ? {
+          archivedAt: new Date(row.archivedAt),
+          fromSubdomain: row.archivedFromSubdomain!,
+          replacedBy: row.replacedBy,
+          by: { kind: row.archivedByKind as "staff" | "manager", name: row.archivedByName! },
+        }
+      : null,
+    replaces: row.replaces,
   };
 }
 
@@ -196,7 +225,7 @@ async function managersOf(tx: Tx, associationIds: string[]): Promise<Map<string,
   return byAssociation;
 }
 
-/** Every Association, by name, with its Managers. */
+/** Every Association, by name, with its Managers; archived demos among them (D-157). */
 export async function listAssociationSetups(database: StaffConsoleDatabase): Promise<AssociationSetupSummary[]> {
   return database.transaction(async (tx) => {
     const associations = (await setupQuery(tx).execute()).map(toSetup);
@@ -444,7 +473,7 @@ export async function prepareConsoleInvitation(
  * Invites a Manager inside a Staff Console transaction, with 02's link and
  * e-mail. Returns the message to send once the transaction commits.
  */
-async function inviteManagerFromConsole(
+export async function inviteManagerFromConsole(
   tx: Tx,
   { staffId, now, associationId, email }: { staffId: string; now: Date; associationId: string; email: string },
 ): Promise<{ invitationId: string; pending: PendingEmail | null }> {
