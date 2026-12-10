@@ -284,6 +284,21 @@ export function NoticeSettingsForm({
   );
 }
 
+/** The weekday digest e-mail, on or off for the whole Association (D-137). */
+export function DigestEmailForm({ associationId, digestEmail }: { associationId: string; digestEmail: boolean }) {
+  const { state, action, isChecked } = useSection(associationId, "digest");
+  return (
+    <SectionForm state={state} action={action} submit="Save e-mail setting">
+      <CheckboxField
+        label="E-mail each Manager on weekday mornings when something needs attention"
+        hint="At 7:00 a.m., Monday to Friday, only when a Reminder is new, due within 7 days or overdue. It lists what is needed, when, and a link, never the records themselves. This applies to every Manager of the Association."
+        name="digestEmail"
+        defaultChecked={isChecked("digestEmail", digestEmail)}
+      />
+    </SectionForm>
+  );
+}
+
 export function RecordsSettingsForm({
   associationId,
   financialReportBylawsDate,

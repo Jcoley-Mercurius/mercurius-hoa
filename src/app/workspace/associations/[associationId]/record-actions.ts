@@ -19,7 +19,7 @@ import { attempt, managerActor, typedValues, type FormState } from "./act";
 export type RecordFormState = FormState;
 
 /** The parts of the record, each saved by its own form. */
-export type RecordSection = "names" | "place" | "fiscal" | "parcels" | "notices" | "records" | "homepage";
+export type RecordSection = "names" | "place" | "fiscal" | "parcels" | "notices" | "records" | "digest" | "homepage";
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? "");
 const checked = (form: FormData, name: string) => form.get(name) === "on";
@@ -54,6 +54,8 @@ function changesFor(section: RecordSection, form: FormData): AssociationRecordCh
         longerRetentionYears: optionalNumber(text(form, "longerRetentionYears")),
       };
     }
+    case "digest":
+      return { digestEmail: checked(form, "digestEmail") };
     case "homepage":
       return {
         displayName: text(form, "displayName"),

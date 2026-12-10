@@ -107,6 +107,8 @@ export interface AssociationRecordChanges {
   financialReportBylawsDate?: { month: number; day: number } | null;
   /** The governing documents' longer retention period, over 7 years, or null (D-089). */
   longerRetentionYears?: number | null;
+  /** Whether the Managers get the weekday digest e-mail (D-137). */
+  digestEmail?: boolean;
 }
 
 export const editAssociationRecord = defineCommand<
@@ -182,6 +184,7 @@ function normalise(command: string, changes: AssociationRecordChanges) {
     financialReportBylawsMonth: number | null;
     financialReportBylawsDay: number | null;
     longerRetentionYears: number | null;
+    digestEmail: boolean;
   }> = {};
 
   if (changes.legalName !== undefined) out.legalName = requiredText(command, "The legal name", changes.legalName);
@@ -265,6 +268,7 @@ function normalise(command: string, changes: AssociationRecordChanges) {
         ? null
         : wholeNumber(command, "A longer retention period", changes.longerRetentionYears, 8);
   }
+  if (changes.digestEmail !== undefined) out.digestEmail = changes.digestEmail;
   return out;
 }
 

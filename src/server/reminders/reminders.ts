@@ -1,5 +1,5 @@
 import { addCalendarDays } from "@/lib/calendar-date";
-import { formatCalendarDate } from "@/lib/format";
+import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { meetingName, meetingWhen } from "@/lib/meetings";
 import { addBusinessDays, addDays, localDate, localInstant } from "@/server/clock/calendar";
 import type { BidRequestState, MeetingKind, MeetingType, NoticeDuty } from "@/server/db/schema.generated";
@@ -728,6 +728,12 @@ export function groupOf(due: Due, now: Date, timeZone: string): ReminderGroup {
   }
   if (due.on < localDate(now, timeZone)) return "overdue";
   return due.on <= localDate(weekAhead, timeZone) ? "due_soon" : "later";
+}
+
+/** "Due December 14, 2026", "Due November 21, 2026 at 6:30 PM EST", or "No deadline". */
+export function describeDue(due: Due, timeZone: string): string {
+  if (due === null) return "No deadline";
+  return `Due ${due.kind === "instant" ? formatInstant(due.at, timeZone) : formatCalendarDate(due.on)}`;
 }
 
 /** The counts the Workspace header shows (D-134): Overdue and Due within 7 days. */

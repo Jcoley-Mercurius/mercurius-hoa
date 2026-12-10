@@ -27,6 +27,8 @@ export interface AssociationRecord {
   /** The bylaws' annual financial-report date, or null for 90 days after the fiscal year (D-094). */
   financialReportBylawsDate: { month: number; day: number } | null;
   longerRetentionYears: number | null;
+  /** Whether the Managers get the weekday digest e-mail (D-137). */
+  digestEmail: boolean;
   /** The homepage photo, or null (D-066). */
   homepagePhoto: { fileId: string; altText: string } | null;
   /** Each fiscal year's budget, newest year first: the latest figure, then earlier ones, newest first. */

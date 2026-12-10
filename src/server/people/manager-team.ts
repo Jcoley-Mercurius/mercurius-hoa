@@ -82,7 +82,8 @@ export interface ManagerTeam {
   removed: RemovedManager[];
 }
 
-async function currentTeam(tx: Tx, associationId: string): Promise<TeamManager[]> {
+/** The Association's Managers now, by name. */
+export async function currentTeam(tx: Tx, associationId: string): Promise<TeamManager[]> {
   const { rows } = await sql<TeamManager>`
     select r.id as "roleId", r.person_id as "personId", p.name, p.email, r.granted_at as "grantedAt",
       p.sign_in_disabled as "signInDisabled"
