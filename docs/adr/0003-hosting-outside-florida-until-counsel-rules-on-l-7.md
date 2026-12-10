@@ -6,7 +6,7 @@ status: accepted
 
 § 720.303(5)(a) says an association's official records "must be maintained within this state for at least 7 years". Whether that rules out servers outside Florida is L-7 in `docs/legal/florida-720-sources.md`, and it is unresolved.
 
-We run the first release on Supabase (`us-east-1`) and Vercel (`iad1`) anyway, in accounts separate from Mercurius Marketplace's. Counsel's answer is a gate before the first live Association. Until then the system holds only the fictional demo Association, so no real Official Records sit out of state.
+We run the first release on Supabase (`us-east-1`) and Vercel (`iad1`) anyway, in accounts separate from Mercurius Marketplace's. (Amended by D-225: the Vercel project sits in the existing "Mercurius' projects" team, beside but never connected to Marketplace's projects.) Counsel's answer is a gate before the first live Association. Until then the system holds only the fictional demo Association, so no real Official Records sit out of state.
 
 We chose this because no public cloud offers app hosting, a managed database and object storage together in Florida. The in-state route means running our own server, Postgres, backups and TLS. Florida association vendors examined host out of state too, and the statute's other limits concern owner access, which "this subsection may be complied with" by Internet access.
 
