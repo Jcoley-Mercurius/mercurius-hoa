@@ -42,6 +42,15 @@ create policy notice_previous_posting_in_scope on public.notice_previous_posting
   using (association_id = public.current_association_id())
   with check (association_id = public.current_association_id());
 
+-- Read-only once the Association has left (D-073).
+create policy notice_previous_posting_not_read_only_insert on public.notice_previous_posting
+  as restrictive for insert to hoa_app
+  with check (not public.association_read_only(association_id));
+create policy notice_previous_posting_not_read_only_update on public.notice_previous_posting
+  as restrictive for update to hoa_app
+  using (not public.association_read_only(association_id))
+  with check (not public.association_read_only(association_id));
+
 grant select, insert on public.notice_previous_posting to hoa_app;
 revoke update, delete, truncate on public.notice_previous_posting from hoa_app;
 revoke all on public.notice_previous_posting from anon, authenticated, service_role;
