@@ -251,6 +251,8 @@ describe("Heron Reach seed", { timeout: 60_000 }, () => {
       period: "48 hours",
       websiteDeadline: new Date("2026-11-21T23:30:00.000Z"),
       late: false,
+      lateWarning: false,
+      noticedEarlier: false,
       setBy: [],
       deliveryDeadline: null,
       mayNeedFourteenDays: false,

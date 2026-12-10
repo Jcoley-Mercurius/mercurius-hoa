@@ -22,7 +22,15 @@ import { listReminders } from "@/server/reminders/queries";
 import { requireManagerOf } from "../../../session";
 import { RecordReminders } from "../reminders";
 import { describeStanding } from "./describe";
-import { AddDirectorForm, ConfirmNoneForm, DutyNotDoneForm, TickDutyForm, UploadDocumentForm, UploadSeveralForm } from "./forms";
+import {
+  AddDirectorForm,
+  ConfirmNoneForm,
+  DutyNotDoneForm,
+  PreviousWebsiteBidListForm,
+  TickDutyForm,
+  UploadDocumentForm,
+  UploadSeveralForm,
+} from "./forms";
 
 type Props = { params: Promise<{ associationId: string }> };
 
@@ -41,6 +49,8 @@ export const metadata: Metadata = { title: "Association documents" };
  * (D-141), and the documents waiting to be published can be published together
  * with one (5)(g) confirmation (D-142). The documents and copy-or-notice
  * Reminders head the page, each naming its section, document or director (D-134).
+ * Section e is made from Contracts and Bid Lists; the one document uploaded there
+ * is a list of bids brought across from the previous website (D-145).
  */
 export default async function AssociationDocumentsPage({ params }: Props) {
   const { associationId } = await params;
@@ -184,7 +194,8 @@ export default async function AssociationDocumentsPage({ params }: Props) {
           <Link href={`/associations/${associationId}/contracts`} prefetch={false}>
             Contracts
           </Link>{" "}
-          and published Bid Lists, so nothing is uploaded there.
+          and published Bid Lists. The one document uploaded there is a list of bids brought across from the previous
+          website.
         </p>
         {sections.map(({ info, documents, status, flaggedContracts }) => {
           const headingId = `section-${info.section}`;
@@ -259,6 +270,19 @@ export default async function AssociationDocumentsPage({ params }: Props) {
                     </li>
                   ))}
                 </ul>
+              )}
+              {info.section === "contracts_and_bids" && (
+                <div className="mt-4">
+                  <h4 id="previous-bid-list-heading" className="text-lg font-semibold">
+                    Bids received on the previous website
+                  </h4>
+                  <p className="mt-1 mb-4 max-w-prose">
+                    A list of bids received within the past year, from the Association&apos;s previous website, goes here
+                    so it doesn&apos;t lapse at cut-over (§ 720.303(4)(b)1.e). It isn&apos;t a Bid List: no Bid Request,
+                    Candidate or Bid is made from it. It leaves the Owner Area 12 months after bidding closed.
+                  </p>
+                  <PreviousWebsiteBidListForm associationId={associationId} today={today} />
+                </div>
               )}
               {info.section === "retention_rules" && (
                 <p className="mt-3 max-w-prose">
@@ -335,6 +359,8 @@ function describeOwnerArea(document: WorkspaceDocument, timeZone: string): strin
         return `Removed ${formatInstant(ownerArea.removedAt, timeZone)}`;
       case "director_left":
         return `Left the Owner Area: no longer serving from ${formatCalendarDate(ownerArea.leftOn)}`;
+      case "past_year":
+        return `Left the Owner Area after ${formatCalendarDate(ownerArea.lastDayShown)}: 12 months after bidding closed`;
     }
   })();
   return waiting ? `${shown}. Version ${document.version} not published.` : shown;

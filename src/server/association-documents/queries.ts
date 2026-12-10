@@ -10,6 +10,7 @@ import {
 } from "@/lib/association-documents";
 import { localDate } from "@/server/clock/calendar";
 import { flaggedContractsShown, lastFlaggedPublishes, type ContractAsItStands } from "@/server/contracts/queries";
+import { isShown, lastDayShown } from "@/server/owner-area/visibility";
 import type { Database, Tx } from "@/server/db/database";
 import { accessibilityWarning } from "@/server/files/pdf-accessibility";
 import { documentStopsBeingCurrentOn, recordDisposal, type DisposalDate } from "@/server/retention/disposal-dates";
@@ -96,7 +97,9 @@ export type OwnerAreaState =
   | { kind: "shown"; version: number; publishedAt: Date; updated: boolean }
   | ({ kind: "removed"; version: number } & WorkspaceRemoval)
   /** A certificate that left the Owner Area when its director stopped serving (D-093). */
-  | { kind: "director_left"; version: number; leftOn: string };
+  | { kind: "director_left"; version: number; leftOn: string }
+  /** A list of bids from the previous website, gone from the day after its last day: 12 months after bidding closed (D-145). */
+  | { kind: "past_year"; version: number; lastDayShown: string };
 
 /** A copy-or-notice duty (D-097), on the checklist until ticked done. */
 export interface WorkspaceDuty {
@@ -126,6 +129,8 @@ export interface WorkspaceDocument extends Omit<WorkspaceDocumentVersion, "id"> 
   /** For a director certificate, its director's entry and kind (D-093). */
   directorEntryId: string | null;
   certificateKind: CertificateKind | null;
+  /** For a list of bids from the previous website, the date bidding closed (D-145). */
+  biddingClosedOn: string | null;
   /** The day the document was first added, on the Association's calendar. */
   addedOn: string;
   /** The latest version. */
@@ -228,6 +233,8 @@ export interface PostedDocument {
   proposed: boolean;
   directorEntryId: string | null;
   certificateKind: CertificateKind | null;
+  /** A list of bids from the previous website: the date bidding closed (D-145). */
+  biddingClosedOn: string | null;
   versionId: string;
   version: number;
   title: string;
@@ -241,10 +248,12 @@ export interface PostedDocument {
 }
 
 /**
- * Every document in the Owner Area now, with the version owners see (D-087).
- * A certificate of a director no longer serving isn't among them (D-093).
+ * Every document in the Owner Area on `today`, the Association's calendar date,
+ * with the version owners see (D-087). A certificate of a director no longer
+ * serving isn't among them (D-093), nor a list of bids from the previous website
+ * more than 12 months after bidding closed (D-145).
  */
-export async function postedDocuments(tx: Tx): Promise<PostedDocument[]> {
+export async function postedDocuments(tx: Tx, today: string): Promise<PostedDocument[]> {
   const rows = await tx
     .selectFrom("associationDocumentPublication as publication")
     .innerJoin("associationDocumentVersion as version", "version.id", "publication.documentVersionId")
@@ -261,6 +270,7 @@ export async function postedDocuments(tx: Tx): Promise<PostedDocument[]> {
       "document.proposed",
       "document.directorEntryId",
       "document.certificateKind",
+      "document.biddingClosedOn",
       "version.id as versionId",
       "version.version",
       "version.title",
@@ -277,7 +287,9 @@ export async function postedDocuments(tx: Tx): Promise<PostedDocument[]> {
 
   const byDocument = Map.groupBy(rows, (row) => row.documentId);
   return [...byDocument.values()].flatMap(([latest, ...earlier]) =>
-    !latest || latest.removedAt !== null
+    !latest ||
+    latest.removedAt !== null ||
+    (latest.biddingClosedOn !== null && !isShown({ kind: "bid_list", closedOn: latest.biddingClosedOn }, today))
       ? []
       : [
           {
@@ -288,6 +300,7 @@ export async function postedDocuments(tx: Tx): Promise<PostedDocument[]> {
             proposed: latest.proposed,
             directorEntryId: latest.directorEntryId,
             certificateKind: latest.certificateKind,
+            biddingClosedOn: latest.biddingClosedOn,
             versionId: latest.versionId,
             version: latest.version,
             title: latest.title,
@@ -329,9 +342,9 @@ export async function associationCalendar(
 }
 
 /** How many documents each section has in the Owner Area now. */
-export async function postedDocumentCounts(tx: Tx): Promise<Map<UploadSection, number>> {
+export async function postedDocumentCounts(tx: Tx, today: string): Promise<Map<UploadSection, number>> {
   const counts = new Map<UploadSection, number>();
-  for (const { section } of await postedDocuments(tx)) counts.set(section, (counts.get(section) ?? 0) + 1);
+  for (const { section } of await postedDocuments(tx, today)) counts.set(section, (counts.get(section) ?? 0) + 1);
   return counts;
 }
 
@@ -384,7 +397,7 @@ export async function associationDocumentsIn(tx: Tx, associationId: string, now:
   const association = await associationCalendar(tx, associationId, now);
   const { today, calendar } = association;
   const documents = await workspaceDocuments(tx, association);
-  const posted = await postedDocuments(tx);
+  const posted = await postedDocuments(tx, today);
   const none = await standingNoneConfirmations(tx);
   const directors = await directorEntries(tx, documents);
   const servingDirectors = directors.filter((director) => director.departure === null);
@@ -434,7 +447,8 @@ export async function associationDocumentsIn(tx: Tx, associationId: string, now:
       today,
     );
   };
-  const sections = SECTIONS.filter((info): info is SectionInfo & { section: UploadSection } => !info.generated).map(
+  // Every section, section e too: it holds any list of bids from the previous website (D-145).
+  const sections = SECTIONS.map(
     (info) => ({
       info,
       documents: withAmendmentsUnderBase(documents.filter((document) => document.section === info.section)),
@@ -750,9 +764,10 @@ async function workspaceDocuments(
   tx: Tx,
   {
     timeZone,
+    today,
     calendar,
     longerRetentionYears,
-  }: { timeZone: string; calendar: FiscalCalendar; longerRetentionYears: number | null },
+  }: { timeZone: string; today: string; calendar: FiscalCalendar; longerRetentionYears: number | null },
 ): Promise<WorkspaceDocument[]> {
   const rows = await tx
     .selectFrom("associationDocumentVersion as version")
@@ -770,6 +785,7 @@ async function workspaceDocuments(
       "document.proposed",
       "document.directorEntryId",
       "document.certificateKind",
+      "document.biddingClosedOn",
       "document.createdAt",
       "departure.leftOn as directorLeftOn",
       "version.id as versionId",
@@ -871,9 +887,10 @@ async function workspaceDocuments(
         proposed: first!.proposed,
         directorEntryId: first!.directorEntryId,
         certificateKind: first!.certificateKind,
+        biddingClosedOn: first!.biddingClosedOn,
         addedOn: localDate(first!.createdAt, timeZone),
         versionId,
-        ownerArea: ownerAreaState(versions, first!.directorLeftOn),
+        ownerArea: ownerAreaState(versions, first!.directorLeftOn, first!.biddingClosedOn, today),
         versions,
       };
     })
@@ -887,13 +904,22 @@ async function workspaceDocuments(
 }
 
 /**
- * Owners see the latest Published version, unless it was removed, or its
- * director no longer serves (D-087, D-093). Versions come newest first.
+ * Owners see the latest Published version, unless it was removed, its director
+ * no longer serves, or it is a list of bids from the previous website more than
+ * 12 months after bidding closed (D-087, D-093, D-145). Versions come newest first.
  */
-function ownerAreaState(versions: WorkspaceDocumentVersion[], directorLeftOn: string | null): OwnerAreaState {
+function ownerAreaState(
+  versions: WorkspaceDocumentVersion[],
+  directorLeftOn: string | null,
+  biddingClosedOn: string | null,
+  today: string,
+): OwnerAreaState {
   const [shown, ...earlier] = versions.filter((version) => version.publication !== null);
   if (!shown) return { kind: "not_published" };
   if (shown.removal) return { kind: "removed", version: shown.version, ...shown.removal };
   if (directorLeftOn !== null) return { kind: "director_left", version: shown.version, leftOn: directorLeftOn };
+  if (biddingClosedOn !== null && !isShown({ kind: "bid_list", closedOn: biddingClosedOn }, today)) {
+    return { kind: "past_year", version: shown.version, lastDayShown: lastDayShown({ kind: "bid_list", closedOn: biddingClosedOn })! };
+  }
   return { kind: "shown", version: shown.version, publishedAt: shown.publication!.publishedAt, updated: earlier.length > 0 };
 }

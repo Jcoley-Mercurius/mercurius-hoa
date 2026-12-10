@@ -14,6 +14,7 @@ import type { AgendaItemKind, ClosedSessionSubject, Json, MeetingType } from "@/
 import { FileRefused, MAX_FILE_BYTES, type StoredFile } from "@/server/files/file-store";
 import { checkPdfAccessibility, type PdfAccessibility } from "@/server/files/pdf-accessibility";
 import { neverPublishedRefusal } from "@/server/owner-area/never-published";
+import { firstPostedOnPreviousWebsite, previousWebsitePostings } from "./previous-website";
 import {
   AGENDA_ITEM_FIELDS,
   agendaDocuments,
@@ -61,6 +62,12 @@ import {
  * before adjournment its Notice is optional and has no deadline (§ 720.306(7),
  * D-077). Its signed notice affidavit is kept in the Workspace and never
  * Published (L-15, D-092).
+ *
+ * A meeting already noticed on the previous website may record when it was first
+ * posted there, with optional evidence kept in the Workspace and never Published
+ * (D-144). Its late check still runs on the publish time here, but a late Publish
+ * then needs no acknowledgement: the Workspace notes the earlier posting in place
+ * of the warning.
  *
  * Each document on an Agenda Item goes to the Board Packet, the Owner Area or
  * both, as D-080 allows for its meeting and item. It has its own versions, and
@@ -968,6 +975,119 @@ export const uploadNoticeAffidavit = defineCommand<
 });
 
 // ---------------------------------------------------------------------------
+// Noticed earlier on the previous website (D-144)
+// ---------------------------------------------------------------------------
+
+/** Evidence of the earlier posting: a screenshot or a PDF. */
+const PREVIOUS_WEBSITE_EVIDENCE_TYPES = ["pdf", "png", "jpeg"] as const;
+
+/**
+ * Records that an upcoming meeting was first posted on the previous website at a
+ * date and time, on the Association's clock, optionally with a screenshot or
+ * PDF as evidence (D-144). The record and its evidence are an Official Record
+ * kept in the Workspace, never Published (D-092). Recording again makes the
+ * next version; every earlier one is kept. It is not part of what the Notice
+ * says, so it never versions the Notice, and the Notices Page shows only the
+ * publish time here.
+ */
+export const recordPreviousWebsitePosting = defineCommand<
+  {
+    associationId: string;
+    noticeId: string;
+    /** YYYY-MM-DD, on the Association's calendar. */
+    firstPostedOn: string;
+    /** HH:MM, on the Association's clock. */
+    firstPostedTime: string;
+    evidence?: { uploadId: string; fileName?: string | null } | null;
+  },
+  { version: number; firstPostedAt: Date; evidenceFileId: string | null }
+>({
+  name: "notice.record_previous_website_posting",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId, keepUpload }, input) {
+    const notice = isId(input.noticeId)
+      ? await tx.selectFrom("notice").select(["id", "meetingDate", "startTime"]).where("id", "=", input.noticeId).executeTakeFirst()
+      : undefined;
+    if (!notice) throw new CommandRefused(this.name, "There is no such Notice.");
+    const firstPostedOn = input.firstPostedOn.trim();
+    const firstPostedTime = input.firstPostedTime.trim();
+    if (!isCalendarDate(firstPostedOn)) {
+      throw new CommandRefused(this.name, "Enter the date it was first posted on the previous website.");
+    }
+    if (!isClockTime(firstPostedTime)) {
+      throw new CommandRefused(this.name, "Enter the time it was first posted on the previous website, such as 09:00.");
+    }
+    const { timeZone } = await tx
+      .selectFrom("association")
+      .select("timeZone")
+      .where("id", "=", associationId)
+      .executeTakeFirstOrThrow();
+    const firstPostedAt = localInstant(firstPostedOn, firstPostedTime, timeZone);
+    if (firstPostedAt.getTime() > now.getTime()) {
+      throw new CommandRefused(this.name, "The time it was first posted on the previous website can't be in the future.");
+    }
+    if (firstPostedAt.getTime() >= localInstant(notice.meetingDate, notice.startTime, timeZone).getTime()) {
+      throw new CommandRefused(this.name, "It was posted on the previous website before the meeting, so the time must be before the meeting starts.");
+    }
+
+    let evidence: StoredFile | null = null;
+    if (input.evidence?.uploadId.trim()) {
+      try {
+        evidence = await keepUpload({
+          uploadId: input.evidence.uploadId,
+          types: PREVIOUS_WEBSITE_EVIDENCE_TYPES,
+          maxBytes: MAX_FILE_BYTES,
+          fileName: optionalText(input.evidence.fileName),
+        });
+      } catch (error) {
+        if (error instanceof FileRefused) throw new CommandRefused(this.name, `The evidence: ${error.message}`);
+        throw error;
+      }
+    }
+
+    const latest = await tx
+      .selectFrom("noticePreviousPosting")
+      .select("version")
+      .where("noticeId", "=", notice.id)
+      .orderBy("version", "desc")
+      .executeTakeFirst();
+    const version = (latest?.version ?? 0) + 1;
+    await tx
+      .insertInto("noticePreviousPosting")
+      .values({
+        id: randomUUID(),
+        associationId,
+        noticeId: notice.id,
+        version,
+        firstPostedAt,
+        evidenceFileId: evidence?.id ?? null,
+        recordedAt: now,
+        recorderId: actor.id,
+        recorderName: actor.name,
+      })
+      .execute();
+    return {
+      output: { version, firstPostedAt, evidenceFileId: evidence?.id ?? null },
+      audit: {
+        noticeId: notice.id,
+        version,
+        firstPostedAt: firstPostedAt.toISOString(),
+        evidence: evidence
+          ? {
+              fileId: evidence.id,
+              fileName: evidence.fileName ?? undefined,
+              contentType: evidence.contentType,
+              sizeBytes: evidence.sizeBytes,
+              sha256: evidence.sha256,
+            }
+          : undefined,
+      },
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
 // Publish and correct (D-010, D-011, D-025, D-075, D-077, D-081)
 // ---------------------------------------------------------------------------
 
@@ -1038,14 +1158,19 @@ export const publishNotice = defineCommand<
       .select(["timeZone", "membersMeetingNoticeDays", "boardMeetingBylawsOwnRule"])
       .where("id", "=", associationId)
       .executeTakeFirstOrThrow();
-    const { websiteDeadline, late } = deadlineOf(notice, {
+    const firstPosted = firstPostedOnPreviousWebsite(
+      (await previousWebsitePostings(tx, associationId, notice.id)).get(notice.id),
+    );
+    const { websiteDeadline, late, lateWarning, noticedEarlier } = deadlineOf(notice, {
       startsAt: localInstant(notice.meetingDate, notice.startTime, association.timeZone),
       timeZone: association.timeZone,
       settings: association,
       publishAt: now,
+      firstPostedOnPreviousWebsite: firstPosted,
     });
     // Late is a warning, never a refusal (D-025): it only has to be acknowledged.
-    if (late && !input.acknowledgeLate) {
+    // Noticed earlier on the previous website, there is no warning to acknowledge (D-144).
+    if (lateWarning && !input.acknowledgeLate) {
       throw new CommandRefused(
         this.name,
         `This Notice is late: the calculated deadline was ${formatInstant(websiteDeadline!, association.timeZone)}. ` +
@@ -1106,7 +1231,8 @@ export const publishNotice = defineCommand<
         emergencyReason: notice.emergencyReason ?? undefined,
         websiteDeadline: websiteDeadline?.toISOString() ?? null,
         late,
-        lateWarningAcknowledged: late ? true : undefined,
+        lateWarningAcknowledged: lateWarning ? true : undefined,
+        noticedEarlierOnPreviousWebsite: noticedEarlier ? firstPosted!.toISOString() : undefined,
       },
     };
   },

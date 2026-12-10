@@ -24,6 +24,7 @@ import {
   setAgendaDocumentPlacement,
   setRelatedNotice,
   uploadNoticeAffidavit,
+  recordPreviousWebsitePosting,
   withdrawNotice,
   type AgendaItemDetails,
   type MeetingDetails,
@@ -363,6 +364,37 @@ export async function uploadNoticeAffidavitAction(
     problem: null,
     saved: version > 1 ? `Affidavit version ${version} kept. Every earlier version is kept too.` : "Affidavit kept.",
   };
+}
+
+/** A one-time address for the browser to upload evidence of posting on the previous website to. */
+export async function beginPreviousWebsiteEvidenceUploadAction(associationId: string): Promise<{ uploadId: string; url: string }> {
+  await requireManagerOf(associationId);
+  return getFileStore().beginUpload(associationId);
+}
+
+/** Records when the meeting was first posted on the previous website, with optional evidence (D-144). */
+export async function recordPreviousWebsitePostingAction(
+  associationId: string,
+  noticeId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const uploadId = text(form, "evidenceUploadId");
+  const refused = await attempt(
+    () =>
+      peopleServices().run(recordPreviousWebsitePosting, actor, {
+        associationId,
+        noticeId,
+        firstPostedOn: text(form, "firstPostedOn"),
+        firstPostedTime: text(form, "firstPostedTime"),
+        evidence: uploadId ? { uploadId, fileName: text(form, "evidenceUploadIdName") } : null,
+      }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Earlier posting on the previous website recorded." };
 }
 
 export async function setRelatedNoticeAction(

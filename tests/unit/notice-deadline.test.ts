@@ -206,6 +206,8 @@ describe("an emergency Board Meeting (D-078)", () => {
       period: null,
       websiteDeadline: null,
       late: false,
+      lateWarning: false,
+      noticedEarlier: false,
       setBy: [],
       deliveryDeadline: null,
       mayNeedFourteenDays: false,
@@ -287,6 +289,8 @@ describe("a Members' Meeting's deadlines", () => {
       period: null,
       websiteDeadline: null,
       late: false,
+      lateWarning: false,
+      noticedEarlier: false,
       setBy: [],
       deliveryDeadline: null,
       mayNeedFourteenDays: false,
@@ -313,6 +317,78 @@ describe("a Members' Meeting's deadlines", () => {
     const start = localInstant(date, time, EASTERN).getTime();
     expect(start - result.websiteDeadline!.getTime()).toBeGreaterThanOrEqual(14 * 24 * 60 * 60 * 1000);
     expect(start - result.deliveryDeadline!.getTime()).toBeGreaterThanOrEqual(30 * 24 * 60 * 60 * 1000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Noticed earlier on the previous website (D-144)
+// ---------------------------------------------------------------------------
+
+describe("a meeting noticed earlier on the previous website (D-144)", () => {
+  // Monday 14 December 2026 at 6:30 pm EST: a Board Meeting due on the website by
+  // Saturday the 12th at 6:30 pm (23:30Z), and an annual Members' Meeting due by
+  // Monday 30 November at 7:00 pm (00:00Z on 1 December).
+  const firstPosted = new Date("2026-11-20T14:00:00Z");
+  const board = (publishAt: string, firstPostedOnPreviousWebsite: Date | null) =>
+    noticeDeadline({
+      meetingType: "board_meeting",
+      meetingKind: "regular",
+      agenda: [PLAIN],
+      startsAt: localInstant("2026-12-14", "18:30", EASTERN),
+      timeZone: EASTERN,
+      settings: SETTINGS,
+      publishAt: new Date(publishAt),
+      firstPostedOnPreviousWebsite,
+    });
+
+  it.each([
+    // publish time, earlier posting recorded, late, warning, note
+    ["on time, nothing recorded", "2026-12-10T15:00:00Z", null, false, false, false],
+    ["on time, with an earlier posting", "2026-12-10T15:00:00Z", firstPosted, false, false, false],
+    ["late, nothing recorded", "2026-12-13T15:00:00Z", null, true, true, false],
+    ["late, with an earlier posting", "2026-12-13T15:00:00Z", firstPosted, true, false, true],
+    ["a second late, with an earlier posting", "2026-12-12T23:30:01Z", firstPosted, true, false, true],
+    ["exactly at the deadline, with an earlier posting", "2026-12-12T23:30:00Z", firstPosted, false, false, false],
+  ] satisfies [string, string, Date | null, boolean, boolean, boolean][])(
+    "a Board Meeting published %s",
+    (_label, publishAt, earlier, late, lateWarning, noticedEarlier) => {
+      expect(board(publishAt, earlier)).toMatchObject({ late, lateWarning, noticedEarlier });
+    },
+  );
+
+  it("keeps the late check on the Mercurius HOA publish time: the deadline doesn't move", () => {
+    const without = board("2026-12-13T15:00:00Z", null);
+    const withEarlier = board("2026-12-13T15:00:00Z", firstPosted);
+    expect(withEarlier.websiteDeadline).toEqual(without.websiteDeadline);
+    expect(withEarlier.late).toBe(true);
+  });
+
+  it("applies to a Members' Meeting's 14 days on the website", () => {
+    const result = noticeDeadline({
+      meetingType: "members_meeting",
+      meetingKind: "annual",
+      announcedBeforeAdjournment: false,
+      startsAt: localInstant("2026-12-14", "19:00", EASTERN),
+      timeZone: EASTERN,
+      settings: SETTINGS,
+      publishAt: new Date("2026-12-04T15:00:00Z"),
+      firstPostedOnPreviousWebsite: firstPosted,
+    });
+    expect(result).toMatchObject({ period: "14 days", late: true, lateWarning: false, noticedEarlier: true });
+  });
+
+  it("changes nothing for an emergency, which has no deadline", () => {
+    const result = noticeDeadline({
+      meetingType: "board_meeting",
+      meetingKind: "emergency",
+      agenda: [PLAIN],
+      startsAt: localInstant("2026-12-14", "18:30", EASTERN),
+      timeZone: EASTERN,
+      settings: SETTINGS,
+      publishAt: new Date("2026-12-15T00:00:00Z"),
+      firstPostedOnPreviousWebsite: firstPosted,
+    });
+    expect(result).toMatchObject({ late: false, lateWarning: false, noticedEarlier: false });
   });
 });
 

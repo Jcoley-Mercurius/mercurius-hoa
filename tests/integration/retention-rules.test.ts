@@ -172,7 +172,7 @@ describe("recording the Board's adoption of the draft (D-090)", () => {
     expect(section.documents.map((document) => [document.title, document.documentDate])).toEqual([
       ["Records retention rules", "2026-11-10"],
     ]);
-    const file = (await ownerDocumentFile(database, files, associationId, documentVersionId))!;
+    const file = (await ownerDocumentFile(database, files, associationId, documentVersionId, clock.now()))!;
     expect(checkPdfAccessibility(file.bytes)).toEqual({ hasTextLayer: true, tagged: true });
     // The words shown, line by line: each paragraph of the draft, then the day the Board adopted it.
     const shown = [...Buffer.from(file.bytes).toString("latin1").matchAll(/\((.*?)\) Tj/g)].map((match) => match[1]).join(" ");

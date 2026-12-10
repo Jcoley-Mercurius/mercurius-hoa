@@ -65,6 +65,9 @@ export default async function NoticesPage({ params }: Props) {
                           <span className="block">Corrected {formatInstant(notice.published.publishedAt, timeZone)}</span>
                         )}
                         {notice.published.late && <span className="block font-semibold">Published late</span>}
+                        {notice.published.late && notice.firstPostedOnPreviousWebsite && (
+                          <span className="block">Noticed earlier on the previous website</span>
+                        )}
                         {notice.withdrawal && (
                           <span className="block font-semibold">
                             Withdrawn {formatInstant(notice.withdrawal.withdrawnAt, timeZone)}

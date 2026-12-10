@@ -32,6 +32,7 @@ import {
   attachAgendaDocumentAction,
   beginAffidavitUploadAction,
   beginAgendaDocumentUploadAction,
+  beginPreviousWebsiteEvidenceUploadAction,
   createNoticeAction,
   createShareLinkAction,
   discardNoticeChangesAction,
@@ -40,6 +41,7 @@ import {
   publishAgendaDocumentAction,
   produceBoardPacketAction,
   publishNoticeAction,
+  recordPreviousWebsitePostingAction,
   removeAgendaDocumentAction,
   replaceAgendaDocumentAction,
   saveMeetingAction,
@@ -1276,6 +1278,73 @@ export function AffidavitForm({ associationId, noticeId, replacing }: { associat
         />
       </div>
       <SubmitButton>{replacing ? "Upload new version" : "Upload affidavit"}</SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/**
+ * Records when the meeting was first posted on the previous website, on the
+ * Association's clock, with an optional screenshot or PDF as evidence (D-144).
+ */
+export function PreviousWebsitePostingForm({
+  associationId,
+  noticeId,
+  correcting,
+}: {
+  associationId: string;
+  noticeId: string;
+  /** A record is already kept: this one becomes the next version. */
+  correcting: boolean;
+}) {
+  const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
+    withUploadedFile(
+      form,
+      {
+        fileField: "evidenceFile",
+        uploadField: "evidenceUploadId",
+        what: "The evidence",
+        begin: () => beginPreviousWebsiteEvidenceUploadAction(associationId),
+      },
+      (prepared) => recordPreviousWebsitePostingAction(associationId, noticeId, previous, prepared),
+    ),
+  );
+  return (
+    <form
+      action={action}
+      aria-label={correcting ? "Correct the earlier posting on the previous website" : "Record the earlier posting on the previous website"}
+      noValidate
+    >
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <div className="flex flex-wrap gap-x-6">
+          <Field
+            label="First posted on the previous website on"
+            name="firstPostedOn"
+            type="date"
+            className="max-w-xs [&_input]:w-48"
+            defaultValue={typed(state, "firstPostedOn", null)}
+            required
+          />
+          <Field
+            label="At"
+            hint="On the Association's clock."
+            name="firstPostedTime"
+            type="time"
+            className="max-w-xs [&_input]:w-36"
+            defaultValue={typed(state, "firstPostedTime", null)}
+            required
+          />
+        </div>
+        <Field
+          label="Evidence (optional)"
+          hint="A screenshot or PDF of the Notice on the previous website. Kept here in the Workspace only. It is never posted to the Owner Area or the Notices Page."
+          name="evidenceFile"
+          type="file"
+          accept="application/pdf,image/png,image/jpeg"
+        />
+      </div>
+      <SubmitButton>{correcting ? "Record correction" : "Record earlier posting"}</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
   );

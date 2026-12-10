@@ -283,13 +283,13 @@ describe("the owner page", () => {
     expect(bylaws).toMatchObject({ documents: [], noneAsOf: null });
 
     // The posted copy downloads; the original, and anything not Published, never does.
-    const downloaded = await ownerDocumentFile(database, files, associationId, amendment.documentVersionId);
+    const downloaded = await ownerDocumentFile(database, files, associationId, amendment.documentVersionId, clock.now());
     expect(downloaded!.bytes).toEqual(ARTICLES);
     expect(downloaded!.file.fileName).toBe("Amendment to the Articles of Incorporation.pdf");
     const unpublished = (await listAssociationDocuments(database, associationId, clock.now())).sections
       .find((section) => section.info.section === "bylaws")!.documents[0]!;
-    expect(await ownerDocumentFile(database, files, associationId, unpublished.versionId)).toBeNull();
-    expect(await ownerDocumentFile(database, files, associationId, unpublished.postedCopy.id)).toBeNull();
+    expect(await ownerDocumentFile(database, files, associationId, unpublished.versionId, clock.now())).toBeNull();
+    expect(await ownerDocumentFile(database, files, associationId, unpublished.postedCopy.id, clock.now())).toBeNull();
     expect(JSON.stringify(await owners(associationId))).not.toMatch(/amendment-signed|Ruth Alvarez|Dana Whitfield/);
   });
 
@@ -423,8 +423,8 @@ describe("keeping documents current (D-087)", () => {
       },
     ]);
     // Only the current version downloads; the earlier one is gone from the Owner Area.
-    expect((await ownerDocumentFile(database, files, associationId, v2))!.bytes).toEqual(RULES_2026);
-    expect(await ownerDocumentFile(database, files, associationId, v1.documentVersionId)).toBeNull();
+    expect((await ownerDocumentFile(database, files, associationId, v2, clock.now()))!.bytes).toEqual(RULES_2026);
+    expect(await ownerDocumentFile(database, files, associationId, v1.documentVersionId, clock.now())).toBeNull();
     expect(JSON.stringify(await owners(associationId))).not.toContain(v1.documentVersionId);
 
     // Every version stays in the Workspace, with its own publication.
@@ -462,7 +462,7 @@ describe("keeping documents current (D-087)", () => {
 
     // Owners no longer see it or download it; the earlier "None as of" doesn't come back.
     expect(await ownerSection(associationId, "conflict_documents")).toMatchObject({ documents: [], noneAsOf: null });
-    expect(await ownerDocumentFile(database, files, associationId, disclosure.documentVersionId)).toBeNull();
+    expect(await ownerDocumentFile(database, files, associationId, disclosure.documentVersionId, clock.now())).toBeNull();
     expect(await statusOf(associationId, "conflict_documents")).toEqual({ kind: "missing" });
     expect(JSON.stringify(await owners(associationId))).not.toMatch(/wrong section/);
 
@@ -546,7 +546,7 @@ describe("insurance expiry (D-094, D-095)", () => {
     };
     expect(await insurance()).toEqual(expired);
     // It stays visible to owners, marked Expired, and downloads.
-    expect(await ownerDocumentFile(database, files, associationId, policy.documentVersionId)).not.toBeNull();
+    expect(await ownerDocumentFile(database, files, associationId, policy.documentVersionId, clock.now())).not.toBeNull();
 
     // A renewal uploaded but not yet published changes nothing owners see.
     expect(await refusal(replace(policy.documentId, "General liability policy", POLICY, { documentDate: "2026-12-25" }))).toBe(

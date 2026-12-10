@@ -19,7 +19,7 @@ export async function GET(
   { params }: { params: Promise<{ subdomain: string; documentVersionId: string }> },
 ) {
   const { subdomain, documentVersionId } = await params;
-  const { database } = ownerAreaServices();
+  const { database, clock } = ownerAreaServices();
   const site = await loadPublicSite(database, subdomain);
   if (!site) return NOT_FOUND();
   const visitor = await currentVisitor(site.associationId);
@@ -28,7 +28,7 @@ export async function GET(
   }
   if (visitor.kind !== "owner") return NOT_FOUND();
 
-  const found = await ownerDocumentFile(database, getFileStore(), site.associationId, documentVersionId);
+  const found = await ownerDocumentFile(database, getFileStore(), site.associationId, documentVersionId, clock.now());
   if (!found) return NOT_FOUND();
   return fileResponse(found.file, found.bytes, { cache: "private" });
 }

@@ -300,6 +300,7 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
           title={document.title}
           policy={hasExpiry(document.section)}
           adoption={document.section === "retention_rules"}
+          fixed={document.biddingClosedOn !== null}
         />
       </section>
 
@@ -416,6 +417,17 @@ function OwnerAreaSummary({ document, timeZone }: { document: WorkspaceDocument;
       <>
         <p className="font-semibold">Left the Owner Area: the director is no longer serving.</p>
         <p className="mt-2 max-w-prose">{published} Owners no longer see it.</p>
+      </>
+    );
+  }
+  if (ownerArea.kind === "past_year") {
+    return (
+      <>
+        <p className="font-semibold">Left the Owner Area after {formatCalendarDate(ownerArea.lastDayShown)}.</p>
+        <p className="mt-2 max-w-prose">
+          {published} A list of bids is posted for 12 months after bidding closed (§ 720.303(4)(b)1.e), so owners no
+          longer see it. It stays here.
+        </p>
       </>
     );
   }
