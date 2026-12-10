@@ -11,7 +11,7 @@ import { openReminders } from "./reminders";
 
 /**
  * The weekday digest job (D-137, D-138): the only scheduled job besides the
- * backup (D-131). It runs every few minutes; for each Association whose digest
+ * backup (D-131). It runs on a schedule (vercel.json); for each Association whose digest
  * is due and not yet run today, it works out the open Reminders, compares them
  * with the last run, keeps this run, and e-mails each Manager when something is
  * new, became due within 7 days or became overdue. Each Association is one
