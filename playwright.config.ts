@@ -38,6 +38,8 @@ export default defineConfig({
       STAFF_AUTH_SECRET: "end-to-end-staff-secret-not-for-any-deployment",
       // Referral Request alerts go here (D-109); the test server only logs them.
       MERCURIUS_STAFF_EMAIL: "referrals@mercurius-hoa.localhost",
+      // The Mercurius-wide Accessibility page's contact (D-162).
+      MERCURIUS_HELP_EMAIL: "help@mercurius-hoa.localhost",
       // The test server has no Resend key; it logs any e-mail it would send.
       HOA_ALLOW_UNSENT_EMAIL: "1",
       // The test server's human check is the fake its own form passes (D-165).
