@@ -281,6 +281,8 @@ test("the Workspace and the Board Packet share-link viewer, as a Manager of Hero
 
   // Crawled from Heron Reach, whose seeded records reach every Workspace screen.
   await crawl(page, address("app", `/associations/${associationId}`));
+  // The documents page links to batch Publish only while something waits, and every Heron Reach document is published.
+  await visit(page, address("app", `/associations/${associationId}/documents/publish`));
 });
 
 test("the Staff Console", async ({ page }) => {
@@ -305,6 +307,19 @@ test("the Staff Console", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Associations" })).toBeVisible();
 
   await crawl(page, address("staff"));
+
+  // Demo Vendors are never listed (D-152), so add a real one to reach a Vendor's page.
+  const suffix = randomBytes(3).toString("hex");
+  await visit(page, address("staff", "/vendors/new"));
+  await page.getByLabel("Marketplace ID").fill(`MP-SWEEP-${suffix}`);
+  await page.getByLabel("Business name").fill(`Sweep Grounds ${suffix}`);
+  await page.getByLabel("Contact's name").fill("Jo Sweep");
+  await page.getByLabel("E-mail address").fill(`jo-${suffix}@sweep.example.com`);
+  await page.getByLabel("Telephone").fill("(239) 555-0198");
+  await page.getByLabel("Services").fill("Landscape maintenance");
+  await page.getByRole("button", { name: "Add the Vendor" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: `Sweep Grounds ${suffix}` })).toBeVisible();
+  await scan(page);
 });
 
 test("every page route was scanned, or is listed with a reason", () => {
