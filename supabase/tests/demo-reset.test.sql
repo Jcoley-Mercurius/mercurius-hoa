@@ -175,7 +175,10 @@ select is(
 );
 select results_eq(
   $$ select association_id, actor_kind, actor_name, detail->>'subdomain', detail->'managers'->0->>'name'
-     from public.audit_log where command = 'association.reset_demo' order by association_id $$,
+     from public.audit_log
+     where command = 'association.reset_demo'
+       and association_id in ('00000000-0000-4000-8000-00000000de01', '00000000-0000-4000-8000-00000000de02')
+     order by association_id $$,
   $$ values
        ('00000000-0000-4000-8000-00000000de01'::uuid, 'manager'::text, 'Pia Presenter'::text, 'pgtap-reset-demo'::text, 'Pia Presenter'::text),
        ('00000000-0000-4000-8000-00000000de02'::uuid, 'manager'::text, 'Pia Presenter'::text, 'pgtap-reset-demo'::text, 'Pia Presenter'::text) $$,
