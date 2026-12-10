@@ -1,13 +1,13 @@
 import Link from "next/link";
 
 import { meetingName, meetingWhen } from "@/lib/meetings";
+import { FirmAddress } from "./firm-address";
 import { publicNotices, publicSite } from "./load";
 
 /** The fixed-template homepage (D-066), with the Owner Area sign-in and the Access Request link. */
 export default async function Homepage({ params }: { params: Promise<{ subdomain: string }> }) {
   const site = await publicSite((await params).subdomain);
   const { next } = await publicNotices(site);
-  const { firm } = site;
   return (
     <main className="mx-auto max-w-3xl px-6 py-10">
       <h1 className="text-4xl font-semibold">{site.displayName}</h1>
@@ -62,20 +62,7 @@ export default async function Homepage({ params }: { params: Promise<{ subdomain
         <h2 id="management-heading" className="text-2xl font-semibold">
           Management
         </h2>
-        <address className="mt-2 not-italic">
-          <p className="font-semibold">{firm.name}</p>
-          {firm.address && <p className="whitespace-pre-line">{firm.address}</p>}
-          {firm.phone && (
-            <p>
-              Telephone: <a href={`tel:${firm.phone.replace(/[^\d+]/g, "")}`}>{firm.phone}</a>
-            </p>
-          )}
-          {firm.email && (
-            <p>
-              E-mail: <a href={`mailto:${firm.email}`}>{firm.email}</a>
-            </p>
-          )}
-        </address>
+        <FirmAddress firm={site.firm} className="mt-2" />
       </section>
     </main>
   );

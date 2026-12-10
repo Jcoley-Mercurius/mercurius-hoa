@@ -106,6 +106,14 @@ export function mercuriusStaffEmail(): string {
   return required("MERCURIUS_STAFF_EMAIL", "referrals@mercurius-hoa.localhost").trim().toLowerCase();
 }
 
+/**
+ * The Mercurius address for problems with the app itself, given on the
+ * Mercurius-wide Accessibility page (D-162).
+ */
+export function mercuriusHelpEmail(): string {
+  return required("MERCURIUS_HELP_EMAIL", "help@mercurius-hoa.localhost").trim();
+}
+
 /** The local Supabase stack's default JWT secret, which signs its Storage keys. */
 const LOCAL_SUPABASE_JWT_SECRET = "super-secret-jwt-token-with-at-least-32-characters-long";
 

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { AccessibilityFooter } from "@/components/accessibility-footer";
 import { publicSite } from "./load";
 
 type Props = { params: Promise<{ subdomain: string }> };
@@ -31,6 +32,7 @@ export default async function PublicSiteLayout({ children, params }: Props & { c
         </div>
       </header>
       {children}
+      <AccessibilityFooter href="/accessibility" width="max-w-3xl" />
     </>
   );
 }
