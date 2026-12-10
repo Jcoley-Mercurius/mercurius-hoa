@@ -6,6 +6,7 @@ import {
   hasFiscalYear,
   isDirectorCertifications,
   isUploadSection,
+  previousWebsiteBidListTitle,
   REDACTION_CHECKLIST,
   sectionInfo,
   takesAmendments,
@@ -24,6 +25,7 @@ import { FileRefused, type StoredFile } from "@/server/files/file-store";
 import { checkPdfAccessibility, type PdfAccessibility } from "@/server/files/pdf-accessibility";
 import { writePdf } from "@/server/files/pdf-writer";
 import { isNeverPublished, neverPublishedRefusal, type NeverPublishedRecord } from "@/server/owner-area/never-published";
+import { isShown } from "@/server/owner-area/visibility";
 import { adoptionLine, RETENTION_RULES_TITLE, rulesParagraphs } from "@/server/retention/draft";
 import { flaggedContractsShown } from "@/server/contracts/queries";
 import { copyOrNoticeDuty, type CopyOrNoticeKind } from "./copy-or-notice";
@@ -80,6 +82,11 @@ import { certificateDueOn } from "./section-status";
  *   section. An unsorted file is never Published.
  * - Batch Publish (D-142): one (5)(g) confirmation covers every document left
  *   ticked; each is recorded and audited on its own.
+ * - A list of bids from the previous website (D-145): uploaded into section e
+ *   with the date bidding closed, which sets its title, "Bids received (from
+ *   the previous website), bidding closed <date>", and its document date. It
+ *   leaves the Owner Area 12 months after that date, so one that has already
+ *   left is refused. It is not a Bid List; nothing else goes into section e.
  */
 
 /** A file for a document: an upload, with the name the browser gave it. */
@@ -126,7 +133,9 @@ export type Placement =
       proposed?: boolean;
     }
   | { kind: "amendment"; baseDocumentId: string }
-  | { kind: "certificate"; directorEntryId: string; certificateKind: CertificateKind };
+  | { kind: "certificate"; directorEntryId: string; certificateKind: CertificateKind }
+  /** A list of bids from the previous website, in section e (D-145): the date bidding closed, YYYY-MM-DD. */
+  | { kind: "previous_website_bid_list"; biddingClosedOn: string };
 
 /** A placement, checked: the section, the new document's own columns, and what the audit entry records of it. */
 interface Placed {
@@ -137,6 +146,7 @@ interface Placed {
     proposed?: boolean;
     directorEntryId?: string;
     certificateKind?: CertificateKind;
+    biddingClosedOn?: string;
   };
   audit: AuditDetail;
 }
@@ -203,6 +213,23 @@ async function place(command: string, context: CommandContext, placement: Placem
         },
       };
     }
+    case "previous_website_bid_list": {
+      const biddingClosedOn = placement.biddingClosedOn?.trim() ?? "";
+      if (!isCalendarDate(biddingClosedOn)) throw new CommandRefused(command, "Enter the date bidding closed.");
+      const { today } = await associationCalendar(tx, context.associationId, context.now);
+      if (biddingClosedOn > today) throw new CommandRefused(command, "The date bidding closed can't be after today.");
+      if (!isShown({ kind: "bid_list", closedOn: biddingClosedOn }, today)) {
+        throw new CommandRefused(
+          command,
+          "Bidding closed more than 12 months ago, so the list would already have left the Owner Area (§ 720.303(4)(b)1.e).",
+        );
+      }
+      return {
+        section: "contracts_and_bids",
+        columns: { biddingClosedOn },
+        audit: { section: "contracts_and_bids", biddingClosedOn },
+      };
+    }
   }
 }
 
@@ -213,7 +240,7 @@ async function placedVersionFields(
   placed: Placed,
   input: SectionVersionInput,
 ): Promise<VersionFields> {
-  const fields = await versionFields(command, context, placed.section, input);
+  const fields = await versionFields(command, context, placed.section, input, placed.columns.biddingClosedOn);
   if (placed.columns.directorEntryId) {
     const { today } = await associationCalendar(context.tx, context.associationId, context.now);
     if (fields.documentDate > today) throw new CommandRefused(command, "The certificate's completion date can't be after today.");
@@ -262,6 +289,40 @@ export const addAssociationDocument = defineCommand<
     });
     const fields = await placedVersionFields(this.name, context, placed, input);
     const kept = await keepVersionFiles(this.name, context, input);
+    const { documentId, documentVersionId } = await insertDocument(context, placed, fields, kept);
+    return {
+      output: { documentId, documentVersionId, accessibility: kept.accessibility },
+      audit: { documentId, documentVersionId, ...placed.audit, ...versionAudit(fields, kept) },
+    };
+  },
+});
+
+/**
+ * Uploads a list of bids received within the past year from the previous website
+ * into section e (D-145; § 720.303(4)(b)1.e), with the date bidding closed. The
+ * app titles it "Bids received (from the previous website), bidding closed
+ * <date>" and dates it then. It is Published like any document and leaves the
+ * Owner Area 12 months after that date. No Bid Request, Candidate or Bid is
+ * re-created.
+ */
+export const addPreviousWebsiteBidList = defineCommand<
+  {
+    associationId: string;
+    /** YYYY-MM-DD, on the Association's calendar. */
+    biddingClosedOn: string;
+    postedCopy: DocumentUpload;
+    original?: DocumentUpload | null;
+  },
+  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility }
+>({
+  name: "association_document.add_previous_website_bid_list",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const placed = await place(this.name, context, { kind: "previous_website_bid_list", biddingClosedOn: input.biddingClosedOn });
+    const version = { ...input, title: "", documentDate: "" };
+    const fields = await placedVersionFields(this.name, context, placed, version);
+    const kept = await keepVersionFiles(this.name, context, version);
     const { documentId, documentVersionId } = await insertDocument(context, placed, fields, kept);
     return {
       output: { documentId, documentVersionId, accessibility: kept.accessibility },
@@ -343,13 +404,18 @@ export const replaceAssociationDocument = defineCommand<
     const latest = await tx
       .selectFrom("associationDocument")
       .innerJoin("associationDocumentVersion", "associationDocumentVersion.documentId", "associationDocument.id")
-      .select(["associationDocument.section", "associationDocumentVersion.version", "associationDocumentVersion.title"])
+      .select([
+        "associationDocument.section",
+        "associationDocument.biddingClosedOn",
+        "associationDocumentVersion.version",
+        "associationDocumentVersion.title",
+      ])
       .where("associationDocument.id", "=", input.documentId)
       .orderBy("associationDocumentVersion.version", "desc")
       .limit(1)
       .executeTakeFirst();
     if (!latest) throw new CommandRefused(this.name, "There is no such document.");
-    const fields = await versionFields(this.name, context, latest.section, input);
+    const fields = await versionFields(this.name, context, latest.section, input, latest.biddingClosedOn);
     const kept = await keepVersionFiles(this.name, context, input);
 
     const version = latest.version + 1;
@@ -412,7 +478,7 @@ export async function publishConditions(
 }
 
 /** A document's latest version, refused unless it can be Published now. An unsorted file never can be (D-141). */
-async function publishableVersion(command: string, tx: Tx, documentId: string) {
+async function publishableVersion(command: string, tx: Tx, documentId: string, today: string) {
   const versions = isId(documentId)
     ? await tx
         .selectFrom("associationDocumentVersion")
@@ -430,6 +496,7 @@ async function publishableVersion(command: string, tx: Tx, documentId: string) {
           "associationDocumentVersion.version",
           "associationDocumentVersion.title",
           "associationDocument.section",
+          "associationDocument.biddingClosedOn",
           "associationDocumentPublication.publishedAt",
           "associationDocumentRemoval.removedAt",
           "directorEntry.directorName",
@@ -455,6 +522,12 @@ async function publishableVersion(command: string, tx: Tx, documentId: string) {
     );
   }
   if (latest.publishedAt) throw new CommandRefused(command, `“${latest.title}” is already published to the Owner Area.`);
+  if (latest.biddingClosedOn && !isShown({ kind: "bid_list", closedOn: latest.biddingClosedOn }, today)) {
+    throw new CommandRefused(
+      command,
+      `“${latest.title}” is more than 12 months after bidding closed, so it is no longer posted (§ 720.303(4)(b)1.e).`,
+    );
+  }
   return latest;
 }
 
@@ -515,7 +588,8 @@ export const publishToOwnerArea = defineCommand<
     }
     if (record.type !== "association_document") throw new CommandRefused(this.name, "Only Association documents can be published here.");
 
-    const latest = await publishableVersion(this.name, context.tx, record.documentId);
+    const { today } = await associationCalendar(context.tx, context.associationId, context.now);
+    const latest = await publishableVersion(this.name, context.tx, record.documentId, today);
     const { authorisingDirector } = await publishConditions(this.name, context.tx, context.associationId, input);
     const audit = await insertPublication(context, record.documentId, latest, authorisingDirector, null);
     return { output: { documentVersionId: latest.id, version: latest.version }, audit };
@@ -547,7 +621,10 @@ export const publishBatchToOwnerArea = defineCommand<
     const documentIds = [...new Set(input.documentIds)];
     if (documentIds.length === 0) throw new CommandRefused(this.name, "Tick at least one document to publish.");
     const latest = [];
-    for (const documentId of documentIds) latest.push({ documentId, version: await publishableVersion(this.name, context.tx, documentId) });
+    const { today } = await associationCalendar(context.tx, context.associationId, context.now);
+    for (const documentId of documentIds) {
+      latest.push({ documentId, version: await publishableVersion(this.name, context.tx, documentId, today) });
+    }
     const { authorisingDirector } = await publishConditions(this.name, context.tx, context.associationId, input);
 
     const batch = { batchId: randomUUID(), batchSize: documentIds.length };
@@ -729,7 +806,8 @@ export const removeFromOwnerArea = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx, now, actor, associationId }, input) {
-    const shown = (await postedDocuments(tx)).find((document) => document.documentId === input.documentId);
+    const { today } = await associationCalendar(tx, associationId, now);
+    const shown = (await postedDocuments(tx, today)).find((document) => document.documentId === input.documentId);
     if (!shown) throw new CommandRefused(this.name, "That document isn't in the Owner Area.");
     const reason = requiredText(this.name, "The reason for removing it", input.reason);
 
@@ -771,7 +849,8 @@ export const confirmNoneAsOf = defineCommand<
       throw new CommandRefused(this.name, "Only the rules and the j and k sections can be confirmed as having nothing to post.");
     }
     const heading = sectionInfo(input.section).heading;
-    const posted = (await postedDocumentCounts(tx)).get(input.section) ?? 0;
+    const { today } = await associationCalendar(tx, associationId, now);
+    const posted = (await postedDocumentCounts(tx, today)).get(input.section) ?? 0;
     if (posted > 0) throw new CommandRefused(this.name, `${heading} has a document posted, so it isn't empty.`);
 
     const { timeZone } = await tx
@@ -1187,8 +1266,13 @@ async function versionFields(
   command: string,
   context: CommandContext,
   section: UploadSection,
-  input: SectionVersionInput,
+  given: SectionVersionInput,
+  /** A list of bids from the previous website: the date bidding closed sets its title and date (D-145). */
+  biddingClosedOn?: string | null,
 ): Promise<VersionFields> {
+  const input = biddingClosedOn
+    ? { ...given, title: previousWebsiteBidListTitle(biddingClosedOn), documentDate: biddingClosedOn }
+    : given;
   const title = requiredText(command, "The document's title", input.title);
   const adoptionDirector = await adoptionFields(command, context, section, input);
   if (!isCalendarDate(input.documentDate)) {

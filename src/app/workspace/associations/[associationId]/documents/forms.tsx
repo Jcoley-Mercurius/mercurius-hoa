@@ -33,6 +33,7 @@ import {
   addCertificateAction,
   addDirectorAction,
   addDocumentAction,
+  addPreviousWebsiteBidListAction,
   adoptRetentionDraftAction,
   beginDocumentUploadAction,
   confirmNoneAction,
@@ -114,6 +115,7 @@ function VersionFields({
   dateHint = "When the document took effect, was adopted or was recorded. Owners see it.",
   controlledTitle,
   sortedFile,
+  fixed = false,
 }: {
   state: FormState;
   title?: string;
@@ -128,21 +130,25 @@ function VersionFields({
   controlledTitle?: { value: string; onChange: (value: string) => void };
   /** Sorting an Unsorted file (D-141): the file is the posted copy, unless a redacted one is chosen. */
   sortedFile?: { isPdf: boolean };
+  /** A list of bids from the previous website: the date bidding closed sets the title and date (D-145). */
+  fixed?: boolean;
 }) {
   return (
     <>
-      <Field
-        label="Title"
-        hint={titleHint}
-        name="title"
-        autoComplete="off"
-        className="[&_input]:max-w-xl"
-        {...(controlledTitle
-          ? { value: controlledTitle.value, onChange: (event) => controlledTitle.onChange(event.target.value) }
-          : { defaultValue: typed(state, "title", title) })}
-        required
-      />
-      {adoption ? (
+      {!fixed && (
+        <Field
+          label="Title"
+          hint={titleHint}
+          name="title"
+          autoComplete="off"
+          className="[&_input]:max-w-xl"
+          {...(controlledTitle
+            ? { value: controlledTitle.value, onChange: (event) => controlledTitle.onChange(event.target.value) }
+            : { defaultValue: typed(state, "title", title) })}
+          required
+        />
+      )}
+      {fixed ? null : adoption ? (
         <AdoptionFields state={state} dateName="documentDate" />
       ) : (
         <Field
@@ -283,6 +289,37 @@ export function UploadDocumentForm({
   );
 }
 
+/**
+ * A list of bids received within the past year, brought across from the previous
+ * website, into section e (D-145): the date bidding closed and the files. The app
+ * titles it from the date, and it leaves the Owner Area 12 months after it.
+ */
+export function PreviousWebsiteBidListForm({ associationId, today }: { associationId: string; today: string }) {
+  const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
+    withDocumentFiles(associationId, form, (both) => addPreviousWebsiteBidListAction(associationId, previous, both)),
+  );
+  return (
+    <form action={action} aria-labelledby="previous-bid-list-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field
+          label="Bidding closed on"
+          hint="The date bidding closed for the bids on the list. Owners see it as “Bids received (from the previous website), bidding closed <date>” until 12 months after that date."
+          name="biddingClosedOn"
+          type="date"
+          max={today}
+          className="max-w-xs [&_input]:w-56"
+          defaultValue={typed(state, "biddingClosedOn", null)}
+          required
+        />
+        <VersionFields state={state} titleHint="" expiry="never" fixed />
+      </div>
+      <p className="mb-6 max-w-prose">Uploading doesn&apos;t publish. You&apos;ll publish it on the next screen.</p>
+      <SubmitButton>Upload list of bids</SubmitButton>
+    </form>
+  );
+}
+
 /** Replace (D-087): a new version, for a wrong file, a restated document, new rules or a renewed policy. */
 export function ReplaceDocumentForm({
   associationId,
@@ -290,6 +327,7 @@ export function ReplaceDocumentForm({
   title,
   policy,
   adoption,
+  fixed = false,
 }: {
   associationId: string;
   documentId: string;
@@ -297,6 +335,8 @@ export function ReplaceDocumentForm({
   policy: boolean;
   /** The retention rules: each new version records the Board's adoption (D-090). */
   adoption: boolean;
+  /** A list of bids from the previous website: its title and date stay as they are (D-145). */
+  fixed?: boolean;
 }) {
   const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
     withDocumentFiles(associationId, form, (both) => replaceDocumentAction(associationId, documentId, previous, both)),
@@ -311,6 +351,7 @@ export function ReplaceDocumentForm({
           titleHint="As owners will see it. Change it if the new version is titled differently, such as a restated document."
           expiry={policy ? "policy" : "never"}
           adoption={adoption}
+          fixed={fixed}
         />
       </div>
       <p className="mb-6 max-w-prose">

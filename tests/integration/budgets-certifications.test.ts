@@ -375,7 +375,7 @@ describe("director certifications (D-093; L-27)", () => {
     );
     expect(await directorsShown()).toEqual([]);
     expect((await owners(associationId)).director_certifications!.documents).toEqual([]);
-    expect(await ownerDocumentFile(database, files, associationId, education.documentVersionId)).toBeNull();
+    expect(await ownerDocumentFile(database, files, associationId, education.documentVersionId, clock.now())).toBeNull();
     const kept = (await getDirectorEntry(database, associationId, marjorie))!;
     expect(kept.standing).toEqual({ kind: "no_longer_serving", leftOn: "2026-11-17" });
     expect(kept.certificates.map((kept) => kept.ownerArea)).toEqual([

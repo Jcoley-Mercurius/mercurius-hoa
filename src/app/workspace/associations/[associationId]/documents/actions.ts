@@ -8,6 +8,7 @@ import { formatCalendarDate } from "@/lib/format";
 import {
   addAmendment,
   addAssociationDocument,
+  addPreviousWebsiteBidList,
   adoptRetentionRulesDraft,
   addDirectorCertificate,
   addDirectorEntry,
@@ -70,6 +71,27 @@ export async function addDocumentAction(associationId: string, _previous: FormSt
       fiscalYear: fiscalYear ? Number(fiscalYear) : null,
       proposed: text(form, "proposed") === "yes",
       ...versionInput(form),
+    }));
+  }, typedWithoutFiles(form));
+  if (refused) return refused;
+  redirect(`/associations/${associationId}/documents/${documentId}?added=1`);
+}
+
+/** Uploads a list of bids from the previous website into section e, then opens it, ready to Publish (D-145). */
+export async function addPreviousWebsiteBidListAction(
+  associationId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  let documentId = "";
+  const refused = await attempt(async () => {
+    const { postedCopy, original } = versionInput(form);
+    ({ documentId } = await peopleServices().run(addPreviousWebsiteBidList, actor, {
+      associationId,
+      biddingClosedOn: text(form, "biddingClosedOn"),
+      postedCopy,
+      original,
     }));
   }, typedWithoutFiles(form));
   if (refused) return refused;

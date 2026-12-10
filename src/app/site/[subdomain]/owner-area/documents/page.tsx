@@ -28,7 +28,8 @@ type Props = { params: Promise<{ subdomain: string }> };
  * by fiscal year, the leading year first and then "Earlier years" back 7 years,
  * with a proposed budget as "Proposed <year>" (D-098). Director certifications
  * go by director (D-093). Contracts and bids (e) leads to the current contracts
- * and the Bid Lists; a Contract flagged j or k is listed in that section too (D-096).
+ * and the Bid Lists, and lists any list of bids from the previous website (D-145);
+ * a Contract flagged j or k is listed in that section too (D-096).
  * An empty section says "None as of <date>" or "Not yet posted". Never who
  * published or authorised a document.
  */
@@ -80,6 +81,15 @@ function DocumentSection({
               for 12 months after bidding closed.
             </p>
           ) : null}
+          {documents.length > 0 && (
+            <ul className="mt-3 space-y-4" aria-label="Bids received before this website">
+              {documents.map((document) => (
+                <li key={document.documentVersionId}>
+                  <PostedDocument document={document} dated="Bidding closed" />
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       ) : contracts && contracts.length > 0 && documents.length === 0 ? (
         <FlaggedContracts contracts={contracts} />
@@ -216,7 +226,7 @@ function PostedDocument({
   dated = "Dated",
 }: {
   document: OwnerDocument;
-  dated?: "Dated" | "Completed" | "Adopted by the Board";
+  dated?: "Dated" | "Completed" | "Adopted by the Board" | "Bidding closed";
 }) {
   return (
     <>

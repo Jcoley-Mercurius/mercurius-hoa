@@ -34,6 +34,7 @@ import {
   MeetingForm,
   NoticeDutyNotDoneForm,
   ProduceBoardPacketForm,
+  PreviousWebsitePostingForm,
   PublishForm,
   RelatedNoticeForm,
   TickNoticeDutyForm,
@@ -51,7 +52,9 @@ export const metadata: Metadata = { title: "Notice" };
  * correction being prepared and Withdraw; a withdrawn Notice's reason. Each
  * Agenda Item's documents show where they go and are posted from here (D-080).
  * A Members' Meeting also has its delivery deadline (L-12) and the slot for its
- * signed notice affidavit (L-15).
+ * signed notice affidavit (L-15). A meeting already noticed on the previous
+ * website may record when it was first posted there; the late check then shows
+ * "Noticed earlier on the previous website" in place of the late warning (D-144).
  */
 export default async function NoticePage({ params }: Props) {
   const { associationId, noticeId } = await params;
@@ -75,7 +78,8 @@ export default async function NoticePage({ params }: Props) {
 
   // The working copy's deadline: the one a Publish or correction would be checked against now.
   const deadline = workingDeadline(notice, now);
-  const { period, websiteDeadline, late, setBy } = deadline;
+  const { period, websiteDeadline, lateWarning, noticedEarlier, setBy } = deadline;
+  const firstPosted = notice.firstPostedOnPreviousWebsite;
   const members = notice.meetingType === "members_meeting";
   const correcting = published !== null && withdrawal === null && unpublishedChanges.length > 0;
   const shownDeadline = published && !correcting ? published.websiteDeadline : websiteDeadline;
@@ -217,17 +221,33 @@ export default async function NoticePage({ params }: Props) {
         )}
         {versions
           .filter((version) => version.late && version.websiteDeadline)
-          .map((version) => (
-            <p key={version.version} className="mt-4 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
-              <strong>{version.version === 1 ? "Published late." : `Version ${version.version} published late.`}</strong>{" "}
-              The calculated deadline was {at(version.websiteDeadline!)}, and it was published {at(version.publishedAt)},
-              after the late warning was acknowledged. This warning stays here and never appears on the Notices Page.
-            </p>
-          ))}
-        {(!published || correcting) && late && (
+          .map((version) =>
+            firstPosted ? (
+              <p key={version.version} className="mt-4 max-w-prose rounded-md border-2 border-border p-4">
+                <strong>Noticed earlier on the previous website.</strong>{" "}
+                {version.version === 1 ? "It was published here" : `Version ${version.version} was published here`}{" "}
+                {at(version.publishedAt)}, after the calculated deadline of {at(version.websiteDeadline!)}, and was first
+                posted on the previous website {at(firstPosted)}. The Notices Page shows only the publish time here.
+              </p>
+            ) : (
+              <p key={version.version} className="mt-4 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
+                <strong>{version.version === 1 ? "Published late." : `Version ${version.version} published late.`}</strong>{" "}
+                The calculated deadline was {at(version.websiteDeadline!)}, and it was published {at(version.publishedAt)},
+                after the late warning was acknowledged. This warning stays here and never appears on the Notices Page.
+              </p>
+            ),
+          )}
+        {(!published || correcting) && lateWarning && (
           <p className="mt-4 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
             <strong>{published ? "Publishing the correction now would be late." : "Publishing now would be late."}</strong>{" "}
             You can still publish it; you&apos;ll be asked to acknowledge the warning.
+          </p>
+        )}
+        {(!published || correcting) && noticedEarlier && firstPosted && (
+          <p className="mt-4 max-w-prose rounded-md border-2 border-border p-4">
+            <strong>Noticed earlier on the previous website.</strong> Publishing now is after the calculated deadline, and
+            the late check records that, but the meeting was first posted on the previous website {at(firstPosted)}.
+            The Notices Page shows only the publish time here.
           </p>
         )}
       </Section>
@@ -279,6 +299,43 @@ export default async function NoticePage({ params }: Props) {
           </div>
         </Section>
       )}
+
+      <Section id="previous-website" title="Previous website">
+        <p className="max-w-prose">
+          If this meeting was already noticed on the Association&apos;s previous website, record when it was first posted
+          there, with a screenshot or PDF if you have one. The late check still runs on the publish time here; with this
+          record, the Workspace notes &ldquo;Noticed earlier on the previous website&rdquo; in place of the late warning.
+          The Notices Page shows only the publish time here. The record and its evidence are an Official Record kept here
+          in the Workspace, and are never published.
+        </p>
+        {notice.previousWebsitePostings.length === 0 ? (
+          <p className="mt-4 max-w-prose font-semibold">No earlier posting recorded.</p>
+        ) : (
+          <ul aria-label="Earlier postings on the previous website" className="mt-4 space-y-2">
+            {notice.previousWebsitePostings.toReversed().map((posting, index) => (
+              <li key={posting.version}>
+                <strong>First posted on the previous website on {at(posting.firstPostedAt)}</strong>
+                {index === 0 && notice.previousWebsitePostings.length > 1 ? " (current)" : ""}
+                {index > 0 ? " (corrected since)" : ""}: recorded {at(posting.recordedAt)} by {posting.recorder.name}.{" "}
+                {posting.evidence ? (
+                  <a href={`/associations/${associationId}/files/${posting.evidence.fileId}`}>
+                    {posting.evidence.fileName ?? "Evidence"}
+                  </a>
+                ) : (
+                  "No evidence kept."
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-6">
+          <PreviousWebsitePostingForm
+            associationId={associationId}
+            noticeId={noticeId}
+            correcting={notice.previousWebsitePostings.length > 0}
+          />
+        </div>
+      </Section>
 
       {!members && (
         <Section id="board-packet" title="Board Packet">
@@ -349,7 +406,12 @@ export default async function NoticePage({ params }: Props) {
                     <td className="py-3 pr-4">{at(version.publishedAt)}</td>
                     <td className="py-3 pr-4">{version.publisher.name}</td>
                     <td className="py-3 pr-4">{version.authorisingDirector}</td>
-                    <td className="py-3">{version.late ? <strong>Published late</strong> : "On time"}</td>
+                    <td className="py-3">
+                      {version.late ? <strong>Published late</strong> : "On time"}
+                      {version.late && firstPosted && (
+                        <span className="block">Noticed earlier on the previous website</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -457,7 +519,7 @@ export default async function NoticePage({ params }: Props) {
               <PublishForm
                 associationId={associationId}
                 noticeId={noticeId}
-                lateDeadline={late && websiteDeadline ? at(websiteDeadline) : null}
+                lateDeadline={lateWarning && websiteDeadline ? at(websiteDeadline) : null}
                 authorisingDirector={notice.authorisingDirector}
                 correction={
                   published

@@ -25,6 +25,9 @@ import {
 } from "./deadline";
 import { placement, placementRule, type Placement, type PlacementRule } from "./document-placement";
 import { loadDutyChecklist, type DutyChecklist } from "./duty-checklist";
+import { firstPostedOnPreviousWebsite, previousWebsitePostings, type PreviousWebsitePosting } from "./previous-website";
+
+export type { PreviousWebsitePosting } from "./previous-website";
 
 export type { DutyChecklist, DutyChecklistLine } from "./duty-checklist";
 
@@ -76,6 +79,12 @@ export interface NoticeSummary {
   withdrawal: NoticeWithdrawal | null;
   /** What the working copy changes from the latest version, waiting to be published as a correction. */
   unpublishedChanges: NoticePart[];
+  /**
+   * When the meeting was first posted on the previous website, by the latest
+   * record, or null (D-144). With it, a late check shows "Noticed earlier on the
+   * previous website" in place of the late warning.
+   */
+  firstPostedOnPreviousWebsite: Date | null;
 }
 
 export interface NoticeDetail extends NoticeSummary {
@@ -93,6 +102,8 @@ export interface NoticeDetail extends NoticeSummary {
   announcedBeforeAdjournment: boolean;
   /** A Members' Meeting's signed notice affidavits, oldest first (L-15). Never Published (D-092). */
   affidavits: NoticeAffidavit[];
+  /** Every record of an earlier posting on the previous website, oldest first (D-144). Never Published (D-092). */
+  previousWebsitePostings: PreviousWebsitePosting[];
   /** The working copy's agenda, each item with its documents and, for a Bid Request item, its Bid Request (D-076). */
   agenda: NoticeAgendaItem[];
   /** Every published version, oldest first. */
@@ -153,10 +164,11 @@ export async function listNotices(database: Database, associationId: string): Pr
       .execute();
     const versions = await publishedVersions(tx, associationId);
     const withdrawn = await withdrawals(tx, associationId);
+    const postings = await previousWebsitePostings(tx, associationId);
     const summaries: NoticeSummary[] = [];
     for (const { id } of notices) {
       const working = (await workingContent(tx, id))!;
-      summaries.push(summary(working, versions.get(id) ?? [], withdrawn.get(id)));
+      summaries.push(summary(working, versions.get(id) ?? [], withdrawn.get(id), postings.get(id) ?? []));
     }
     return summaries;
   });
@@ -172,6 +184,7 @@ export async function getNotice(
     if (!working) return null;
     const versions = (await publishedVersions(tx, associationId, noticeId)).get(noticeId) ?? [];
     const withdrawal = (await withdrawals(tx, associationId, noticeId)).get(noticeId);
+    const postings = (await previousWebsitePostings(tx, associationId, noticeId)).get(noticeId) ?? [];
     const documents = await agendaDocuments(tx, noticeId);
     const bidRequestIds = working.agenda.flatMap((item) => (item.bidRequestId ? [item.bidRequestId] : []));
     const bidRequests = new Map(
@@ -207,7 +220,7 @@ export async function getNotice(
       .execute();
 
     return {
-      ...summary(working, versions, withdrawal),
+      ...summary(working, versions, withdrawal, postings),
       remoteJoining: working.remoteJoining,
       otherInformation: working.otherInformation,
       authorisingDirector: working.authorisingDirector,
@@ -223,6 +236,7 @@ export async function getNotice(
         uploadedAt: row.uploadedAt,
         uploader: { id: row.uploaderId, name: row.uploaderName },
       })),
+      previousWebsitePostings: postings,
       agenda: working.agenda.map((item) => {
         const rule = placementRule(working.meetingType, item.kind);
         return {
@@ -255,6 +269,7 @@ function summary(
   working: NoticeContent & { id: string },
   versions: VersionRow[],
   withdrawal: WithdrawalRow | undefined,
+  postings: readonly PreviousWebsitePosting[],
 ): NoticeSummary {
   const latest = versions.at(-1);
   return {
@@ -275,6 +290,7 @@ function summary(
       : null,
     // A withdrawn Notice takes no more changes, so nothing is waiting.
     unpublishedChanges: latest && !withdrawal ? changedParts(latest.content, working) : [],
+    firstPostedOnPreviousWebsite: firstPostedOnPreviousWebsite(postings),
   };
 }
 
@@ -295,7 +311,8 @@ function publicationRecord(row: VersionRow): PublishedVersion {
  * `publishAt` (D-077): for a Board Meeting 48 hours, 14 days when a flag needs
  * it, or none in an emergency; for a Members' Meeting 14 days with the bylaws'
  * delivery deadline, or 48 hours for an adjourned one, or none once its
- * adjournment announced the new meeting.
+ * adjournment announced the new meeting. Noticed earlier on the previous
+ * website, a late check is noted rather than warned of (D-144).
  */
 export function workingDeadline(notice: NoticeDetail, publishAt: Date): NoticeDeadline {
   return deadlineOf(notice, {
@@ -303,6 +320,7 @@ export function workingDeadline(notice: NoticeDetail, publishAt: Date): NoticeDe
     timeZone: notice.timeZone,
     settings: notice.settings,
     publishAt,
+    firstPostedOnPreviousWebsite: notice.firstPostedOnPreviousWebsite,
   });
 }
 

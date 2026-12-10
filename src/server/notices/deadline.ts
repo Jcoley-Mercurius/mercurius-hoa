@@ -19,6 +19,12 @@ import { addDays } from "@/server/clock/calendar";
  * § 720.306(7)'s pointer to the Board Meeting rules: late under 48 hours, with a
  * note under 14 days that (4)(b)1.l may also apply (L-13). Announced before
  * adjournment, it needs no Notice, so it has no deadline (D-077).
+ *
+ * An upcoming meeting already noticed on the previous website may carry the time
+ * it was first posted there (D-144). The late check still runs on the Mercurius
+ * HOA publish time, but the Workspace shows "Noticed earlier on the previous
+ * website" in place of the late warning, so a late Publish needs no
+ * acknowledgement.
  */
 
 export type NoticeMeetingType = "board_meeting" | "members_meeting";
@@ -64,6 +70,8 @@ export interface MeetingTiming {
   settings: NoticeSettings;
   /** When the Notice is, or would be, published. */
   publishAt: Date;
+  /** When the meeting was first posted on the previous website, if the Manager recorded it (D-144). */
+  firstPostedOnPreviousWebsite?: Date | null;
 }
 
 export type NoticeDeadlineInput =
@@ -87,6 +95,13 @@ export type NoticeDeadline =
       websiteDeadline: Date;
       /** Whether publishing at `publishAt` misses it. Late is a warning, never a refusal (D-025). */
       late: boolean;
+      /**
+       * Whether the Workspace warns that it is late: late, with no earlier posting
+       * on the previous website recorded (D-144). Only a warning needs acknowledging.
+       */
+      lateWarning: boolean;
+      /** Late, but noticed earlier on the previous website: the note shown in place of the warning (D-144). */
+      noticedEarlier: boolean;
       /** The Board Meeting rules that make it 14 days, each once; empty otherwise. */
       setBy: FourteenDayRule[];
       /**
@@ -105,6 +120,8 @@ export type NoticeDeadline =
       period: null;
       websiteDeadline: null;
       late: false;
+      lateWarning: false;
+      noticedEarlier: false;
       setBy: [];
       deliveryDeadline: null;
       mayNeedFourteenDays: false;
@@ -134,7 +151,7 @@ export function noticeDeadline(input: NoticeDeadlineInput): NoticeDeadline {
   return {
     period: setBy.length > 0 ? "14 days" : "48 hours",
     websiteDeadline,
-    late: isLate(input.publishAt, websiteDeadline),
+    ...lateCheck(input, websiteDeadline),
     setBy,
     deliveryDeadline: null,
     mayNeedFourteenDays: false,
@@ -179,7 +196,7 @@ function membersMeetingDeadline(input: Extract<NoticeDeadlineInput, { meetingTyp
     return {
       period: "48 hours",
       websiteDeadline,
-      late: isLate(publishAt, websiteDeadline),
+      ...lateCheck(input, websiteDeadline),
       setBy: [],
       deliveryDeadline: null,
       mayNeedFourteenDays: isLate(publishAt, fourteenDays),
@@ -189,7 +206,7 @@ function membersMeetingDeadline(input: Extract<NoticeDeadlineInput, { meetingTyp
   return {
     period: "14 days",
     websiteDeadline,
-    late: isLate(publishAt, websiteDeadline),
+    ...lateCheck(input, websiteDeadline),
     setBy: [],
     deliveryDeadline: hoursBefore(startsAt, input.settings.membersMeetingNoticeDays * 24, timeZone),
     mayNeedFourteenDays: false,
@@ -197,7 +214,28 @@ function membersMeetingDeadline(input: Extract<NoticeDeadlineInput, { meetingTyp
 }
 
 function noDeadline(none: "emergency" | "announced_before_adjournment"): NoticeDeadline {
-  return { period: null, websiteDeadline: null, late: false, setBy: [], deliveryDeadline: null, mayNeedFourteenDays: false, none };
+  return {
+    period: null,
+    websiteDeadline: null,
+    late: false,
+    lateWarning: false,
+    noticedEarlier: false,
+    setBy: [],
+    deliveryDeadline: null,
+    mayNeedFourteenDays: false,
+    none,
+  };
+}
+
+/**
+ * The late check, made on the Mercurius HOA publish time whatever the previous
+ * website shows, and whether it is a warning or, with an earlier posting there
+ * recorded, the note in its place (D-077, D-144).
+ */
+function lateCheck(timing: MeetingTiming, websiteDeadline: Date) {
+  const late = isLate(timing.publishAt, websiteDeadline);
+  const noticedEarlier = late && timing.firstPostedOnPreviousWebsite != null;
+  return { late, lateWarning: late && !noticedEarlier, noticedEarlier };
 }
 
 /** Exactly at the deadline is exactly the full period ahead, which is on time. */

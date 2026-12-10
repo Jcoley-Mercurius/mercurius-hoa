@@ -15,7 +15,7 @@ export type AgendaItemKind = "bid_request" | "business" | "closed_session" | "go
 
 export type AssessmentKind = "regular" | "special";
 
-export type AssociationDocumentSection = "articles" | "budgets" | "bylaws" | "conflict_documents" | "declaration" | "director_certifications" | "director_officer_contracts" | "financial_reports" | "insurance" | "other_documents" | "retention_rules" | "rules";
+export type AssociationDocumentSection = "articles" | "budgets" | "bylaws" | "conflict_documents" | "contracts_and_bids" | "declaration" | "director_certifications" | "director_officer_contracts" | "financial_reports" | "insurance" | "other_documents" | "retention_rules" | "rules";
 
 export type BidChannel = "email" | "other" | "paper";
 
@@ -217,6 +217,7 @@ export interface AssociationDeparture {
 export interface AssociationDocument {
   amendsDocumentId: string | null;
   associationId: string;
+  biddingClosedOn: string | null;
   certificateKind: DirectorCertificateKind | null;
   createdAt: Timestamp;
   directorEntryId: string | null;
@@ -851,6 +852,18 @@ export interface NoticeDutyRecord {
   recordedAt: Timestamp;
   recordedById: string;
   recordedByName: string;
+}
+
+export interface NoticePreviousPosting {
+  associationId: string;
+  evidenceFileId: string | null;
+  firstPostedAt: Timestamp;
+  id: string;
+  noticeId: string;
+  recordedAt: Timestamp;
+  recorderId: string;
+  recorderName: string;
+  version: number;
 }
 
 export interface NoticeVersion {
@@ -1522,6 +1535,7 @@ export interface DB {
   notice: Notice;
   noticeAffidavit: NoticeAffidavit;
   noticeDutyRecord: NoticeDutyRecord;
+  noticePreviousPosting: NoticePreviousPosting;
   noticeVersion: NoticeVersion;
   noticeVersionAgendaItem: NoticeVersionAgendaItem;
   noticeWithdrawal: NoticeWithdrawal;

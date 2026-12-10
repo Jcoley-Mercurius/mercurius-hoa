@@ -23,8 +23,10 @@ import { arrangeFiscalYears, type FiscalYearEntry } from "./fiscal-years";
  * yet posted". Amendments are listed under their base document, in date order.
  * An insurance policy past its expiry stays, marked "Expired <date>", until a
  * renewal replaces it. Contracts and bids (e) is generated: here it points to
- * the executory-contracts list and the Bid Lists. A Contract flagged j or k is
- * listed in that section too, with its document when Published (D-096).
+ * the executory-contracts list and the Bid Lists, and lists any list of bids
+ * brought across from the previous website, for 12 months after bidding closed
+ * (D-145). A Contract flagged j or k is listed in that section too, with its
+ * document when Published (D-096).
  *
  * Budgets and financial reports go by fiscal year (D-098): the leading year
  * first, then "Earlier years" back to 7 years, with a proposed budget as
@@ -89,7 +91,7 @@ export async function ownerAssociationDocuments(
   const contracts = await ownerContracts(database, associationId, now);
   return database.inAssociation(associationId, async (tx) => {
     const { timeZone, today, calendar } = await associationCalendar(tx, associationId, now);
-    const posted = await postedDocuments(tx);
+    const posted = await postedDocuments(tx, today);
     const none = await standingNoneConfirmations(tx);
     const directorNames = new Map(
       (await tx.selectFrom("directorEntry").select(["id", "directorName"]).execute()).map((row) => [row.id, row.directorName]),
@@ -154,7 +156,7 @@ export async function ownerAssociationDocuments(
 
     return SECTIONS.map((info): OwnerDocumentSection => {
       if (info.section === "contracts_and_bids") {
-        return { info, documents: [], noneAsOf: null, bidListCount, contractCount: contracts.length };
+        return { info, documents: documentsIn(info.section), noneAsOf: null, bidListCount, contractCount: contracts.length };
       }
       const shown = hasFiscalYear(info.section)
         ? byFiscalYear(info.section)
@@ -181,10 +183,12 @@ export async function ownerDocumentFile(
   files: FileStore,
   associationId: string,
   documentVersionId: string,
+  now: Date,
 ): Promise<{ file: StoredFile; bytes: Uint8Array } | null> {
   if (!/^[0-9a-f-]{36}$/.test(documentVersionId)) return null;
   return database.inAssociation(associationId, async (tx) => {
-    const shown = (await postedDocuments(tx)).find((document) => document.versionId === documentVersionId);
+    const { today } = await associationCalendar(tx, associationId, now);
+    const shown = (await postedDocuments(tx, today)).find((document) => document.versionId === documentVersionId);
     if (!shown) return null;
     return files.read(tx, shown.postedFileId);
   });
