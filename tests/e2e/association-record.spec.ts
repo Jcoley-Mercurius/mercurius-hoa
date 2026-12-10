@@ -1,6 +1,8 @@
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { test } from "@playwright/test";
+import { strFromU8, unzipSync } from "fflate";
 import { sql } from "kysely";
 
 import { createAssociation, launchSite } from "@/server/associations/commands";
@@ -150,6 +152,49 @@ test("a Manager keeps the record and homepage, and the homepage shows on the Pub
   await expect(fields.getByRole("status")).toHaveText("Saved.");
   await page.goto(address(subdomain));
   await expect(page.getByText("Eighty homes beside Pensacola Bay.")).toBeVisible();
+});
+
+test("a Manager downloads the full records export, contacts only if chosen, and each is logged", async ({ page }) => {
+  const { associationId } = await run(createAssociation, STAFF, {
+    legalName: "Anhinga Hammock Homeowners' Association, Inc.",
+    county: "Lee",
+    subdomain: uniqueSubdomain("e2e"),
+    demo: false,
+  });
+  const email = uniqueEmail("e2e");
+  await run(inviteManager, STAFF, { associationId, email });
+  await acceptAndEnrol(page, mailer.linksTo(email).find((url) => url.includes("/invitation/"))!, "Avery Anhinga");
+  await page.goto(address("app", `/associations/${associationId}/record`));
+
+  const section = page.getByRole("region", { name: "Records export" });
+  await expectAxeClean(page);
+  const download = async () => {
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      section.getByRole("button", { name: "Download the records export" }).click(),
+    ]);
+    const entries = unzipSync(new Uint8Array(await readFile(await file.path())));
+    return { name: file.suggestedFilename(), entries, readme: strFromU8(entries["README.txt"]!) };
+  };
+
+  const plain = await download();
+  expect(plain.name).toMatch(/-records-\d{4}-\d{2}-\d{2}\.zip$/);
+  expect(plain.readme).toContain("Records export: Anhinga Hammock Homeowners' Association, Inc.");
+  expect(plain.readme).toContain("Owners' e-mail addresses and telephone numbers are left out");
+  expect(Object.keys(plain.entries)).toEqual(
+    expect.arrayContaining(["roster/roster.csv", "notices/notice-versions.csv", "audit-log.csv", "files/index.csv"]),
+  );
+
+  await section.getByLabel("Include owners' e-mail addresses and telephone numbers").check();
+  const full = await download();
+  expect(full.name).toMatch(/-records-\d{4}-\d{2}-\d{2}-with-contacts\.zip$/);
+  expect(full.readme).toContain("are INCLUDED");
+
+  await page.reload();
+  const logged = page.getByRole("region", { name: "Records export" }).getByRole("listitem");
+  await expect(logged.nth(0)).toContainText("Downloaded the records export, with owners' e-mail addresses and telephone numbers");
+  await expect(logged.nth(1)).toContainText("Downloaded the records export, without owners' e-mail addresses and telephone numbers");
+  await expect(logged.nth(1)).toContainText("Avery Anhinga");
 });
 
 /** The login an address belongs to. */
