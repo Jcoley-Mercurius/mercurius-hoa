@@ -34,6 +34,10 @@ function describe(entry: AuditEntry): string {
       return `Took the Public Site and Owner Area offline, authorised by ${String(detail.authorisingDirector)}: ${String(detail.reason)}`;
     case "association.tick_launch_contracts":
       return "Ticked that the current contracts are entered, including the management agreement";
+    case "association.reset_demo":
+      return detail.replaces
+        ? "Reset the demo: this fresh copy of the seed took over its address and its Managers"
+        : "Reset the demo: a fresh copy of the seed took over its address and its Managers";
     case "records.export":
       return detail.includeContacts
         ? "Downloaded the records export, with owners' e-mail addresses and telephone numbers"

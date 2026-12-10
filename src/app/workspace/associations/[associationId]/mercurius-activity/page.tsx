@@ -52,6 +52,8 @@ function describe(entry: AuditEntry): string {
       return `Reset ${String(detail.name)}'s second factor after a phone check with the Management Firm: ${String(detail.phoneCheck)}`;
     case "association.leave":
       return `Recorded that the Association has left Mercurius HOA, on ${String(detail.authorisingDirector)}'s written instruction: the website is offline${detail.releasedDomain ? `, ${String(detail.releasedDomain)} is released` : ""} and the records are read-only`;
+    case "association.reset_demo":
+      return "Reset the demo: this fresh copy of the seed took over its address and its Managers";
     case "referral_request.view":
       return `Viewed the Referral Request on ${String(detail.title)}`;
     case "referral_request.open_document":

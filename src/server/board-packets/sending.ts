@@ -222,8 +222,10 @@ async function findLink(database: Database, token: string, now: Date, then?: (tx
   if (!associationId) return null;
 
   return database.inAssociation(associationId, async (tx) => {
-    const left = await tx.selectFrom("associationDeparture").select("associationId").executeTakeFirst();
-    if (left) return null;
+    const { rows: readOnly } = await sql<{ readOnly: boolean }>`
+      select public.association_read_only(${associationId}::uuid) as "readOnly"
+    `.execute(tx);
+    if (readOnly[0]?.readOnly) return null;
     const row = await tx
       .selectFrom("boardPacketShareLink as l")
       .innerJoin("boardPacketVersion as p", "p.id", "l.boardPacketVersionId")

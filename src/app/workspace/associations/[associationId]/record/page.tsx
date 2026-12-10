@@ -11,6 +11,7 @@ import { peopleServices } from "@/server/people/runtime";
 import { CheckboxField, SubmitButton } from "@/components/form";
 import { requireManagerOf } from "../../../session";
 import { ChangeHistory } from "../change-history";
+import { ResetDemoForm } from "../demo-forms";
 import {
   BudgetForm,
   DigestEmailForm,
@@ -26,6 +27,9 @@ type Props = { params: Promise<{ associationId: string }> };
 
 export const metadata: Metadata = { title: "Association record" };
 
+// A demo's reset runs the Heron Reach seed inside the form's action (D-157).
+export const maxDuration = 300;
+
 /** The Association record (D-069, D-070, D-079, D-089, D-094). */
 export default async function AssociationRecordPage({ params }: Props) {
   const { associationId } = await params;
@@ -36,6 +40,7 @@ export default async function AssociationRecordPage({ params }: Props) {
   const entries = (await listAuditEntries(database, associationId)).reverse();
   const history = entries.filter((entry) => entry.command.startsWith("association.")).slice(0, 15);
   const exports = entries.filter((entry) => entry.command === "records.export").slice(0, 5);
+  const lastReset = entries.find((entry) => entry.command === "association.reset_demo");
 
   const currentYear = fiscalYearOf(clock.now(), record.fiscalYearStartMonth, record.timeZone);
   const years = [...new Set([currentYear + 1, currentYear, currentYear - 1, currentYear - 2, ...record.budgets.map((b) => b.fiscalYear)])]
@@ -187,6 +192,24 @@ export default async function AssociationRecordPage({ params }: Props) {
           </>
         )}
       </Section>
+
+      {record.demo && (
+        <Section id="demo" title="Demo">
+          <p className="mb-4 max-w-prose">
+            This is a demonstration made from the Heron Reach seed, dated from the moment it was made. Reset it to start
+            the story again: a fresh copy takes over its address, and you and every other Manager who can sign in move
+            to it. This copy is archived, where only Mercurius can see it. Manager invitations not yet accepted stay
+            behind.
+          </p>
+          {lastReset && (
+            <p className="mb-4 max-w-prose">
+              Last reset {formatInstant(lastReset.occurredAt, record.timeZone)}, by {lastReset.actor.name}
+              {lastReset.actor.kind === "staff" ? ", Mercurius Staff" : ""}.
+            </p>
+          )}
+          <ResetDemoForm associationId={associationId} />
+        </Section>
+      )}
 
       <Section id="history" title="Recent changes">
         <ChangeHistory entries={history} timeZone={record.timeZone} />

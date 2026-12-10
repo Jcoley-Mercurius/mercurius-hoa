@@ -20,8 +20,12 @@ export const INVITATION_STATUS_NAMES: Record<ManagerInvitationStatus, string> = 
   withdrawn: "Withdrawn by a change of Management Firm",
 };
 
-/** An Association's status as the Staff Console shows it: its site's, or that it has left (D-073). */
-export function setupStatusName(association: { siteStatus: SiteStatus; departure: unknown }): string {
+/**
+ * An Association's status as the Staff Console shows it: its site's, that it
+ * has left (D-073), or that it is a demo archived by a reset (D-157).
+ */
+export function setupStatusName(association: { siteStatus: SiteStatus; departure: unknown; archive: unknown }): string {
+  if (association.archive) return "Archived demo";
   return association.departure ? "Left Mercurius HOA" : SITE_STATUS_NAMES[association.siteStatus];
 }
 

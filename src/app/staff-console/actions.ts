@@ -20,6 +20,8 @@ import {
   releaseOwnDomain,
   type Departure,
 } from "@/server/staff-console/addresses";
+import { getDatabase } from "@/server/db/database";
+import { checkNewDemo, resetDemoFromConsole, setUpDemoFromConsole, type NewDemo } from "@/server/demo/reset";
 import { checkNewAssociation, createAssociationWithManager, type NewAssociation } from "@/server/staff-console/associations";
 import {
   changeManagementFirm,
@@ -130,6 +132,56 @@ export async function createAssociationAction(_previous: FormState, form: FormDa
 }
 
 // ---------------------------------------------------------------------------
+// Demos: a further one for a prospect, and resets (D-150, D-157)
+// ---------------------------------------------------------------------------
+
+/** What a demo's seed runs on, beside the Staff Console's own services. */
+function demoServices() {
+  const services = staffServices();
+  return {
+    database: getDatabase(),
+    clock: services.clock,
+    files: services.files,
+    staffDatabase: services.database,
+    mailer: services.mailer,
+  };
+}
+
+export async function setUpDemoAction(_previous: FormState, form: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const input: NewDemo = { subdomain: text(form, "subdomain"), managerEmail: text(form, "managerEmail") };
+  const values = { ...input };
+  const fieldProblems = checkNewDemo(input);
+  if (Object.keys(fieldProblems).length > 0) {
+    return { problem: "Check the details below.", fieldProblems: fieldProblems as Record<string, string>, values };
+  }
+
+  let associationId: string;
+  try {
+    ({ associationId } = await setUpDemoFromConsole(demoServices(), staff, input));
+  } catch (error) {
+    if (error instanceof CommandRefused) return { problem: error.message, values };
+    throw error;
+  }
+  revalidatePath("/");
+  redirect(`/associations/${associationId}?created=1`);
+}
+
+export async function resetDemoAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  if (form.get("confirm") !== "yes") return { problem: "Tick the box to confirm the reset." };
+  const staff = await requireStaff();
+  let fresh: string;
+  try {
+    ({ associationId: fresh } = await resetDemoFromConsole(demoServices(), staff, associationId));
+  } catch (error) {
+    if (error instanceof CommandRefused) return { problem: error.message };
+    throw error;
+  }
+  revalidatePath("/");
+  redirect(`/associations/${fresh}?done=reset`);
+}
+
+// ---------------------------------------------------------------------------
 // Resetting another staff member's second factor (D-126)
 // ---------------------------------------------------------------------------
 
@@ -158,7 +210,8 @@ export type AddressDone =
   | "not-configured"
   | "released"
   | "left"
-  | "left-domain-on-hosting";
+  | "left-domain-on-hosting"
+  | "reset";
 
 async function addressAction(
   associationId: string,

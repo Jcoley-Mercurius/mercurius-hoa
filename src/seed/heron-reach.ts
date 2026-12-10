@@ -531,6 +531,7 @@ export async function seedHeronReach({
   presenter,
   patAlvarezPassword = randomBytes(24).toString("base64url"),
   files = createFileStore(),
+  onCreated,
 }: {
   database: Database;
   clock: FakeClock;
@@ -545,6 +546,11 @@ export async function seedHeronReach({
    * gets a random password nobody knows.
    */
   patAlvarezPassword?: string;
+  /**
+   * Told the Association's id as soon as it exists, so a demo reset can archive
+   * a seed that fails partway (D-157).
+   */
+  onCreated?: (associationId: string) => void;
 }): Promise<{ associationId: string; presenterId: string | null }> {
   // The seed e-mails nobody: every message it sends stays in memory, and its
   // copy is kept like any other (D-151).
@@ -566,6 +572,7 @@ export async function seedHeronReach({
     subdomain,
     demo: true,
   });
+  onCreated?.(associationId);
 
   await run(addFictionalManager, MORGAN_REYES, {
     associationId,

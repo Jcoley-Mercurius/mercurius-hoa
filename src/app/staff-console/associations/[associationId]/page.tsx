@@ -18,12 +18,16 @@ import {
   ConnectDomainForm,
   RecordDepartureForm,
   ReleaseDomainForm,
+  ResetDemoForm,
   ResetManagerFactorForm,
 } from "../../forms";
 import { PageFrame } from "../../page-frame";
 import { requireStaff } from "../../session";
 
 export const metadata: Metadata = { title: "Association setup" };
+
+// A demo's reset runs the Heron Reach seed inside the form's action (D-157).
+export const maxDuration = 300;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -43,6 +47,8 @@ const DONE: Record<AddressDone, string> = {
     "The DNS records aren't set yet. Check again once the Association has set them; a DNS change can take a few hours to show.",
   released: "The domain is released. The Mercurius address serves the website again.",
   left: "Recorded. The website is offline, its own domain is released and its records are read-only.",
+  reset:
+    "The demo is reset. This is the fresh copy, at the same address and with the same Managers; the old copy is archived.",
   "left-domain-on-hosting":
     "Recorded. The website is offline and its records are read-only. Vercel couldn't remove its own domain just now: it serves nothing, but remove it from the Vercel project by hand.",
 };
@@ -59,7 +65,10 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
   const waiting = association.invitations.filter((invitation) => invitation.status !== "accepted");
   const { firm } = association;
   const doneMessage = done && Object.hasOwn(DONE, done) ? DONE[done as AddressDone] : null;
-  const { ownDomain, departure } = association;
+  const { ownDomain, departure, archive } = association;
+  // Neither a departed Association nor an archived demo can be changed.
+  const readOnly = departure !== null || archive !== null;
+  const address = new URL(siteOrigin(association.subdomain)).host;
   const fees = await referralFeesOf(services, association.id);
 
   return (
@@ -72,6 +81,27 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
       {doneMessage && (
         <p role="status" className="mb-8 rounded-md border-2 border-primary p-4">
           {doneMessage}
+        </p>
+      )}
+
+      {archive && (
+        <p role="status" className="mb-8 rounded-md border-2 border-foreground p-4">
+          <strong>
+            An archived demo, since {formatInstant(archive.archivedAt, STAFF_TIME_ZONE)}.
+          </strong>{" "}
+          {archive.replacedBy ? (
+            <>
+              {archive.by.name}
+              {archive.by.kind === "manager" ? ", a Manager of the demo," : ""} reset it, and{" "}
+              <Link href={`/associations/${archive.replacedBy}`} prefetch={false}>
+                the fresh copy
+              </Link>{" "}
+              took over {new URL(siteOrigin(archive.fromSubdomain)).host} and its Managers.
+            </>
+          ) : (
+            <>A reset or new demo that didn&apos;t finish; it was at {new URL(siteOrigin(archive.fromSubdomain)).host}.</>
+          )}{" "}
+          It is kept read-only, serves nothing at any address and is listed only here.
         </p>
       )}
 
@@ -127,7 +157,7 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
                       ? "Authenticator app set up"
                       : "Sets up an authenticator app at next sign-in"}
                   </p>
-                  {manager.twoFactorEnabled && !departure && (
+                  {manager.twoFactorEnabled && !readOnly && (
                     <div className="mt-3">
                       <ResetManagerFactorForm
                         associationId={association.id}
@@ -192,7 +222,7 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
             </ul>
           </>
         )}
-        {!departure && (
+        {!readOnly && (
           <>
             <h3 className="mb-3 text-xl font-semibold">Record a change of Management Firm</h3>
             <p className="mb-6 max-w-prose">
@@ -210,7 +240,7 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
         </h2>
         <dl className="grid max-w-3xl grid-cols-[minmax(10rem,auto)_1fr] gap-x-6 gap-y-3">
           <dt className="font-semibold">Mercurius address</dt>
-          <dd className="break-all">{new URL(siteOrigin(association.subdomain)).host}</dd>
+          <dd className="break-all">{archive ? "None: an archived demo serves nothing" : address}</dd>
           <dt className="font-semibold">Former addresses</dt>
           <dd>
             {association.formerSubdomains.length === 0 ? (
@@ -234,7 +264,7 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
           </dd>
         </dl>
 
-        {!departure && (
+        {!readOnly && (
           <>
             <h3 className="mt-8 mb-3 text-xl font-semibold">Change the subdomain</h3>
             <ChangeSubdomainForm associationId={association.id} hoaDomain={hoaDomain()} />
@@ -310,26 +340,58 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
         )}
       </section>
 
-      <section aria-labelledby="leaving-heading" className="mt-12 border-t border-border pt-8">
-        <h2 id="leaving-heading" className="mb-4 text-2xl font-semibold">
-          Leaving Mercurius HOA
-        </h2>
-        {departure ? (
-          <p className="max-w-prose">
-            Left on {formatInstant(departure.leftAt, STAFF_TIME_ZONE)}, on {departure.authorisingDirector}&apos;s
-            written instruction: {departure.writtenInstruction}. Its website is offline, its own domain is released and
-            its records are read-only.
-          </p>
-        ) : (
-          <>
-            <p className="mb-6 max-w-prose">
-              Only on a director&apos;s written instruction. The website goes offline, its own domain is released and
-              its records become read-only. Nothing is deleted.
+      {association.demo && (
+        <section aria-labelledby="demo-heading" className="mt-12 border-t border-border pt-8">
+          <h2 id="demo-heading" className="mb-4 text-2xl font-semibold">
+            Demo
+          </h2>
+          {association.replaces && (
+            <p className="mb-4 max-w-prose">
+              A reset made this copy from the Heron Reach seed.{" "}
+              <Link href={`/associations/${association.replaces}`} prefetch={false}>
+                The copy it replaced
+              </Link>{" "}
+              is archived.
             </p>
-            <RecordDepartureForm associationId={association.id} />
-          </>
-        )}
-      </section>
+          )}
+          {readOnly ? (
+            <p className="max-w-prose">{archive ? "An archived demo can't be reset." : "It has left, so it can't be reset."}</p>
+          ) : (
+            <>
+              <p className="mb-6 max-w-prose">
+                Resetting makes a fresh copy of the Heron Reach demonstration, dated from today, and moves {address}{" "}
+                and every Manager who can sign in to it. This copy is archived read-only and listed only here. Manager
+                invitations not yet accepted stay behind: invite them again on the fresh copy. Any Manager of the demo
+                can reset it from the Workspace too.
+              </p>
+              <ResetDemoForm associationId={association.id} address={address} />
+            </>
+          )}
+        </section>
+      )}
+
+      {!archive && (
+        <section aria-labelledby="leaving-heading" className="mt-12 border-t border-border pt-8">
+          <h2 id="leaving-heading" className="mb-4 text-2xl font-semibold">
+            Leaving Mercurius HOA
+          </h2>
+          {departure ? (
+            <p className="max-w-prose">
+              Left on {formatInstant(departure.leftAt, STAFF_TIME_ZONE)}, on {departure.authorisingDirector}&apos;s
+              written instruction: {departure.writtenInstruction}. Its website is offline, its own domain is released and
+              its records are read-only.
+            </p>
+          ) : (
+            <>
+              <p className="mb-6 max-w-prose">
+                Only on a director&apos;s written instruction. The website goes offline, its own domain is released and
+                its records become read-only. Nothing is deleted.
+              </p>
+              <RecordDepartureForm associationId={association.id} />
+            </>
+          )}
+        </section>
+      )}
     </PageFrame>
   );
 }
