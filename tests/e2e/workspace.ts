@@ -48,6 +48,8 @@ export async function acceptAndEnrol(page: Page, link: string, name: string): Pr
 
   await pasteInto(page, "Authentication code", totpCode(setupKey));
   await page.getByRole("button", { name: "Finish setting up" }).click();
+  // Wait for enrolment to finish: a page opened before then finds no authenticator and sends the Manager back to set-up.
+  await expect(page.getByTestId("setup-key")).toHaveCount(0);
   return setupKey;
 }
 

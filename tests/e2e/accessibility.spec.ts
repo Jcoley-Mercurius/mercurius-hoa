@@ -260,7 +260,11 @@ test("the Workspace and the Board Packet share-link viewer, as a Manager of Hero
   await expect(page.getByRole("heading", { name: "Set up your authenticator app" })).toBeVisible();
   // The invitation page shows enrolment in place; the set-up page is where a sign-in without one goes.
   await visit(page, address("app", "/two-factor/set-up"));
-  await expect(page.getByRole("heading", { name: "Set up your authenticator app" })).toBeVisible();
+  // The set-up page asks for the password again before it starts enrolment.
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByTestId("setup-key")).toBeVisible();
+  await scan(page);
   const setupKey = (await page.getByTestId("setup-key").textContent())!.trim();
   await pasteInto(page, "Authentication code", totpCode(setupKey));
   await page.getByRole("button", { name: "Finish setting up" }).click();
@@ -290,7 +294,11 @@ test("the Staff Console", async ({ page }) => {
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Set up your authenticator app" })).toBeVisible();
   await visit(page, address("staff", "/two-factor/set-up"));
-  await expect(page.getByRole("heading", { name: "Set up your authenticator app" })).toBeVisible();
+  // The set-up page asks for the password again before it starts enrolment.
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByTestId("setup-key")).toBeVisible();
+  await scan(page);
   const setupKey = (await page.getByTestId("setup-key").textContent())!.trim();
   await pasteInto(page, "Authentication code", totpCode(setupKey));
   await page.getByRole("button", { name: "Finish setting up" }).click();
