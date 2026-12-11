@@ -43,7 +43,7 @@ import { acceptAndEnrol, expect, expectAxeClean } from "./workspace";
  * The server runs on the real clock, so the walk seeds its own copy of Heron
  * Reach with R as the moment it starts, as a demo reset does (D-229), and
  * leaves the canonical copy, pinned at R, to the other tests. Steps 6 and 7 of
- * D-155 are swapped: a Board Packet is produced only from a Published Notice.
+ * D-155 are swapped: a Board Packet is produced only from a Published Notice (D-235).
  */
 
 // The whole seed runs first, then the walk, with a Board Packet and veraPDF on the way.

@@ -163,7 +163,7 @@ function contractPdf(contract: KitContract): Uint8Array {
 /**
  * The one-page run sheet: the walk of D-155 with the figures to type. Steps 6
  * and 7 are swapped from D-155's list, because the app produces a Board Packet
- * only from a Published Notice.
+ * only from a Published Notice (D-235).
  */
 export function runSheet(): string {
   const [caloosaContract, gulflineContract, palmettoContract] = KIT_CONTRACTS;
