@@ -11,6 +11,7 @@ import { createCommandRunner } from "@/server/commands/command";
 import { createDatabase } from "@/server/db/database";
 import { MemoryTransport } from "@/server/mail/transport";
 import { inviteManager } from "@/server/people/invitations";
+import { CALOOSA_BID, CALOOSA_INCLUDED } from "@/seed/demo-kit";
 import { LANDSCAPE_BID_REQUEST, LANDSCAPE_SCOPE_DOCUMENT } from "@/seed/heron-reach";
 import { STAFF, uniqueEmail, uniqueSubdomain } from "../integration/support";
 import { address } from "./addresses";
@@ -32,7 +33,6 @@ test.afterAll(() => database.close());
 const mailer = new MemoryTransport();
 const run = createCommandRunner({ database, clock: systemClock, mailer });
 const EASTERN = "America/New_York";
-const CALOOSA_BID = new URL("../../src/seed/kit/caloosa-bid.pdf", import.meta.url);
 
 /** A day from today in US Eastern, YYYY-MM-DD. */
 const day = (days: number) => localDate(addDays(new Date(), days, EASTERN), EASTERN);
@@ -64,41 +64,39 @@ test("a Manager records Caloosa's e-mailed Bid with its file, then a revised ver
 
   // ---- A problem keeps what was typed; the file is chosen again ----
   await form.getByLabel("Date received").fill(day(0));
-  await form.getByLabel("Amount (dollars)").fill("4,550");
-  await form.getByRole("group", { name: "Price basis" }).getByLabel("Per month").check();
-  await expect(page.getByTestId("annual-equivalent")).toHaveText("$54,600");
+  await form.getByLabel("Amount (dollars)").fill(CALOOSA_BID.amount);
+  await form.getByRole("group", { name: "Price basis" }).getByLabel(CALOOSA_BID.priceBasis).check();
+  await expect(page.getByTestId("annual-equivalent")).toHaveText("$61,500");
   await form.getByRole("button", { name: "Record Bid" }).click();
   await expect(form.getByRole("alert")).toHaveText("Attach the original file of Caloosa Turf & Tree Co.'s Bid.");
-  await expect(form.getByLabel("Amount (dollars)")).toHaveValue("4,550");
-  await expect(form.getByRole("group", { name: "Price basis" }).getByLabel("Per month")).toBeChecked();
+  await expect(form.getByLabel("Amount (dollars)")).toHaveValue(CALOOSA_BID.amount);
+  await expect(form.getByRole("group", { name: "Price basis" }).getByLabel(CALOOSA_BID.priceBasis)).toBeChecked();
 
   // ---- Recorded, as the kit's PDF says ----
   await form.getByLabel("Original file").setInputFiles({
-    name: "caloosa-bid.pdf",
+    name: CALOOSA_BID.fileName,
     mimeType: "application/pdf",
-    buffer: await readFile(CALOOSA_BID),
+    buffer: await readFile(CALOOSA_BID.file),
   });
-  await form.getByLabel("Term offered, in months (optional)").fill("24");
-  await form.getByRole("group", { name: "May the Board cancel on 30 days' notice?" }).getByLabel("Yes").check();
-  await form.getByRole("group", { name: "General liability" }).getByLabel("Certificate on file").check();
-  await form.getByRole("group", { name: "Workers' compensation" }).getByLabel("Certificate on file").check();
-  for (const line of LANDSCAPE_BID_REQUEST.scopeLines.filter((l) => l !== "Annual mulch")) {
+  await form.getByLabel("Term offered, in months (optional)").fill(String(CALOOSA_BID.termMonths));
+  await form.getByRole("group", { name: "May the Board cancel on 30 days' notice?" }).getByLabel(CALOOSA_BID.thirtyDayCancellation).check();
+  await form.getByRole("group", { name: "General liability" }).getByLabel(CALOOSA_BID.generalLiability).check();
+  await form.getByRole("group", { name: "Workers' compensation" }).getByLabel(CALOOSA_BID.workersComp).check();
+  for (const line of CALOOSA_INCLUDED) {
     await form.getByRole("group", { name: new RegExp(`^\\d\\. ${escape(line)}$`) }).getByLabel("Included").check();
   }
-  await form.getByLabel("Note or extra cost: Irrigation repairs (optional)").fill("Up to $1,500 a year");
-  await form.getByRole("group", { name: /^7\. Annual mulch$/ }).getByLabel("Extra cost").check();
-  await form.getByLabel("Note or extra cost: Annual mulch (optional)").fill("$6,200 per application");
-  await form.getByLabel("Price terms (optional)").fill("$4,550 per month.");
+  await form.getByLabel("Price terms (optional)").fill(CALOOSA_BID.priceTerms);
   await form.getByRole("button", { name: "Record Bid" }).click();
 
   const versions = page.getByRole("list", { name: "Versions" }).getByRole("listitem");
   await expect(versions).toHaveCount(1);
   const first = versions.nth(0);
   await expect(first).toContainText("Version 1 (latest)");
-  await expect(first).toContainText("Amount$4,550 per month");
-  await expect(first).toContainText("Annual equivalent$54,600");
-  await expect(first).toContainText("Term offered24 months");
-  await expect(first.getByRole("row", { name: /Annual mulch/ })).toContainText("Extra cost$6,200 per application");
+  await expect(first).toContainText("Amount$61,500 per year");
+  await expect(first).toContainText("Annual equivalent$61,500");
+  await expect(first).toContainText("Term offered12 months");
+  // The e-mail doesn't mention debris removal: Not stated, never read as excluded.
+  await expect(first.getByRole("row", { name: /Debris removal/ })).toContainText("Not stated");
   await expect(first.getByRole("row", { name: /Shrub and hedge trimming/ })).toContainText("Included");
 
   // ---- The original file is served as a PDF, never sniffed ----
@@ -117,26 +115,28 @@ test("a Manager records Caloosa's e-mailed Bid with its file, then a revised ver
   expect(served.headers["x-content-type-options"]).toBe("nosniff");
   expect(served.headers["content-disposition"]).toBe("inline");
   expect(served.headers["cache-control"]).toBe("private, no-store");
-  expect(Buffer.from(served.bytes).equals(await readFile(CALOOSA_BID))).toBe(true);
+  expect(Buffer.from(served.bytes).equals(await readFile(CALOOSA_BID.file))).toBe(true);
 
   // ---- A revised price: version 2, starting from version 1's answers ----
   const revise = page.getByRole("form", { name: "Record version 2" });
-  await expect(revise.getByLabel("Amount (dollars)")).toHaveValue("4550");
-  await expect(revise.getByRole("group", { name: /^7\. Annual mulch$/ }).getByLabel("Extra cost")).toBeChecked();
+  await expect(revise.getByLabel("Amount (dollars)")).toHaveValue("61500");
+  await expect(revise.getByRole("group", { name: /^8\. Debris removal$/ }).getByLabel("Not stated")).toBeChecked();
+  await expect(revise.getByRole("group", { name: /^7\. Annual mulch$/ }).getByLabel("Included")).toBeChecked();
   await revise.getByLabel("Why there's a new version").fill("Revised price after the walk-through");
   await revise.getByLabel("Date received").fill(day(0));
-  await revise.getByLabel("Amount (dollars)").fill("4,400");
-  await expect(page.getByTestId("annual-equivalent")).toHaveText("$52,800");
+  await revise.getByLabel("Amount (dollars)").fill("5,000");
+  await revise.getByRole("group", { name: "Price basis" }).getByLabel("Per month").check();
+  await expect(page.getByTestId("annual-equivalent")).toHaveText("$60,000");
   await expectAxeClean(page);
   await revise.getByRole("button", { name: "Record version 2" }).click();
 
   await expect(versions).toHaveCount(2);
   await expect(versions.nth(0)).toContainText("Version 2 (latest)");
   await expect(versions.nth(0)).toContainText("Why a new version: Revised price after the walk-through");
-  await expect(versions.nth(0)).toContainText("Annual equivalent$52,800");
+  await expect(versions.nth(0)).toContainText("Annual equivalent$60,000");
   // Received the same day as version 1, so flagged, and both kept.
   await expect(versions.nth(0)).toContainText("Possible duplicate: received the same day as version 1.");
-  await expect(versions.nth(1)).toContainText("Annual equivalent$54,600");
+  await expect(versions.nth(1)).toContainText("Annual equivalent$61,500");
   // No new file was chosen, so version 2 keeps version 1's.
   expect(await versions.nth(0).getByRole("link", { name: "Version 2 as received (PDF)" }).getAttribute("href")).toBe(href);
   await expectAxeClean(page);
@@ -145,7 +145,7 @@ test("a Manager records Caloosa's e-mailed Bid with its file, then a revised ver
   await page.getByRole("link", { name: "Common-area landscape maintenance, 2027" }).click();
   const caloosa = page.getByRole("region", { name: "Candidates" }).getByRole("listitem").filter({ hasText: "Caloosa" });
   await expect(caloosa).toContainText("Outcome: Bid received");
-  await expect(caloosa).toContainText("Bid: $4,400 per month (annual equivalent $52,800)");
+  await expect(caloosa).toContainText("Bid: $5,000 per month (annual equivalent $60,000)");
   await expect(caloosa).toContainText("version 2 of 2");
   await expectAxeClean(page);
 });

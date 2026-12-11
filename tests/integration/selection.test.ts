@@ -309,8 +309,8 @@ describe("the meeting picker (D-082)", { timeout: 30_000 }, () => {
     await run(withdrawNotice, manager, { associationId, noticeId: withdrawn, reason: "Rescheduled." });
 
     expect((await detail(associationId, bidRequestId)).meetingNotices).toEqual([
-      { noticeId: next, version: 1, meetingKind: "regular", meetingDate: "2026-12-14", startTime: "18:30:00" },
-      { noticeId: past, version: 1, meetingKind: "regular", meetingDate: "2026-12-03", startTime: "18:30:00" },
+      { noticeId: next, version: 1, meetingKind: "regular", meetingDate: "2026-12-14", startTime: "18:30" },
+      { noticeId: past, version: 1, meetingKind: "regular", meetingDate: "2026-12-03", startTime: "18:30" },
     ]);
 
     // A Notice not offered is refused.
