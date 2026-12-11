@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { localDate } from "@/server/clock/calendar";
+import { clockTime, localDate } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand } from "@/server/commands/command";
 import { isCalendarDate, optionalText, requiredText } from "@/server/commands/fields";
 import { createContract, type ContractDetails } from "@/server/contracts/commands";
@@ -292,7 +292,7 @@ export interface MeetingNotice {
   meetingKind: MeetingKind;
   /** YYYY-MM-DD. */
   meetingDate: string;
-  /** HH:MM:SS. */
+  /** HH:MM, as the Notice's other readers give it. */
   startTime: string;
 }
 
@@ -325,7 +325,13 @@ export async function meetingNoticesFor(tx: Tx, associationId: string, bidReques
   );
   return current
     .filter((version) => version.meetingType === "board_meeting" && carries.has(version.id) && !withdrawn.has(version.noticeId))
-    .map(({ noticeId, version, meetingKind, meetingDate, startTime }) => ({ noticeId, version, meetingKind, meetingDate, startTime }))
+    .map(({ noticeId, version, meetingKind, meetingDate, startTime }) => ({
+      noticeId,
+      version,
+      meetingKind,
+      meetingDate,
+      startTime: clockTime(startTime),
+    }))
     .sort((a, b) => (b.meetingDate + b.startTime).localeCompare(a.meetingDate + a.startTime));
 }
 
