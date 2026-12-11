@@ -138,6 +138,18 @@ _Avoid_: Bulletin board, announcements
 The protected part of the website, open only to **Parcel Owners** and those the statute permits.
 _Avoid_: Portal, members' area, private site
 
+**Own domain**:
+An **Association**'s own internet address, such as `heronreach.org`, connected by **Mercurius Staff**; the other form, with or without `www.`, redirects to it. While hosting finds it configured, the **Association**'s Mercurius subdomain and **Former subdomains** redirect to it.
+_Avoid_: Custom domain, vanity domain
+
+**Former subdomain**:
+A Mercurius subdomain an **Association** used before. It redirects to the **Association**'s current address and is never given to another **Association**.
+_Avoid_: Old address, alias
+
+**Leaving**:
+An **Association** ending its use of Mercurius HOA, recorded by **Mercurius Staff** on a director's written instruction. Its **Public Site** and **Owner Area** go offline, its **Own domain** is released and its records become read-only; nothing is deleted.
+_Avoid_: Departure, offboarding, cancellation
+
 **Workspace**:
 Where the **Manager** prepares material before it is published; never visible to **Parcel Owners**.
 _Avoid_: Dashboard, back office, admin
