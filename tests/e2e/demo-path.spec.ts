@@ -1,19 +1,18 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { promisify } from "node:util";
 
 import { test, type Locator, type Page } from "@playwright/test";
 import { sql } from "kysely";
 
-import { produceBoardPacket } from "@/server/board-packets/commands";
 import { addDays, localDate } from "@/server/clock/calendar";
 import { FakeClock, systemClock } from "@/server/clock/clock";
 import { createCommandRunner } from "@/server/commands/command";
 import { createDatabase } from "@/server/db/database";
-import { createFileStore } from "@/server/files/file-store";
 import { listEmailCopies, NOT_SENT_DEMONSTRATION } from "@/server/mail/outbox";
 import { MemoryTransport } from "@/server/mail/transport";
 import { isFictionalAddress } from "@/server/people/addresses";
 import { inviteManager } from "@/server/people/invitations";
-import { chromiumRenderer } from "@/server/pdf/renderer";
 import { formatCalendarDate } from "@/lib/format";
 import { CALOOSA_BID, CALOOSA_INCLUDED, KIT_CONTRACTS, kitContractEndsOn } from "@/seed/demo-kit";
 import {
@@ -295,17 +294,18 @@ test("a presenter walks the Heron Reach demo path, and Pat Alvarez reads the res
   // ---- The Board Packet as the app renders it passes veraPDF (D-160) ----
   // The supplied documents and Bids go in after rendering, untagged (D-161), so
   // veraPDF checks the rendered packet. The app's own command prints this walk's
-  // packet once more, keeping what its renderer printed.
-  const renderer = chromiumRenderer();
-  let rendered: Uint8Array | null = null;
-  const presenter = { kind: "manager" as const, id: (await managerId(presenterEmail))!, name: "Jordan Presenter" };
-  await createCommandRunner({ database, clock: systemClock, mailer, files: createFileStore() })(
-    produceBoardPacket({ render: async (html, identity) => (rendered = await renderer.render(html, identity)) }),
-    presenter,
-    { associationId, noticeId },
-  );
+  // packet once more, keeping what its renderer printed, in a script of its own.
   const packetFile = testInfo.outputPath("board-packet.pdf");
-  await writeFile(packetFile, rendered!);
+  const presenterId = (await managerId(presenterEmail))!;
+  await promisify(execFile)("npx", [
+    "tsx",
+    "tests/support/render-board-packet.ts",
+    associationId,
+    noticeId,
+    presenterId,
+    "Jordan Presenter",
+    packetFile,
+  ]);
   const veraPdf = await checkPdfUa1(packetFile);
   expect(veraPdf.failures).toEqual([]);
   expect(veraPdf.compliant).toBe(true);
