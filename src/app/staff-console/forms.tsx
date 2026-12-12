@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
 
 import { EnrolStep } from "@/components/enrol-step";
@@ -14,6 +15,7 @@ import {
   SelectField,
   SubmitButton,
 } from "@/components/form";
+import { MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
 import type { Enrolment } from "@/server/people/sign-in";
 import {
   beginEnrolmentAction,
@@ -24,10 +26,12 @@ import {
   completeEnrolmentAction,
   connectDomainAction,
   createAssociationAction,
+  forgotPasswordAction,
   recordDepartureAction,
   releaseDomainAction,
   resetDemoAction,
   resetManagerFactorAction,
+  resetPasswordAction,
   resetSecondFactorAction,
   secondFactorAction,
   setUpDemoAction,
@@ -69,6 +73,9 @@ export function StaffSignInForm({ next }: { next: string | null }) {
       />
       <Field label="Password" name="password" type="password" autoComplete="current-password" required />
       <SubmitButton>Sign in</SubmitButton>
+      <p className="mt-6">
+        <Link href="/forgot-password">Forgot your password?</Link>
+      </p>
     </form>
   );
 }
@@ -100,6 +107,55 @@ export function StaffEnrolPasswordForm() {
         required
       />
       <SubmitButton>Continue</SubmitButton>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// A forgotten password (D-246)
+// ---------------------------------------------------------------------------
+
+export function StaffForgotPasswordForm() {
+  const [state, action] = useActionState(forgotPasswordAction, EMPTY);
+  if (state.done) {
+    return (
+      <p role="status" className="max-w-prose">
+        If that address has a staff login, we&apos;ve sent a link to choose a new password. The link works for an
+        hour.
+      </p>
+    );
+  }
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <Field
+        label="Mercurius e-mail address"
+        name="email"
+        type="email"
+        autoComplete="username"
+        spellCheck={false}
+        defaultValue={state.values?.email}
+        required
+      />
+      <SubmitButton>E-mail me a link</SubmitButton>
+    </form>
+  );
+}
+
+export function StaffResetPasswordForm({ token }: { token: string }) {
+  const [state, action] = useActionState(resetPasswordAction.bind(null, token), EMPTY);
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <Field
+        label="New password"
+        hint={`At least ${MIN_PASSWORD_LENGTH} characters.`}
+        name="password"
+        type="password"
+        autoComplete="new-password"
+        required
+      />
+      <SubmitButton>Set new password</SubmitButton>
     </form>
   );
 }

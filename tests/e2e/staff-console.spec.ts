@@ -98,6 +98,23 @@ test("staff sign in, enrol, and set up an Association by inviting its first Mana
   await expect(page.getByRole("heading", { level: 1, name: "Associations" })).toBeVisible();
 });
 
+test("a staff member who forgot their password asks for a link, and hears the same whatever the address", async ({
+  page,
+}) => {
+  await page.goto(address("staff", "/sign-in"));
+  await page.getByRole("link", { name: "Forgot your password?" }).click();
+  await expect(page).toHaveURL(address("staff", "/forgot-password"));
+  await expect(page.getByRole("heading", { level: 1, name: "Reset your password" })).toBeVisible();
+
+  // An address with no staff login gets the same answer as one with a login (D-246).
+  await page.getByLabel("Mercurius e-mail address").fill(staffEmail());
+  await page.getByRole("button", { name: "E-mail me a link" }).click();
+  await expect(page.getByRole("status")).toHaveText(
+    "If that address has a staff login, we've sent a link to choose a new password. The link works for an hour.",
+  );
+  await expectAxeClean(page);
+});
+
 test("the first Manager reads what staff did as Mercurius activity", async ({ page }) => {
   const mailer = new MemoryTransport();
   const services = createStaffServices({ database: staffDatabase, clock: systemClock, mailer });

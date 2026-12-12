@@ -8,7 +8,14 @@ import { readBidForm } from "@/server/bid-requests/bid-form-data";
 import { CommandRefused } from "@/server/commands/command";
 import { withCookies } from "@/server/people/accept";
 import { currentRequest } from "@/server/people/runtime";
-import { beginEnrolment, completeEnrolment, signOut, verifySecondFactor, type Enrolment } from "@/server/people/sign-in";
+import {
+  beginEnrolment,
+  completeEnrolment,
+  resetPassword,
+  signOut,
+  verifySecondFactor,
+  type Enrolment,
+} from "@/server/people/sign-in";
 import {
   changeSubdomain,
   checkDeparture,
@@ -33,7 +40,7 @@ import { recordReferralBid } from "@/server/staff-console/referral-bids";
 import { answerNoFit } from "@/server/staff-console/referral-requests";
 import { makeReferral } from "@/server/staff-console/referrals";
 import { staffServices } from "@/server/staff-console/runtime";
-import { signInStaff } from "@/server/staff-console/services";
+import { requestStaffPasswordReset, signInStaff } from "@/server/staff-console/services";
 import { resetStaffSecondFactor } from "@/server/staff-console/staff-members";
 import { requireStaff } from "./session";
 
@@ -100,6 +107,27 @@ export async function signOutAction(): Promise<void> {
   const request = await currentRequest();
   await signOut(staffServices(), request.headers);
   redirect("/sign-in");
+}
+
+// ---------------------------------------------------------------------------
+// A forgotten password (D-246)
+// ---------------------------------------------------------------------------
+
+export async function forgotPasswordAction(_previous: FormState, form: FormData): Promise<FormState> {
+  const email = text(form, "email");
+  const outcome = await requestStaffPasswordReset(staffServices(), await currentRequest(), { email });
+  if (outcome.kind === "requested") return { problem: null, done: "requested" };
+  return { problem: outcome.message, values: { email } };
+}
+
+export async function resetPasswordAction(token: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const outcome = await resetPassword(staffServices(), await currentRequest(), {
+    token,
+    newPassword: text(form, "password"),
+  });
+  // Signing in still asks for the authenticator code.
+  if (outcome.kind === "reset") redirect("/sign-in?reset=1");
+  return { problem: outcome.message };
 }
 
 // ---------------------------------------------------------------------------
