@@ -386,6 +386,41 @@ describe("a Vendor already a Candidate (D-106)", () => {
   });
 });
 
+describe("a Manager adding a Vendor already a Candidate (D-243)", () => {
+  it.each<[string, Partial<NewVendor>, { businessName: string; email?: string; phone?: string }]>([
+    ["its e-mail", {}, { businessName: "GB Lawn Services", email: "bids@gulfbreeze.example.com" }],
+    ["its phone, on its digits", { phone: "239.555.0142 ext 2" }, { businessName: "GB Lawn Services", phone: "(239) 555-0142" }],
+  ])("is refused when a referred Candidate matches %s, naming it", async (_, referred, manual) => {
+    const { associationId, manager, bidRequestId, referralRequestId } = await requested();
+    const { vendorId } = await vendor(referred);
+    await makeReferral(services, morgan, referralRequestId, checked(vendorId));
+
+    expect(await refusal(run(addCandidate, manager, { associationId, bidRequestId, source: "manager", ...manual }))).toBe(
+      "Gulf Breeze Grounds is already a Candidate on this Bid Request.",
+    );
+    expect(await candidatesOn(associationId, bidRequestId)).toHaveLength(1);
+  });
+
+  it("names a Candidate matching by name before one matching by e-mail", async () => {
+    const { associationId, manager, bidRequestId, referralRequestId } = await requested();
+    const { vendorId } = await vendor();
+    await makeReferral(services, morgan, referralRequestId, checked(vendorId));
+    await run(addCandidate, manager, { associationId, bidRequestId, source: "manager", businessName: "Caloosa Turf & Tree Co." });
+
+    expect(
+      await refusal(
+        run(addCandidate, manager, {
+          associationId,
+          bidRequestId,
+          source: "manager",
+          businessName: "Caloosa Turf and Tree",
+          email: "bids@gulfbreeze.example.com",
+        }),
+      ),
+    ).toBe("Caloosa Turf & Tree Co. is already a Candidate on this Bid Request.");
+  });
+});
+
 describe("matching keys", () => {
   /** Whether two Vendors' details match, by the database's own rule. */
   async function matches(a: [string, string | null, string | null], b: [string, string | null, string | null]) {

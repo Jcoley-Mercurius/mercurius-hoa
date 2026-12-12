@@ -304,6 +304,24 @@ describe("Candidates (D-021, D-043, D-110)", () => {
     expect((await detail(associationId, bidRequestId)).candidateCount).toBe(1);
   });
 
+  it("matches the same Vendor by D-193's rule, naming the Candidate it matched (D-243)", async () => {
+    const { associationId, manager } = await association();
+    const { bidRequestId } = await opened(associationId, manager);
+    const ids = { associationId, bidRequestId };
+    await run(addCandidate, manager, { ...ids, source: "manager", businessName: "Palmetto Edge" });
+
+    await expect(run(addCandidate, manager, { ...ids, source: "manager", businessName: "The Palmetto Edge, LLC" })).rejects.toThrow(
+      "Palmetto Edge is already a Candidate on this Bid Request.",
+    );
+    // No e-mail or phone to match on, and a name of its own.
+    await run(addCandidate, manager, { ...ids, source: "manager", businessName: "Palmetto Edge Landscaping" });
+
+    expect((await detail(associationId, bidRequestId)).candidates.map((c) => c.businessName).sort()).toEqual([
+      "Palmetto Edge",
+      "Palmetto Edge Landscaping",
+    ]);
+  });
+
   it("tracks each Candidate's outcome, with Bid received left to recording the Bid", async () => {
     const { associationId, manager } = await association();
     const { bidRequestId } = await opened(associationId, manager);
