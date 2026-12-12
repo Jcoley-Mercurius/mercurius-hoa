@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(21);
+select plan(22);
 
 -- Alpha's Open landscape Bid Request, with two Scope Lines and a Referral Request.
 -- Caloosa, whom Dana added, has a Bid she recorded; Palmetto was referred.
@@ -33,6 +33,9 @@ insert into public.candidate (id, association_id, bid_request_id, created_at, so
    now(), 'manager', 'Caloosa Turf & Tree Co.'),
   ('00000000-0000-4000-8000-0000000064b2', '00000000-0000-4000-8000-0000000064a1', '00000000-0000-4000-8000-0000000064a2',
    now(), 'referral', 'Palmetto Edge Landscaping');
+-- Palmetto first said it was too busy, then sent a Bid after all (D-242).
+update public.candidate set outcome = 'declined', declined_reason = 'Too busy this season'
+where id = '00000000-0000-4000-8000-0000000064b2';
 insert into public.referral (candidate_id, association_id, bid_request_id, referral_request_id, made_at, staff_id,
   staff_name, marketplace_id, services, approved_on) values
   ('00000000-0000-4000-8000-0000000064b2', '00000000-0000-4000-8000-0000000064a1', '00000000-0000-4000-8000-0000000064a2',
@@ -179,6 +182,11 @@ select is(
   (select outcome::text from public.candidate where id = '00000000-0000-4000-8000-0000000064b2'),
   'bid_received',
   'the Candidate has its Bid received'
+);
+select is(
+  (select declined_reason from public.candidate where id = '00000000-0000-4000-8000-0000000064b2'),
+  null,
+  'and the reason it gave when it declined goes with declined'
 );
 select is(
   (select count(*)::integer from public.audit_log

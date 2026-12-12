@@ -106,7 +106,7 @@ export interface CandidateWithoutBid {
   /** The D-030 line, on a referred Candidate. */
   referralFee: string | null;
   outcome: Exclude<CandidateOutcome, "bid_received">;
-  /** "Declined", "No response" or "Awaiting". */
+  /** "Declined", "Declined: <the Vendor's reason>", "No response" or "Awaiting". */
   response: string;
 }
 
@@ -180,12 +180,19 @@ export function bidComparison(input: BidComparisonInput): BidComparison {
               source: CANDIDATE_SOURCE_NAMES[candidate.source],
               referralFee: referralFee(candidate),
               outcome: candidate.outcome,
-              response: CANDIDATE_OUTCOME_NAMES[candidate.outcome],
+              response: candidateResponse(candidate),
             },
           ],
     ),
     overallNote: input.overallNote,
   };
+}
+
+/** How a Candidate responded: its outcome, with the reason it gave after "Declined" (D-242). */
+export function candidateResponse(candidate: Pick<CandidateView, "outcome" | "declinedReason" | "bid">): string {
+  const outcome = candidate.bid ? "bid_received" : candidate.outcome;
+  const name = CANDIDATE_OUTCOME_NAMES[outcome];
+  return outcome === "declined" && candidate.declinedReason ? `${name}: ${candidate.declinedReason}` : name;
 }
 
 /** D-030's line, on a Candidate Mercurius Staff referred. */

@@ -462,6 +462,7 @@ export interface Candidate {
   businessName: string;
   contactName: string | null;
   createdAt: Timestamp;
+  declinedReason: string | null;
   email: string | null;
   id: string;
   matchKeys: Generated<string[]>;

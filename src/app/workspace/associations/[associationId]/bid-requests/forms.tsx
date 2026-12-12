@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 
 import { Field, FormProblem, RadioGroupField, SavedStatus, SelectField, SubmitButton, TextAreaField } from "@/components/form";
 import {
@@ -345,6 +345,7 @@ function CandidateRow({
       {contact.length > 0 && <p className="text-muted-foreground">{contact.join(" · ")}</p>}
       <p className="mt-2">
         Outcome: <strong>{CANDIDATE_OUTCOME_NAMES[candidate.outcome]}</strong>
+        {candidate.declinedReason && <>: {candidate.declinedReason}</>}
       </p>
       {candidate.bid && <BidSummary bid={candidate.bid} />}
       <p className="mt-2">
@@ -417,22 +418,48 @@ function OutcomeForm({
   return (
     <form action={action} noValidate className="mt-3">
       <FormProblem message={state.problem} />
+      {/* Keyed so a saved outcome, or a problem, starts the fields again from what they should show. */}
+      <OutcomeFields
+        key={`${state.round}-${candidate.outcome}-${candidate.declinedReason ?? ""}`}
+        businessName={candidate.businessName}
+        outcome={typed(state, "outcome", candidate.outcome)}
+        reason={typed(state, "reason", candidate.declinedReason)}
+      />
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** The outcome, and the reason the Vendor gave while Declined is chosen (D-242). */
+function OutcomeFields({ businessName, outcome, reason }: { businessName: string; outcome: string; reason: string }) {
+  const [chosen, setChosen] = useState(outcome);
+  return (
+    <>
       <div className="flex flex-wrap items-end gap-x-4">
         <SelectField
-          key={`${state.round}-${candidate.outcome}`}
-          label={`Outcome for ${candidate.businessName}`}
+          label={`Outcome for ${businessName}`}
           hint="Bid received is set when its Bid is recorded."
           name="outcome"
           className="mb-0 [&_select]:w-56"
-          defaultValue={typed(state, "outcome", candidate.outcome)}
+          defaultValue={outcome}
+          onChange={(event) => setChosen(event.target.value)}
           options={MANUAL_OUTCOMES}
         />
-        <SubmitButton className={`${SECONDARY} py-2 text-base text-foreground`}>
-          Save outcome<span className="sr-only"> for {candidate.businessName}</span>
+        {chosen === "declined" && (
+          <Field
+            label="Reason the Vendor gave (optional)"
+            hint="Such as “Fully booked for next year”. The Board sees it after “Declined”."
+            name="reason"
+            autoComplete="off"
+            className="mb-0 mt-3"
+            defaultValue={reason}
+          />
+        )}
+        <SubmitButton className={`${SECONDARY} mt-3 py-2 text-base text-foreground`}>
+          Save outcome<span className="sr-only"> for {businessName}</span>
         </SubmitButton>
       </div>
-      <SavedStatus message={state.saved} />
-    </form>
+    </>
   );
 }
 

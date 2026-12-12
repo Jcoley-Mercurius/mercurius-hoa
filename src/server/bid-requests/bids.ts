@@ -152,11 +152,16 @@ export const recordBid = defineCommand<
       .insertInto("bidScopeLineMark")
       .values(marks.map((mark) => ({ associationId, bidRequestId: input.bidRequestId, bidVersionId, ...mark })))
       .execute();
-    // Bid received comes only from recording a Bid (D-043). Outcomes are fixed at
-    // close, so a correction after close never puts a Candidate on the Bid List.
+    // Bid received comes only from recording a Bid (D-043), and a declined reason
+    // goes with declined (D-242). Outcomes are fixed at close, so a correction
+    // after close never puts a Candidate on the Bid List.
     const outcomeChanges = !afterClose && candidate.outcome !== "bid_received";
     if (outcomeChanges) {
-      await tx.updateTable("candidate").set({ outcome: "bid_received" }).where("id", "=", candidate.id).execute();
+      await tx
+        .updateTable("candidate")
+        .set({ outcome: "bid_received", declinedReason: null })
+        .where("id", "=", candidate.id)
+        .execute();
     }
     const bidList = afterClose
       ? await prepareBidListVersion(tx, {

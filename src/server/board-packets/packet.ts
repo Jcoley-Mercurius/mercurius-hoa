@@ -1,5 +1,5 @@
 import { agendaStatements, type AgendaStatement } from "@/lib/agenda";
-import { BID_REQUEST_STATE_NAMES, CANDIDATE_OUTCOME_NAMES, CANDIDATE_SOURCE_NAMES, COMPETITIVE_BIDS_ANSWER_NAMES } from "@/lib/bid-requests";
+import { BID_REQUEST_STATE_NAMES, CANDIDATE_SOURCE_NAMES, COMPETITIVE_BIDS_ANSWER_NAMES } from "@/lib/bid-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { formatDollars } from "@/lib/money";
 import { meetingName, meetingWhen } from "@/lib/meetings";
@@ -7,6 +7,7 @@ import {
   asReceived,
   bidComparison,
   byName,
+  candidateResponse,
   comparisonPages,
   referralFee,
   type AttributedNote,
@@ -432,7 +433,7 @@ function bidRequestSection(
     responses: considered.map((candidate) => ({
       candidate: candidate.businessName,
       source: CANDIDATE_SOURCE_NAMES[candidate.source],
-      response: CANDIDATE_OUTCOME_NAMES[candidate.bid ? "bid_received" : candidate.outcome],
+      response: candidateResponse(candidate),
       referralFee: referralFee(candidate),
     })),
     referralDisclosure: referralDisclosure(request.referredCandidates),

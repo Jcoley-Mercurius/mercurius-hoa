@@ -351,8 +351,13 @@ function candidateFields(command: string, input: CandidateDetails) {
 /** The outcomes the Manager sets by hand. "Bid received" comes from recording the Bid. */
 export type ManualOutcome = Exclude<CandidateOutcome, "bid_received">;
 
+/**
+ * Sets the outcome the Manager records by hand. A declined Candidate may carry the
+ * reason the Vendor gave (D-242): it goes only with declined, and is cleared when
+ * the outcome moves away from it.
+ */
 export const setCandidateOutcome = defineCommand<
-  { associationId: string; bidRequestId: string; candidateId: string; outcome: ManualOutcome },
+  { associationId: string; bidRequestId: string; candidateId: string; outcome: ManualOutcome; reason?: string | null },
   void
 >({
   name: "bid_request.set_candidate_outcome",
@@ -368,11 +373,23 @@ export const setCandidateOutcome = defineCommand<
     if (outcome !== "awaiting" && outcome !== "declined" && outcome !== "no_response") {
       throw new CommandRefused(this.name, "A Candidate is awaiting, declined or no response.");
     }
-    if (outcome === candidate.outcome) throw new CommandRefused(this.name, "Nothing would change.");
-    await tx.updateTable("candidate").set({ outcome }).where("id", "=", candidate.id).execute();
+    const reason = optionalText(input.reason);
+    if (reason && outcome !== "declined") {
+      throw new CommandRefused(this.name, "Only a declined Candidate carries a reason.");
+    }
+    if (outcome === candidate.outcome && reason === candidate.declinedReason) {
+      throw new CommandRefused(this.name, "Nothing would change.");
+    }
+    await tx.updateTable("candidate").set({ outcome, declinedReason: reason }).where("id", "=", candidate.id).execute();
     return {
       output: undefined,
-      audit: { bidRequestId: input.bidRequestId, candidateId: candidate.id, from: candidate.outcome, to: outcome },
+      audit: {
+        bidRequestId: input.bidRequestId,
+        candidateId: candidate.id,
+        from: candidate.outcome,
+        to: outcome,
+        ...(reason !== candidate.declinedReason && { reason: { from: candidate.declinedReason, to: reason } }),
+      },
     };
   },
 });
@@ -480,7 +497,7 @@ export async function candidateOn(tx: Tx, command: string, bidRequestId: string,
   await openRequest(tx, command, bidRequestId);
   const candidate = await tx
     .selectFrom("candidate")
-    .select(["id", "businessName", "outcome", "notConsideredAt"])
+    .select(["id", "businessName", "outcome", "declinedReason", "notConsideredAt"])
     .where("id", "=", candidateId)
     .where("bidRequestId", "=", bidRequestId)
     .executeTakeFirst();

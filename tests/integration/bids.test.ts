@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { listAuditEntries } from "@/server/associations/queries";
 import { attachScopeDocument, recordBid, type BidForm } from "@/server/bid-requests/bids";
-import { addCandidate, addScopeLine, editBidRequest, openBidRequest } from "@/server/bid-requests/commands";
+import { addCandidate, addScopeLine, editBidRequest, openBidRequest, setCandidateOutcome } from "@/server/bid-requests/commands";
 import { getBidRequest, getCandidateBids } from "@/server/bid-requests/queries";
 import { FakeClock } from "@/server/clock/clock";
 import { CommandRefused, createCommandRunner, type Actor } from "@/server/commands/command";
@@ -189,6 +189,20 @@ describe("recording a Bid with its original file", () => {
     });
     expect(entries[1]?.detail).toMatchObject({ version: 2, reason: "Revised price after the walk-through", late: true });
     expect(entries[1]?.detail).not.toHaveProperty("outcome");
+  });
+
+  it("clears a declined Candidate's reason when its Bid is recorded after all (D-242)", async () => {
+    const { associationId, manager, bidRequestId, scopeLineIds, candidateId } = await bidRequest();
+    await run(setCandidateOutcome, manager, { associationId, bidRequestId, candidateId, outcome: "declined", reason: "Fully booked" });
+    await run(recordBid, manager, {
+      associationId,
+      bidRequestId,
+      candidateId,
+      uploadId: await upload(files, associationId, pdf("Gulfline Grounds LLC: changed its mind"), "application/pdf"),
+      ...gulfline(scopeLineIds),
+    });
+    const { candidate } = await bids(associationId, bidRequestId, candidateId);
+    expect([candidate.outcome, candidate.declinedReason]).toEqual(["bid_received", null]);
   });
 
   it("keeps the earlier version's file when a correction comes without a new one", async () => {

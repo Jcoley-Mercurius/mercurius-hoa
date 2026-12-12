@@ -266,6 +266,7 @@ describe("Candidates (D-021, D-043, D-110)", () => {
         email: "bids@caloosaturf.example.com",
         phone: "(239) 555-0171",
         outcome: "awaiting",
+        declinedReason: null,
         notConsidered: null,
         // Added by the Manager, so no Referral (ticket 36).
         referral: null,
@@ -329,6 +330,44 @@ describe("Candidates (D-021, D-043, D-110)", () => {
       { bidRequestId, candidateId, from: "awaiting", to: "declined" },
       { bidRequestId, candidateId, from: "declined", to: "no_response" },
       { bidRequestId, candidateId, from: "no_response", to: "awaiting" },
+    ]);
+  });
+
+  it("keeps the reason a declined Candidate gave, and clears it when the outcome moves away (D-242)", async () => {
+    const { associationId, manager } = await association();
+    const { bidRequestId } = await opened(associationId, manager);
+    const ids = { associationId, bidRequestId };
+    const { candidateId } = await run(addCandidate, manager, { ...ids, source: "manager", businessName: "Sunrise Lawn Pros" });
+    const sunrise = async () => {
+      const [candidate] = (await detail(associationId, bidRequestId)).candidates;
+      return [candidate?.outcome, candidate?.declinedReason];
+    };
+
+    await run(setCandidateOutcome, manager, { ...ids, candidateId, outcome: "declined", reason: "  Fully booked  " });
+    expect(await sunrise()).toEqual(["declined", "Fully booked"]);
+    // Changing only the reason is a change.
+    await run(setCandidateOutcome, manager, { ...ids, candidateId, outcome: "declined", reason: "Fully booked for next year" });
+    expect(await sunrise()).toEqual(["declined", "Fully booked for next year"]);
+    await expect(
+      run(setCandidateOutcome, manager, { ...ids, candidateId, outcome: "declined", reason: "Fully booked for next year" }),
+    ).rejects.toThrow("Nothing would change.");
+    await run(setCandidateOutcome, manager, { ...ids, candidateId, outcome: "awaiting" });
+    expect(await sunrise()).toEqual(["awaiting", null]);
+
+    await expect(
+      run(setCandidateOutcome, manager, { ...ids, candidateId, outcome: "no_response", reason: "Never called back" }),
+    ).rejects.toThrow("Only a declined Candidate carries a reason.");
+    expect(await sunrise()).toEqual(["awaiting", null]);
+    // Blank is no reason at all.
+    await run(setCandidateOutcome, manager, { ...ids, candidateId, outcome: "declined", reason: "   " });
+    expect(await sunrise()).toEqual(["declined", null]);
+
+    const audit = (await listAuditEntries(database, associationId)).filter((e) => e.command === "bid_request.set_candidate_outcome");
+    expect(audit.map((e) => e.detail)).toEqual([
+      { bidRequestId, candidateId, from: "awaiting", to: "declined", reason: { from: null, to: "Fully booked" } },
+      { bidRequestId, candidateId, from: "declined", to: "declined", reason: { from: "Fully booked", to: "Fully booked for next year" } },
+      { bidRequestId, candidateId, from: "declined", to: "awaiting", reason: { from: "Fully booked for next year", to: null } },
+      { bidRequestId, candidateId, from: "awaiting", to: "declined" },
     ]);
   });
 

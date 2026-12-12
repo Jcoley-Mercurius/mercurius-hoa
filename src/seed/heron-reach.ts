@@ -976,14 +976,14 @@ export async function seedHeronReach({
     await staffDatabase.close();
   }
 
-  // Sunrise declines to bid (D-155). Its reason, "Fully booked for next year",
-  // has nowhere to go yet: notes are on Bids, and Sunrise has none (#120).
+  // Sunrise declines to bid, with the reason it gave (D-155, D-242).
   await advance(HERON_REACH_TIMELINE.sunriseDeclined);
   await run(setCandidateOutcome, DANA_WHITFIELD, {
     associationId,
     bidRequestId,
     candidateId: candidateIds.get(DEMO_VENDORS[1]!.businessName)!,
     outcome: "declined",
+    reason: "Fully booked for next year",
   });
 
   // Palmetto Edge's Bid, e-mailed with Mercurius copied: Morgan records it from

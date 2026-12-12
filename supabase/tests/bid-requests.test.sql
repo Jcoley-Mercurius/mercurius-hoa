@@ -1,12 +1,12 @@
--- Database boundaries for Bid Requests (D-021, D-042, D-051, D-110, D-122): each
--- Bid Request, Scope Line and Candidate stays with its Association, a Bid Request
--- has at most one Incumbent, Not considered carries its reason, and nothing is
--- deleted.
+-- Database boundaries for Bid Requests (D-021, D-042, D-051, D-110, D-122, D-242):
+-- each Bid Request, Scope Line and Candidate stays with its Association, a Bid
+-- Request has at most one Incumbent, Not considered carries its reason, a declined
+-- reason goes only with declined, and nothing is deleted.
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(14);
+select plan(18);
 
 insert into public.association (id, created_at, subdomain, demo, legal_name, county, time_zone) values
   ('00000000-0000-4000-8000-0000000000a7', now(), 'pgtap-bids-a', false, 'Alpha HOA', 'Lee', 'America/New_York'),
@@ -94,6 +94,26 @@ select lives_ok(
   $$ update public.candidate set not_considered_at = now(), not_considered_reason = 'No insurance on file'
      where id = '00000000-0000-4000-8000-00000000a7d1' $$,
   'a Candidate is marked Not considered with its reason'
+);
+select throws_ok(
+  $$ update public.candidate set declined_reason = 'Fully booked' where id = '00000000-0000-4000-8000-00000000a7d1' $$,
+  '23514', null,
+  'only a declined Candidate carries a declined reason'
+);
+select throws_ok(
+  $$ update public.candidate set outcome = 'declined', declined_reason = '  ' where id = '00000000-0000-4000-8000-00000000a7d1' $$,
+  '23514', null,
+  'a declined reason cannot be blank'
+);
+select lives_ok(
+  $$ update public.candidate set outcome = 'declined', declined_reason = 'Fully booked for next year'
+     where id = '00000000-0000-4000-8000-00000000a7d1' $$,
+  'a declined Candidate carries the reason the Vendor gave'
+);
+select throws_ok(
+  $$ update public.candidate set outcome = 'no_response' where id = '00000000-0000-4000-8000-00000000a7d1' $$,
+  '23514', null,
+  'the declined reason goes when the outcome moves away from declined'
 );
 select throws_ok(
   $$ update public.candidate set source = 'manager' where id = '00000000-0000-4000-8000-00000000a7d1' $$,
