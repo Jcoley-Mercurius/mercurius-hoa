@@ -66,6 +66,18 @@ test("staff sign in, enrol, and set up an Association by inviting its first Mana
   await expect(page.getByText("Not launched")).toBeVisible();
   await expectAxeClean(page);
 
+  // While no Manager can sign in, staff send a new link; the old one is replaced (D-238).
+  await page
+    .getByRole("row", { name: new RegExp(managerEmail) })
+    .getByRole("button", { name: "Send a new link" })
+    .click();
+  await expect(page.getByRole("status")).toContainText("A new link has been sent, and the old one no longer works.");
+  const invitations = page.getByRole("row", { name: new RegExp(managerEmail) });
+  await expect(invitations).toHaveCount(2);
+  await expect(invitations.filter({ hasText: "Replaced by a newer invitation" }).getByRole("button")).toHaveCount(0);
+  await expect(invitations.filter({ hasText: "Waiting" }).getByRole("button", { name: "Send a new link" })).toBeVisible();
+  await expectAxeClean(page);
+
   // Morgan Reyes is a staff actor who can't sign in (D-152).
   await page.getByRole("link", { name: "Staff", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Staff" })).toBeVisible();

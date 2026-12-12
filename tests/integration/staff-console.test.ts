@@ -24,9 +24,11 @@ import {
 } from "@/server/people/sign-in";
 import { FREE_FAILURES } from "@/server/people/throttle";
 import {
+  consoleResendRefusal,
   createAssociationWithManager,
   getAssociationSetup,
   listAssociationSetups,
+  resendManagerInvitationFromConsole,
 } from "@/server/staff-console/associations";
 import { createStaffConsoleDatabase } from "@/server/staff-console/database";
 import { addStaffLogin, staffLoginProblem } from "@/server/staff-console/logins";
@@ -411,6 +413,94 @@ describe("setting up an Association (D-063, D-064)", () => {
         subdomain: uniqueSubdomain("staff"),
         managerEmail: uniqueEmail(),
       }),
+    ).rejects.toThrow("Only Mercurius Staff act in the Staff Console");
+  });
+});
+
+describe("sending a new link for a Manager invitation (D-238)", () => {
+  it("replaces the old link while no Manager can sign in, and writes Mercurius activity", async () => {
+    const clock = new FakeClock(new Date());
+    const services = staffServices(clock);
+    const { staff } = await enrolledStaff(services, "Sam Resend");
+    const managerEmail = uniqueEmail("missed-link");
+    const { associationId, invitationId: first } = await createAssociationWithManager(services, staff, {
+      legalName: "Spoonbill Point Homeowners' Association, Inc.",
+      county: "Lee",
+      subdomain: uniqueSubdomain("resend"),
+      managerEmail,
+    });
+    const oldToken = invitationToken(services.mailer, managerEmail);
+
+    // The 7-day link is missed.
+    clock.advance(8 * 24 * 60 * 60 * 1000);
+    const expired = await getAssociationSetup(services.database, associationId, clock.now());
+    expect(expired?.invitations).toMatchObject([{ id: first, status: "expired" }]);
+    expect(consoleResendRefusal(expired!.invitations[0]!, expired!.managers)).toBeNull();
+
+    const { invitationId: second, email } = await resendManagerInvitationFromConsole(services, staff, associationId, first);
+    expect(email).toBe(managerEmail);
+    const resent = await getAssociationSetup(services.database, associationId, clock.now());
+    expect(resent?.invitations).toMatchObject([
+      { id: second, email: managerEmail, status: "open" },
+      { id: first, status: "replaced" },
+    ]);
+    await expect(resendManagerInvitationFromConsole(services, staff, associationId, first)).rejects.toThrow(
+      "A newer invitation has been sent to that address.",
+    );
+
+    // The old link no longer works; the new one does, like any other.
+    const newToken = invitationToken(services.mailer, managerEmail);
+    expect(newToken).not.toBe(oldToken);
+    const people = testServices({ database, clock: new FakeClock(clock.now()) });
+    const signup = { name: "Morgan Spoonbill", camLicenceNumber: "CAM 12345", password: PASSWORD };
+    expect(await acceptAsNewLogin(people, browser(), { token: oldToken, ...signup })).toMatchObject({ kind: "refused" });
+    expect((await acceptAsNewLogin(people, browser(), { token: newToken, ...signup })).kind).toBe("enrolling");
+
+    // The Manager reads the resend as Mercurius activity, naming what it replaced.
+    const activity = await listMercuriusActivity(database, associationId);
+    expect(activity[0]).toMatchObject({
+      command: "manager.resend_invitation",
+      actor: { kind: "staff", id: staff.id, name: "Sam Resend" },
+      detail: { email: managerEmail, invitationId: second, replaces: first },
+    });
+    const copies = await listEmailCopies(database, associationId);
+    expect(copies.filter((copy) => copy.kind === "manager_invitation")).toHaveLength(2);
+
+    // Now a Manager can sign in, resending is theirs from the Workspace.
+    await people.run(inviteManager, STAFF, { associationId, email: uniqueEmail("colleague") });
+    const after = await getAssociationSetup(services.database, associationId, clock.now());
+    const colleague = after!.invitations.find((invitation) => invitation.status === "open")!;
+    expect(after!.managers).toMatchObject([{ email: managerEmail, canSignIn: true }]);
+    expect(consoleResendRefusal(colleague, after!.managers)).toMatch(/Manager who can sign in/);
+    await expect(resendManagerInvitationFromConsole(services, staff, associationId, colleague.id)).rejects.toThrow(
+      "The Association has a Manager who can sign in, so resending invitations is theirs to do from the Workspace.",
+    );
+    await expect(resendManagerInvitationFromConsole(services, staff, associationId, second)).rejects.toThrow(
+      "That invitation has been accepted.",
+    );
+  });
+
+  it("refuses an invitation of another Association and anyone who isn't a staff member", async () => {
+    const services = staffServices();
+    const { staff } = await enrolledStaff(services);
+    const details = { legalName: "Wood Stork Homeowners' Association, Inc.", county: "Lee" };
+    const a = await createAssociationWithManager(services, staff, {
+      ...details,
+      subdomain: uniqueSubdomain("resend"),
+      managerEmail: uniqueEmail(),
+    });
+    const b = await createAssociationWithManager(services, staff, {
+      ...details,
+      subdomain: uniqueSubdomain("resend"),
+      managerEmail: uniqueEmail(),
+    });
+
+    await expect(resendManagerInvitationFromConsole(services, staff, a.associationId, b.invitationId)).rejects.toThrow(
+      "There is no such invitation.",
+    );
+    const impostor = { id: randomUUID(), name: "Not Staff", email: staffEmail(), twoFactorEnabled: true };
+    await expect(
+      resendManagerInvitationFromConsole(services, impostor, a.associationId, a.invitationId),
     ).rejects.toThrow("Only Mercurius Staff act in the Staff Console");
   });
 });

@@ -149,7 +149,9 @@ select columns_are('staff_console', 'association_setup',
 select columns_are('staff_console', 'association_manager',
   array['association_id', 'person_id', 'name', 'email', 'granted_at',
     -- Whether there is an authenticator to reset (ticket 32).
-    'two_factor_enabled'],
+    'two_factor_enabled',
+    -- Whether they can sign in, so a fictional demo Manager doesn't count (ticket 115).
+    'can_sign_in'],
   'the Managers view shows names and addresses, never a CAM licence number');
 set local role hoa_staff;
 

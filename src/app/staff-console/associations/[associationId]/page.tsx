@@ -8,7 +8,12 @@ import { feeAmountCents, FEE_STATUS_LABELS } from "@/server/referrals/fee";
 import { referralFeesOf } from "@/server/staff-console/referral-fees";
 import { hoaDomain, siteOrigin } from "@/server/env";
 import type { DnsRecord } from "@/server/domains/hosting";
-import { getAssociationSetup, setupName, type SetupOwnDomain } from "@/server/staff-console/associations";
+import {
+  consoleResendRefusal,
+  getAssociationSetup,
+  setupName,
+  type SetupOwnDomain,
+} from "@/server/staff-console/associations";
 import { staffServices } from "@/server/staff-console/runtime";
 import type { AddressDone, OtherFormNote } from "../../actions";
 import { INVITATION_STATUS_NAMES, setupStatusName, STAFF_TIME_ZONE } from "../../describe";
@@ -19,6 +24,7 @@ import {
   ConnectDomainForm,
   RecordDepartureForm,
   ReleaseDomainForm,
+  ResendInvitationForm,
   ResetDemoForm,
   ResetManagerFactorForm,
 } from "../../forms";
@@ -53,6 +59,8 @@ const DONE: Record<AddressDone, string> = {
   left: "Recorded. The Public Site and Owner Area are offline, its own domain is released and its records are read-only.",
   reset:
     "The demo is reset. This is the fresh copy, at the same address and with the same Managers; the old copy is archived.",
+  "invitation-resent":
+    "A new link has been sent, and the old one no longer works. It is logged as Mercurius activity.",
   "left-domain-on-hosting":
     "Recorded. The Public Site and Owner Area are offline and its records are read-only. Vercel couldn't remove its own domain just now: it serves nothing, but remove it from the Vercel project by hand, with its www. or bare form if that was added.",
 };
@@ -119,12 +127,20 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
   const waiting = association.invitations.filter((invitation) => invitation.status !== "accepted");
   const { firm } = association;
   const { ownDomain, departure, archive } = association;
+  // Neither a departed Association nor an archived demo can be changed.
+  const readOnly = departure !== null || archive !== null;
+  // Invitations staff may send a new link for (D-238).
+  const resendable = new Set(
+    readOnly
+      ? []
+      : waiting
+          .filter((invitation) => consoleResendRefusal(invitation, association.managers) === null)
+          .map((invitation) => invitation.id),
+  );
   const doneMessage =
     done && Object.hasOwn(DONE, done)
       ? [DONE[done as AddressDone], otherFormNote(otherFormDone, ownDomain)].filter(Boolean).join(" ")
       : null;
-  // Neither a departed Association nor an archived demo can be changed.
-  const readOnly = departure !== null || archive !== null;
   const address = new URL(siteOrigin(association.subdomain)).host;
   const fees = await referralFeesOf(services, association.id);
 
@@ -232,13 +248,22 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
         {waiting.length > 0 && (
           <>
             <h3 className="mt-8 mb-3 text-xl font-semibold">Invitations</h3>
+            {resendable.size > 0 && (
+              <p className="mb-4 max-w-prose">
+                No Manager can sign in yet, so you can send a new link for the newest invitation to each address. The
+                old link stops working. Once a Manager can sign in, resending is theirs to do from the Workspace.
+              </p>
+            )}
             <table className="w-full max-w-3xl border-collapse text-left">
               <caption className="sr-only">Manager invitations not yet accepted, newest first</caption>
               <thead>
                 <tr className="border-b-2 border-foreground/60">
                   <th scope="col" className="py-2 pr-4">E-mail address</th>
                   <th scope="col" className="py-2 pr-4">Sent</th>
-                  <th scope="col" className="py-2">Status</th>
+                  <th scope="col" className="py-2 pr-4">Status</th>
+                  <th scope="col" className="py-2">
+                    <span className="sr-only">Action</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -248,7 +273,12 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
                       {invitation.email}
                     </th>
                     <td className="py-3 pr-4">{formatInstant(invitation.invitedAt, STAFF_TIME_ZONE)}</td>
-                    <td className="py-3">{INVITATION_STATUS_NAMES[invitation.status]}</td>
+                    <td className="py-3 pr-4">{INVITATION_STATUS_NAMES[invitation.status]}</td>
+                    <td className="py-3">
+                      {resendable.has(invitation.id) && (
+                        <ResendInvitationForm associationId={association.id} invitationId={invitation.id} />
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

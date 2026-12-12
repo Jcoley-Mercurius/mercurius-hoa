@@ -1264,6 +1264,7 @@ export interface StaffAttempt {
 
 export interface StaffConsoleAssociationManager {
   associationId: string | null;
+  canSignIn: boolean | null;
   email: string | null;
   grantedAt: Timestamp | null;
   name: string | null;

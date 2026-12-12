@@ -29,7 +29,12 @@ import {
 } from "@/server/staff-console/addresses";
 import { getDatabase } from "@/server/db/database";
 import { checkNewDemo, resetDemoFromConsole, setUpDemoFromConsole, type NewDemo } from "@/server/demo/reset";
-import { checkNewAssociation, createAssociationWithManager, type NewAssociation } from "@/server/staff-console/associations";
+import {
+  checkNewAssociation,
+  createAssociationWithManager,
+  resendManagerInvitationFromConsole,
+  type NewAssociation,
+} from "@/server/staff-console/associations";
 import {
   changeManagementFirm,
   checkFirmChange,
@@ -241,7 +246,8 @@ export type AddressDone =
   | "released"
   | "left"
   | "left-domain-on-hosting"
-  | "reset";
+  | "reset"
+  | "invitation-resent";
 
 /**
  * What the page adds about the own domain's other form, keyed by the
@@ -399,6 +405,14 @@ export async function resetManagerFactorAction(
     problem: null,
     done: "Reset, and logged as Mercurius activity on each Association they manage. They set up a new authenticator app at their next sign-in.",
   };
+}
+
+/** Sends a new link for a Manager invitation while no Manager can sign in (D-238). */
+export async function resendInvitationAction(associationId: string, invitationId: string): Promise<FormState> {
+  return addressAction(associationId, {}, async (staff) => {
+    await resendManagerInvitationFromConsole(staffServices(), staff, associationId, invitationId);
+    return "invitation-resent";
+  });
 }
 
 // ---------------------------------------------------------------------------
