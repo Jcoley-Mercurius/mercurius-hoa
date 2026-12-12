@@ -261,7 +261,7 @@ export function ConnectDomainForm({ associationId }: { associationId: string }) 
       <FormProblem message={state.problem} />
       <Field
         label="The Association's own domain"
-        hint="Such as heronreach.org or www.heronreach.org. You'll be shown the DNS records the Association's DNS provider must hold."
+        hint="Such as heronreach.org or www.heronreach.org; the other form is connected too, redirecting to it. You'll be shown the DNS records the Association's DNS provider must hold."
         name="domain"
         autoComplete="off"
         autoCapitalize="off"
@@ -285,13 +285,22 @@ export function CheckDomainForm({ associationId }: { associationId: string }) {
   );
 }
 
-export function ReleaseDomainForm({ associationId, domain }: { associationId: string; domain: string }) {
+export function ReleaseDomainForm({
+  associationId,
+  domain,
+  otherForm,
+}: {
+  associationId: string;
+  domain: string;
+  /** The other form hosting redirects to the domain, released with it (D-240). */
+  otherForm: string | null;
+}) {
   const [state, action] = useActionState(releaseDomainAction.bind(null, associationId), EMPTY);
   return (
     <form action={action} noValidate>
       <FormProblem message={state.problem} />
       <CheckboxField
-        label={`Stop serving the website at ${domain}`}
+        label={otherForm ? `Stop serving the website at ${domain} and ${otherForm}` : `Stop serving the website at ${domain}`}
         hint="The Mercurius address serves it again. The Association should point its DNS somewhere else."
         name="confirm"
         value="yes"
