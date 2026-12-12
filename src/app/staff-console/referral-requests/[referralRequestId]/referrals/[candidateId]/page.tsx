@@ -17,7 +17,8 @@ export const metadata: Metadata = { title: "Bid from a Referral" };
 
 /**
  * One of staff's own Referrals and its Bid (D-103, D-108): every version, newest
- * first, with who entered it and the late and possible-duplicate flags, and the
+ * first, with who entered it, the late and possible-duplicate flags and a link to
+ * its original file, whose opening is logged (D-244), and the
  * one D-052 form to record the Bid or its next version while the Bid Request is
  * Open and the Referral Request not withdrawn. Opening it opens the Referral
  * Request, so the view is logged as Mercurius activity (D-114).
@@ -44,7 +45,9 @@ export default async function ReferralBidPage({ params }: Props) {
         Referred by {referral.staffName} · Status: <strong>{REFERRAL_STATUS_NAMES[referral.status]}</strong> · Outcome:{" "}
         <strong>{referralOutcomeText(referral)}</strong>
       </p>
-      <p className="mb-8 max-w-prose text-muted-foreground">Your view of this Referral is recorded as Mercurius activity.</p>
+      <p className="mb-8 max-w-prose text-muted-foreground">
+        Your view of this Referral, and each Bid file you open, is recorded as Mercurius activity.
+      </p>
 
       <section aria-labelledby="versions-heading" className="border-t border-border pt-8">
         <h2 id="versions-heading" className="mb-4 text-2xl font-semibold">
@@ -61,7 +64,7 @@ export default async function ReferralBidPage({ params }: Props) {
                 latest={version === latest}
                 scopeLines={request.bidScopeLines}
                 timeZone={request.timeZone}
-                fileHref={null}
+                fileHref={`/referral-bids/${version.id}/file`}
               />
             ))}
           </ol>

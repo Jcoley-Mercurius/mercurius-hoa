@@ -1,12 +1,13 @@
 -- ADR-0001 for Bids from Referrals (D-108, D-114, D-121): staff record a Bid only
 -- through the logged function, only for a Candidate a Referral made, and only
 -- while the Bid Request is Open. They read a Referral's Bids only through the
--- logged view of the Referral Request, and never another Candidate's.
+-- logged view of the Referral Request, and never another Candidate's. They open
+-- a Referral's Bid file only through the logged function, and no other (D-244).
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(22);
+select plan(29);
 
 -- Alpha's Open landscape Bid Request, with two Scope Lines and a Referral Request.
 -- Caloosa, whom Dana added, has a Bid she recorded; Palmetto was referred.
@@ -54,6 +55,20 @@ insert into public.bid_version (id, association_id, bid_request_id, candidate_id
   ('00000000-0000-4000-8000-0000000064f2', '00000000-0000-4000-8000-0000000064a1', '00000000-0000-4000-8000-0000000064a2',
    '00000000-0000-4000-8000-0000000064b1', 1, now(), 'manager', '00000000-0000-4000-8000-0000000064c1', 'Dana Whitfield',
    '00000000-0000-4000-8000-0000000064f1', current_date, 'email', 6150000, 'per_year', 'yes', 'on_file', 'on_file');
+
+-- The Incumbent's Bid, as Dana recorded it: $63,000 a year.
+insert into public.candidate (id, association_id, bid_request_id, created_at, source, business_name) values
+  ('00000000-0000-4000-8000-0000000064b3', '00000000-0000-4000-8000-0000000064a1', '00000000-0000-4000-8000-0000000064a2',
+   now(), 'incumbent', 'Gulfline Grounds LLC');
+insert into public.stored_file (id, association_id, storage_key, content_type, size_bytes, sha256, stored_at) values
+  ('00000000-0000-4000-8000-0000000064f4', '00000000-0000-4000-8000-0000000064a1', 'pgtap-64/gulfline',
+   'application/pdf', 10, repeat('c', 64), now());
+insert into public.bid_version (id, association_id, bid_request_id, candidate_id, version, recorded_at, entered_by_kind,
+  entered_by_id, entered_by_name, file_id, received_on, channel, amount_cents, price_basis, thirty_day_cancellation,
+  general_liability, workers_comp) values
+  ('00000000-0000-4000-8000-0000000064f5', '00000000-0000-4000-8000-0000000064a1', '00000000-0000-4000-8000-0000000064a2',
+   '00000000-0000-4000-8000-0000000064b3', 1, now(), 'manager', '00000000-0000-4000-8000-0000000064c1', 'Dana Whitfield',
+   '00000000-0000-4000-8000-0000000064f4', current_date, 'email', 6300000, 'per_year', 'yes', 'on_file', 'on_file');
 
 grant usage on schema extensions to hoa_app, hoa_staff;
 
@@ -218,6 +233,61 @@ select ok(
 reset role;
 
 ------------------------------------------------------------------------------
+-- Staff open their own Referral's Bid file, logged, and no other (D-244).
+------------------------------------------------------------------------------
+
+-- Palmetto's version 1, which the staff role can't look up itself.
+select set_config('pgtap.palmetto_v1', id::text, true)
+from public.bid_version where candidate_id = '00000000-0000-4000-8000-0000000064b2' and version = 1;
+
+set local role hoa_app;
+select throws_ok(
+  $$ select * from staff_console.open_referral_bid_file('00000000-0000-4000-8000-0000000064e1', now(),
+       current_setting('pgtap.palmetto_v1')::uuid) $$,
+  '42501', null,
+  'the Workspace role cannot open a Bid file as staff'
+);
+reset role;
+
+set local role hoa_staff;
+select results_eq(
+  $$ select file_id, association_id, storage_key, content_type
+     from staff_console.open_referral_bid_file('00000000-0000-4000-8000-0000000064e1', now(),
+       current_setting('pgtap.palmetto_v1')::uuid) $$,
+  $$ values ('00000000-0000-4000-8000-0000000064f3'::uuid, '00000000-0000-4000-8000-0000000064a1'::uuid,
+       'pgtap-64/00000000-0000-4000-8000-0000000064f3', 'application/pdf') $$,
+  'staff open the file of their own Referral''s Bid'
+);
+select throws_ok(
+  $$ select * from staff_console.open_referral_bid_file('00000000-0000-4000-8000-0000000064e1', now(),
+       '00000000-0000-4000-8000-0000000064f2') $$,
+  'P0002', 'There is no such Bid from a Referral',
+  'never the file of a Bid on a Candidate the Manager added'
+);
+select throws_ok(
+  $$ select * from staff_console.open_referral_bid_file('00000000-0000-4000-8000-0000000064e1', now(),
+       '00000000-0000-4000-8000-0000000064f5') $$,
+  'P0002', 'There is no such Bid from a Referral',
+  'or the Incumbent''s'
+);
+select throws_ok(
+  $$ select * from staff_console.open_referral_bid_file('00000000-0000-4000-8000-0000000064c1', now(),
+       current_setting('pgtap.palmetto_v1')::uuid) $$,
+  '42501', 'Only Mercurius Staff act in the Staff Console',
+  'only a staff member opens one'
+);
+reset role;
+
+select results_eq(
+  $$ select actor_name, detail ->> 'businessName', detail ->> 'title', (detail ->> 'version')::integer,
+       (detail ->> 'fileId')::uuid
+     from public.audit_log
+     where association_id = '00000000-0000-4000-8000-0000000064a1' and command = 'bid_request.open_bid_file' $$,
+  $$ values ('Sam Staff', 'Palmetto Edge Landscaping', 'Alpha landscape', 1, '00000000-0000-4000-8000-0000000064f3'::uuid) $$,
+  'the opening is logged once as Mercurius activity, and the refusals not at all'
+);
+
+------------------------------------------------------------------------------
 -- Nothing after close.
 ------------------------------------------------------------------------------
 
@@ -229,6 +299,18 @@ select throws_ok(
        3, null, pg_temp.bid('{"reason": "Corrects the term"}'), pg_temp.marks()) $$,
   '23514', 'Mercurius Staff record Bids only while the Bid Request is Open. The Manager records any correction',
   'staff record nothing after close'
+);
+reset role;
+
+-- Staff still see their own Referrals once the Bid Request is Cancelled (D-103).
+update public.bid_request set state = 'cancelled' where id = '00000000-0000-4000-8000-0000000064a2';
+
+set local role hoa_staff;
+select is(
+  (select file_id from staff_console.open_referral_bid_file('00000000-0000-4000-8000-0000000064e1', now(),
+     current_setting('pgtap.palmetto_v1')::uuid)),
+  '00000000-0000-4000-8000-0000000064f3'::uuid,
+  'and open the file of their own Referral''s Bid after it is Cancelled'
 );
 reset role;
 

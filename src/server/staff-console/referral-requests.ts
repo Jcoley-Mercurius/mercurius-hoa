@@ -1,4 +1,4 @@
-import { sql } from "kysely";
+import { sql, type RawBuilder } from "kysely";
 
 import { CommandRefused } from "@/server/commands/command";
 import { isLate, possibleDuplicates } from "@/server/bid-requests/bid-maths";
@@ -21,7 +21,8 @@ import type { SignedInStaff, StaffServices } from "./services";
  *
  * The queue lists every Referral Request by name. Opening one goes through
  * staff_console.open_referral_request, which returns only the D-103 fields and
- * logs the view as Mercurius activity; so does opening a shared scope document.
+ * logs the view as Mercurius activity; so does opening a shared scope document
+ * or the original file of one of staff's own Referrals' Bids (D-244).
  * Staff answer with No Marketplace Vendor fits through staff_console.answer_no_fit,
  * or with Referrals (referrals.ts). Opening a request shows staff their own
  * Referrals on it: each one's status, Bids and outcome, never who was selected
@@ -336,6 +337,39 @@ export async function openSharedDocument(
   documentId: string,
 ): Promise<{ file: StoredFile; bytes: Uint8Array } | null> {
   if (!UUID.test(referralRequestId) || !UUID.test(documentId)) return null;
+  return openKeptFile(
+    services,
+    sql`staff_console.open_shared_document(
+      ${staff.id}::uuid, ${services.clock.now()}, ${referralRequestId}::uuid, ${documentId}::uuid
+    )`,
+  );
+}
+
+/**
+ * Opens the original file of one version of staff's own Referral's Bid, with its
+ * bytes, logging it as Mercurius activity (D-244); null for any other Candidate's
+ * Bid. Staff open it for as long as they see the version, after close included.
+ */
+export async function openReferralBidFile(
+  services: StaffServices,
+  staff: SignedInStaff,
+  bidVersionId: string,
+): Promise<{ file: StoredFile; bytes: Uint8Array } | null> {
+  if (!UUID.test(bidVersionId)) return null;
+  return openKeptFile(
+    services,
+    sql`staff_console.open_referral_bid_file(${staff.id}::uuid, ${services.clock.now()}, ${bidVersionId}::uuid)`,
+  );
+}
+
+/**
+ * Calls a staff_console function that returns where a file is kept and logs the
+ * opening, then reads the file's bytes; null when the function finds nothing.
+ */
+async function openKeptFile(
+  services: StaffServices,
+  opening: RawBuilder<unknown>,
+): Promise<{ file: StoredFile; bytes: Uint8Array } | null> {
   try {
     const kept = await services.database.transaction(async (tx) => {
       const { rows } = await sql<{
@@ -351,9 +385,7 @@ export async function openSharedDocument(
         select file_id as "fileId", association_id as "associationId", storage_key as "storageKey",
           content_type as "contentType", size_bytes as "sizeBytes", sha256, stored_at as "storedAt",
           file_name as "fileName"
-        from staff_console.open_shared_document(
-          ${staff.id}::uuid, ${services.clock.now()}, ${referralRequestId}::uuid, ${documentId}::uuid
-        )
+        from ${opening}
       `.execute(tx);
       return rows[0]!;
     });

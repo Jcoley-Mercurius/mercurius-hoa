@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { listAssociationDocuments } from "@/server/association-documents/queries";
 import { REFERRAL_FEE_LINE } from "@/lib/bid-requests";
+import { describeMercuriusActivity } from "@/lib/mercurius-activity";
 import { getAssociationRecord, listAuditEntries, listMercuriusActivity } from "@/server/associations/queries";
 import { ownerAssociationDocuments, type OwnerDocument } from "@/server/owner-area/association-documents";
 import { ownerContracts } from "@/server/owner-area/contracts";
@@ -64,7 +65,7 @@ import { MemoryTransport } from "@/server/mail/transport";
 import { createStaffConsoleDatabase } from "@/server/staff-console/database";
 import { createStaffServices, signInStaff } from "@/server/staff-console/services";
 import { listStaffMembers } from "@/server/staff-console/staff-members";
-import { openReferralRequest } from "@/server/staff-console/referral-requests";
+import { openReferralBidFile, openReferralRequest } from "@/server/staff-console/referral-requests";
 import { getVendor, listReferralTerms, listVendors } from "@/server/staff-console/vendors";
 import { PASSWORD, testServices, uniqueEmail, uniqueSubdomain } from "./support";
 
@@ -609,6 +610,44 @@ describe("Heron Reach seed", { timeout: 60_000 }, () => {
       [MORGAN_REYES.name, 2],
       [MORGAN_REYES.name, 1],
     ]);
+  });
+
+  it("lets Morgan open Palmetto's v1 file, which Dana reads as Mercurius activity (D-244)", async () => {
+    const clock = new FakeClock(R);
+    const files = createFileStore();
+    const { associationId } = await seedHeronReach({ database, clock, resetMoment: R, subdomain: uniqueSubdomain("heronreach"), files });
+    const [summary] = await listBidRequests(database, associationId);
+    const landscape = (await getBidRequest(database, associationId, summary!.id, R))!;
+    const { referralRequest } = (await getReferralSide(database, associationId, landscape.id, R))!;
+    const palmetto = landscape.candidates.find((c) => c.businessName === "Palmetto Edge Landscaping Inc.")!;
+    const { versions } = (await getCandidateBids(database, associationId, landscape.id, palmetto.id))!;
+    const staffDatabase = createStaffConsoleDatabase();
+    try {
+      const services = createStaffServices({ database: staffDatabase, clock, mailer: new MemoryTransport(), files });
+      const morgan = { id: MORGAN_REYES.id, name: MORGAN_REYES.name, email: MORGAN_REYES_EMAIL, twoFactorEnabled: true };
+      const opened = (await openReferralRequest(services, morgan, referralRequest!.id))!;
+      const v1 = opened.referralsMade.find((made) => made.candidateId === palmetto.id)!.bids[0]!;
+      expect(v1.version).toBe(1);
+
+      // The same file the Manager opens as version 1.
+      const found = (await openReferralBidFile(services, morgan, v1.id))!;
+      expect(found.file).toMatchObject({ id: versions[1]!.fileId, contentType: "application/pdf" });
+      const kept = await database.inAssociation(associationId, (tx) => files.read(tx, versions[1]!.fileId));
+      expect(Buffer.from(found.bytes).equals(Buffer.from(kept!.bytes))).toBe(true);
+
+      // Never Gulfline's, the Incumbent's.
+      const gulfline = landscape.candidates.find((c) => c.businessName === "Gulfline Grounds LLC")!;
+      const incumbent = (await getCandidateBids(database, associationId, landscape.id, gulfline.id))!;
+      expect(await openReferralBidFile(services, morgan, incumbent.versions[0]!.id)).toBeNull();
+    } finally {
+      await staffDatabase.close();
+    }
+
+    const [latest] = await listMercuriusActivity(database, associationId);
+    expect(latest!.actor.name).toBe(MORGAN_REYES.name);
+    expect(describeMercuriusActivity(latest!)).toBe(
+      `Opened Palmetto Edge Landscaping Inc.'s Bid on ${landscape.title}, version 1`,
+    );
   });
 
   it("has Dana's notes on Gulfline's and Palmetto's Bids in the Bid Comparison, and leaves the overall note to the presenter (D-053)", async () => {
