@@ -1,5 +1,8 @@
 /**
- * Makes a Mercurius Staff login for the Staff Console (D-126).
+ * Makes the first Mercurius Staff login for the Staff Console (D-126, D-247).
+ * Every later staff member is invited from the Staff Console's Staff page by a
+ * colleague, who can remove them there too; use this only when no staff member
+ * can sign in yet.
  *
  *   STAFF_NAME="Sam Rivera" STAFF_EMAIL=sam@mercuriusmarketplace.com \
  *   STAFF_PASSWORD='…' npm run staff:add

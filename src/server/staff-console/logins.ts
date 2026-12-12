@@ -10,9 +10,12 @@ import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/server/logins/passwo
 import { isFictionalAddress, isMercuriusAddress, normaliseEmail } from "@/server/people/addresses";
 
 /**
- * Making staff logins. No app role may: a real one is made by the operator's
- * script, connected as the database owner, and enrols an authenticator at its
- * first sign-in (D-126). A fictional staff actor (D-152) is made by the demo seed.
+ * Making staff logins. The operator's script makes the first one, connected as
+ * the database owner (D-126); every later one is made by accepting a colleague's
+ * invitation from the Staff Console (D-247). Both check and hash its details
+ * here and write it through staff.create_login, and either way it enrols an
+ * authenticator at its first sign-in. A fictional staff actor (D-152) is made by
+ * the demo seed.
  */
 
 export interface NewStaffLogin {
@@ -32,24 +35,35 @@ export function staffLoginProblem(login: NewStaffLogin): string | null {
   return null;
 }
 
-/** Makes a staff login as the database owner. Returns its id. */
+/** A staff login's details as staff.create_login takes them, checked, with the password hashed. */
+export interface PreparedStaffLogin {
+  name: string;
+  email: string;
+  passwordHash: string;
+}
+
+/** Checks a staff login's details and hashes its password with Better Auth's own hasher. */
+export async function prepareStaffLogin(login: NewStaffLogin): Promise<PreparedStaffLogin> {
+  const problem = staffLoginProblem(login);
+  if (problem) throw new Error(problem);
+  return {
+    name: login.name.trim(),
+    email: normaliseEmail(login.email)!,
+    passwordHash: await hashPassword(login.password),
+  };
+}
+
+/** Makes a staff login as the database owner: the first staff member only (D-247). Returns its id. */
 export async function addStaffLogin(
   login: NewStaffLogin,
   { connectionString = databaseUrl(), now = new Date() }: { connectionString?: string; now?: Date } = {},
 ): Promise<string> {
-  const problem = staffLoginProblem(login);
-  if (problem) throw new Error(problem);
+  const { name, email, passwordHash } = await prepareStaffLogin(login);
   const id = randomUUID();
   const client = new pg.Client({ connectionString });
   await client.connect();
   try {
-    await client.query("select staff.create_login($1, $2, $3, $4, $5)", [
-      id,
-      login.name.trim(),
-      normaliseEmail(login.email),
-      await hashPassword(login.password),
-      now,
-    ]);
+    await client.query("select staff.create_login($1, $2, $3, $4, $5)", [id, name, email, passwordHash, now]);
   } finally {
     await client.end();
   }

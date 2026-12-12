@@ -46,7 +46,14 @@ import { answerNoFit } from "@/server/staff-console/referral-requests";
 import { makeReferral } from "@/server/staff-console/referrals";
 import { staffServices } from "@/server/staff-console/runtime";
 import { requestStaffPasswordReset, signInStaff } from "@/server/staff-console/services";
-import { resetStaffSecondFactor } from "@/server/staff-console/staff-members";
+import {
+  acceptStaffInvitation,
+  checkNewStaffInvitation,
+  inviteStaffMember,
+  resendStaffInvitation,
+  withdrawStaffInvitation,
+} from "@/server/staff-console/staff-invitations";
+import { removeStaffMember, resetStaffSecondFactor } from "@/server/staff-console/staff-members";
 import { requireStaff } from "./session";
 
 /** What a Staff Console form shows after its action. */
@@ -228,6 +235,66 @@ export async function resetSecondFactorAction(memberId: string): Promise<FormSta
   }
   revalidatePath("/staff");
   return { problem: null, done: "Reset. They will set up a new authenticator app at their next sign-in." };
+}
+
+// ---------------------------------------------------------------------------
+// Inviting and removing staff (D-247)
+// ---------------------------------------------------------------------------
+
+/** What each Staff page action shows once done, keyed by the ?done= it redirects with. */
+export type StaffDone = "invited" | "resent" | "withdrawn" | "removed";
+
+async function staffPageAction(values: Record<string, string>, work: () => Promise<unknown>): Promise<FormState> {
+  try {
+    await work();
+  } catch (error) {
+    if (error instanceof CommandRefused) return { problem: error.message, values };
+    throw error;
+  }
+  revalidatePath("/staff");
+  return { problem: null };
+}
+
+export async function inviteStaffAction(_previous: FormState, form: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const input = { name: text(form, "name"), email: text(form, "email") };
+  const fieldProblems = checkNewStaffInvitation(input) as Record<string, string>;
+  if (Object.keys(fieldProblems).length > 0) return { problem: "Check the details below.", fieldProblems, values: input };
+  const outcome = await staffPageAction(input, () => inviteStaffMember(staffServices(), staff, input));
+  if (outcome.problem) return outcome;
+  redirect("/staff?done=invited");
+}
+
+export async function resendStaffInvitationAction(invitationId: string): Promise<FormState> {
+  const staff = await requireStaff();
+  const outcome = await staffPageAction({}, () => resendStaffInvitation(staffServices(), staff, invitationId));
+  if (outcome.problem) return outcome;
+  redirect("/staff?done=resent");
+}
+
+export async function withdrawStaffInvitationAction(invitationId: string): Promise<FormState> {
+  const staff = await requireStaff();
+  const outcome = await staffPageAction({}, () => withdrawStaffInvitation(staffServices(), staff, invitationId));
+  if (outcome.problem) return outcome;
+  redirect("/staff?done=withdrawn");
+}
+
+export async function removeStaffAction(memberId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  if (form.get("confirm") !== "yes") return { problem: "Tick the box to confirm the removal." };
+  const staff = await requireStaff();
+  const outcome = await staffPageAction({}, () => removeStaffMember(staffServices(), staff, memberId));
+  if (outcome.problem) return outcome;
+  redirect("/staff?done=removed");
+}
+
+/** Sets a password from a staff invitation's link; the authenticator follows at first sign-in. */
+export async function acceptStaffInvitationAction(token: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const outcome = await acceptStaffInvitation(staffServices(), await currentRequest(), {
+    token,
+    password: text(form, "password"),
+  });
+  if (outcome.kind === "accepted") redirect("/sign-in?invited=1");
+  return { problem: outcome.message };
 }
 
 // ---------------------------------------------------------------------------

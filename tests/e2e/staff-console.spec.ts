@@ -6,6 +6,7 @@ import { createAssociationWithManager } from "@/server/staff-console/association
 import { createStaffConsoleDatabase } from "@/server/staff-console/database";
 import { addStaffLogin } from "@/server/staff-console/logins";
 import { createStaffServices } from "@/server/staff-console/services";
+import { inviteStaffMember } from "@/server/staff-console/staff-invitations";
 import { PASSWORD, uniqueEmail, uniqueSubdomain } from "../integration/support";
 import { totpCode } from "../support/totp";
 import { address } from "./addresses";
@@ -108,6 +109,59 @@ test("staff sign in, enrol, and set up an Association by inviting its first Mana
   await pasteInto(page, "Authentication code", totpCode(setupKey, new Date(), 1));
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Associations" })).toBeVisible();
+});
+
+test("an invited colleague sets a password and an authenticator, then invites and removes staff (D-247)", async ({
+  page,
+}) => {
+  const mailer = new MemoryTransport();
+  const services = createStaffServices({ database: staffDatabase, clock: systemClock, mailer });
+  const suffix = Math.random().toString(36).slice(2, 8);
+  const inviterName = `Sam Inviter ${suffix}`;
+  const inviterId = await addStaffLogin({ name: inviterName, email: staffEmail(), password: PASSWORD });
+  const email = staffEmail();
+  const name = `Quinn Staff ${suffix}`;
+  await inviteStaffMember(services, { id: inviterId, name: inviterName, email: "", twoFactorEnabled: true }, { name, email });
+  const link = mailer.linksTo(email).find((url) => url.includes("/invitation/"))!;
+
+  // The link opens on the Staff Console's own address: a password, then the authenticator at first sign-in.
+  await page.goto(link);
+  await expect(page.getByRole("heading", { level: 1, name: "Join the Staff Console" })).toBeVisible();
+  await expect(page.getByText(email)).toBeVisible();
+  await expectAxeClean(page);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Set my password" }).click();
+  await expect(page.getByRole("status")).toContainText("Your password is set.");
+  await firstStaffSignIn(page, email);
+
+  // The link works once.
+  await page.goto(link);
+  await expect(page.getByRole("heading", { level: 1, name: "This invitation has been accepted" })).toBeVisible();
+
+  // Inviting from the Staff page lists the invitation until it is withdrawn.
+  await page.goto(address("staff", "/staff"));
+  await expect(page.getByRole("heading", { level: 1, name: "Staff" })).toBeVisible();
+  const invitee = staffEmail();
+  await page.getByLabel("Name", { exact: true }).fill(`Robin New ${suffix}`);
+  await page.getByLabel("Mercurius e-mail address").fill(invitee);
+  await page.getByRole("button", { name: "Send the invitation" }).click();
+  await expect(page.getByRole("status")).toContainText("Invitation sent.");
+  await expect(page.getByRole("listitem").filter({ hasText: invitee })).toBeVisible();
+  await expectAxeClean(page);
+  await page.getByRole("button", { name: `Withdraw the invitation to ${invitee}` }).click();
+  await expect(page.getByRole("status")).toContainText("Invitation withdrawn.");
+  await expect(page.getByRole("listitem").filter({ hasText: invitee })).toHaveCount(0);
+
+  // Removing the inviter, after confirming, lists them as removed by whoever removed them.
+  await page.getByLabel(`Remove ${inviterName} from the Staff Console`).check();
+  await page.getByRole("button", { name: `Remove ${inviterName}`, exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Removed.");
+  await expect(page.getByRole("region", { name: "Removed staff" }).getByRole("listitem").filter({ hasText: inviterName })).toContainText(
+    `by ${name}`,
+  );
+  // Nobody removes themselves.
+  await expect(page.getByRole("button", { name: `Remove ${name}`, exact: true })).toHaveCount(0);
+  await expectAxeClean(page);
 });
 
 test("a staff member who forgot their password asks for a link, and hears the same whatever the address", async ({
