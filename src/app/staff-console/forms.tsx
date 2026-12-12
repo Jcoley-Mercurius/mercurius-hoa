@@ -300,8 +300,12 @@ export function ReleaseDomainForm({
     <form action={action} noValidate>
       <FormProblem message={state.problem} />
       <CheckboxField
-        label={otherForm ? `Stop serving the website at ${domain} and ${otherForm}` : `Stop serving the website at ${domain}`}
-        hint="The Mercurius address serves it again. The Association should point its DNS somewhere else."
+        label={
+          otherForm
+            ? `Stop serving the Public Site and Owner Area at ${domain} and ${otherForm}`
+            : `Stop serving the Public Site and Owner Area at ${domain}`
+        }
+        hint="The Mercurius address serves them again. The Association should point its DNS somewhere else."
         name="confirm"
         value="yes"
       />
@@ -335,7 +339,7 @@ export function RecordDepartureForm({ associationId }: { associationId: string }
         problem={problems.writtenInstruction}
       />
       <CheckboxField
-        label="Take the website offline, release its own domain and make its records read-only"
+        label="Take the Public Site and Owner Area offline, release its own domain and make its records read-only"
         hint="Nothing is deleted. Its Managers can still read and export the records. This can't be undone."
         name="confirm"
         value="yes"

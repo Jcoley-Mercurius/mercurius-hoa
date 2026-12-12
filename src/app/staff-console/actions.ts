@@ -304,7 +304,7 @@ export async function checkDomainAction(associationId: string): Promise<FormStat
 
 export async function releaseDomainAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
   if (form.get("confirm") !== "yes") {
-    return { problem: "Tick the box to confirm the domain should stop serving the website." };
+    return { problem: "Tick the box to confirm the domain should stop serving the Public Site and Owner Area." };
   }
   return addressAction(associationId, {}, async (staff) => {
     await releaseOwnDomain(staffServices(), staff, associationId);
