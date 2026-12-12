@@ -4,6 +4,7 @@ import Link from "next/link";
 import { formatInstant } from "@/lib/format";
 import { meetingName, meetingWhen } from "@/lib/meetings";
 import { getAssociationRecord } from "@/server/associations/queries";
+import { postedOnPreviousWebsiteInTime } from "@/server/notices/deadline";
 import { listNotices } from "@/server/notices/queries";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../session";
@@ -65,7 +66,11 @@ export default async function NoticesPage({ params }: Props) {
                           <span className="block">Corrected {formatInstant(notice.published.publishedAt, timeZone)}</span>
                         )}
                         {notice.published.late && <span className="block font-semibold">Published late</span>}
-                        {notice.published.late && notice.firstPostedOnPreviousWebsite && (
+                        {notice.published.late &&
+                          postedOnPreviousWebsiteInTime(
+                            notice.firstPostedOnPreviousWebsite,
+                            notice.published.websiteDeadline,
+                          ) && (
                           <span className="block">Noticed earlier on the previous website</span>
                         )}
                         {notice.withdrawal && (

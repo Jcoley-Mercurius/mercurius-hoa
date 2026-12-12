@@ -9,7 +9,7 @@ import { listBidRequests } from "@/server/bid-requests/queries";
 import { listBoardPacketVersions, type BoardPacketVersionView } from "@/server/board-packets/queries";
 import { shareLinkExpiryLabel } from "@/server/board-packets/share-link";
 import { localDate, localInstant } from "@/server/clock/calendar";
-import type { FourteenDayRule } from "@/server/notices/deadline";
+import { postedOnPreviousWebsiteInTime, type FourteenDayRule } from "@/server/notices/deadline";
 import type { NoticeDuty } from "@/server/notices/duties";
 import {
   getDutyChecklist,
@@ -222,24 +222,27 @@ export default async function NoticePage({ params }: Props) {
         {versions
           .filter((version) => version.late && version.websiteDeadline)
           .map((version) =>
-            firstPosted ? (
+            postedOnPreviousWebsiteInTime(firstPosted, version.websiteDeadline) ? (
               <p key={version.version} className="mt-4 max-w-prose rounded-md border-2 border-border p-4">
                 <strong>Noticed earlier on the previous website.</strong>{" "}
                 {version.version === 1 ? "It was published here" : `Version ${version.version} was published here`}{" "}
                 {at(version.publishedAt)}, after the calculated deadline of {at(version.websiteDeadline!)}, and was first
-                posted on the previous website {at(firstPosted)}. The Notices Page shows only the publish time here.
+                posted on the previous website {at(firstPosted!)}. The Notices Page shows only the publish time here.
               </p>
             ) : (
               <p key={version.version} className="mt-4 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
                 <strong>{version.version === 1 ? "Published late." : `Version ${version.version} published late.`}</strong>{" "}
                 The calculated deadline was {at(version.websiteDeadline!)}, and it was published {at(version.publishedAt)},
-                after the late warning was acknowledged. This warning stays here and never appears on the Notices Page.
+                after the late warning was acknowledged.
+                {firstPosted && ` It was first posted on the previous website ${at(firstPosted)}, also after the deadline.`}{" "}
+                This warning stays here and never appears on the Notices Page.
               </p>
             ),
           )}
         {(!published || correcting) && lateWarning && (
           <p className="mt-4 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
             <strong>{published ? "Publishing the correction now would be late." : "Publishing now would be late."}</strong>{" "}
+            {firstPosted && `First posted on the previous website ${at(firstPosted)}, also after the deadline. `}
             You can still publish it; you&apos;ll be asked to acknowledge the warning.
           </p>
         )}
