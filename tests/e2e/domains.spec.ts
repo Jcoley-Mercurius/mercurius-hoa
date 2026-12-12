@@ -162,10 +162,10 @@ test("staff rename the subdomain, connect an own domain, and record that the Ass
   const leaving = page.getByRole("region", { name: "Leaving Mercurius HOA" });
   await leaving.getByLabel("Authorising director").fill("Dana Director");
   await leaving.getByLabel("Written instruction").fill("Letter of 1 December 2026, e-mailed to support");
-  await page.getByLabel("Take the website offline, release its own domain and make its records read-only").check();
+  await page.getByLabel("Take the Public Site and Owner Area offline, release its own domain and make its records read-only").check();
   await page.getByRole("button", { name: "Record that the Association has left" }).click();
   await expect(status).toHaveText(
-    "Recorded. The website is offline, its own domain is released and its records are read-only.",
+    "Recorded. The Public Site and Owner Area are offline, its own domain is released and its records are read-only.",
   );
   await expect(page.getByText("on Dana Director's written instruction: Letter of 1 December 2026")).toBeVisible();
   await expect(page.getByRole("button", { name: "Change the subdomain" })).toHaveCount(0);
@@ -198,6 +198,6 @@ test("staff rename the subdomain, connect an own domain, and record that the Ass
   await expect(entries.nth(5)).toContainText(
     `Connected the Association's own domain, ${domain}, waiting for its DNS records, with ${www} redirecting to it`,
   );
-  await expect(entries.nth(6)).toContainText(`Changed the website's Mercurius subdomain from ${subdomain} to ${renamed}`);
+  await expect(entries.nth(6)).toContainText(`Changed the Association's Mercurius subdomain from ${subdomain} to ${renamed}`);
   await expectAxeClean(managerPage);
 });

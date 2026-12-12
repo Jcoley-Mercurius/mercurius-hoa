@@ -19,7 +19,7 @@ export default async function NewDemo() {
     <PageFrame title="Set up a demo Association" staff={staff}>
       <p className="mb-8 max-w-prose">
         A fresh copy of the Heron Reach demonstration, at its own address, with the same fictional Manager, owners and
-        Vendors as every demo. Its website is live at once, marked as a demonstration and hidden from search engines.
+        Vendors as every demo. Its Public Site and Owner Area are live at once, marked as a demonstration and hidden from search engines.
         The presenter is invited as its Manager and can reset it whenever they like.
       </p>
       <SetUpDemoForm />

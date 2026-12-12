@@ -16,7 +16,7 @@ type Detail = Record<string, unknown>;
 function describeCheck(detail: Detail): string {
   // Checks logged before D-239 carry no change, and a passing one always read as the first.
   if (detail.change === "unconfigured") {
-    return `Checked ${String(detail.domain)}: it has stopped working, so the Mercurius address no longer redirects to it and serves the website again`;
+    return `Checked ${String(detail.domain)}: it has stopped working, so the Mercurius address no longer redirects to it and serves the Public Site and Owner Area again`;
   }
   if (detail.configured && (detail.change === "configured" || !("change" in detail))) {
     return `Checked ${String(detail.domain)}: it works, and the Mercurius address now redirects to it`;
@@ -46,7 +46,7 @@ function describe(entry: AuditEntry): string {
     case "demo.add_fictional_manager":
       return `Added ${String(detail.name)} as the demonstration's fictional Manager`;
     case "association.change_subdomain":
-      return `Changed the website's Mercurius subdomain from ${String(detail.from)} to ${String(detail.to)}; the old address redirects`;
+      return `Changed the Association's Mercurius subdomain from ${String(detail.from)} to ${String(detail.to)}; the old address redirects`;
     case "domain.connect": {
       const connected = detail.configured
         ? `Connected the Association's own domain, ${String(detail.domain)}`
@@ -84,7 +84,7 @@ function describe(entry: AuditEntry): string {
     case "manager.reset_second_factor":
       return `Reset ${String(detail.name)}'s second factor after a phone check with the Management Firm: ${String(detail.phoneCheck)}`;
     case "association.leave":
-      return `Recorded that the Association has left Mercurius HOA, on ${String(detail.authorisingDirector)}'s written instruction: the website is offline${released(detail)} and the records are read-only`;
+      return `Recorded that the Association has left Mercurius HOA, on ${String(detail.authorisingDirector)}'s written instruction: the Public Site and Owner Area are offline${released(detail)} and the records are read-only`;
     case "association.reset_demo":
       return "Reset the demo: this fresh copy of the seed took over its address and its Managers";
     case "referral_request.view":

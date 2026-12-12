@@ -77,8 +77,8 @@ export default async function AssociationLayout({ params, children }: Props) {
       {departure && (
         <p role="status" className="mx-auto mt-6 max-w-5xl rounded-md border-2 border-foreground px-6 py-4">
           <strong>This Association left Mercurius HOA on {formatInstant(departure.leftAt, departure.timeZone)}.</strong>{" "}
-          Its website is offline and its records are kept read-only: you can read and export them, but nothing can be
-          changed.
+          Its Public Site and Owner Area are offline and its records are kept read-only: you can read and export them,
+          but nothing can be changed.
         </p>
       )}
       {children}

@@ -49,12 +49,12 @@ const DONE: Record<AddressDone, string> = {
     "The domain has stopped working: the check found its DNS records no longer set. The Mercurius address no longer redirects to it, and serves the Public Site and Owner Area again until a check finds the records below.",
   "not-configured":
     "The DNS records aren't set yet. Check again once the Association has set them; a DNS change can take a few hours to show.",
-  released: "The domain is released. The Mercurius address serves the website again.",
-  left: "Recorded. The website is offline, its own domain is released and its records are read-only.",
+  released: "The domain is released. The Mercurius address serves the Public Site and Owner Area again.",
+  left: "Recorded. The Public Site and Owner Area are offline, its own domain is released and its records are read-only.",
   reset:
     "The demo is reset. This is the fresh copy, at the same address and with the same Managers; the old copy is archived.",
   "left-domain-on-hosting":
-    "Recorded. The website is offline and its records are read-only. Vercel couldn't remove its own domain just now: it serves nothing, but remove it from the Vercel project by hand, with its www. or bare form if that was added.",
+    "Recorded. The Public Site and Owner Area are offline and its records are read-only. Vercel couldn't remove its own domain just now: it serves nothing, but remove it from the Vercel project by hand, with its www. or bare form if that was added.",
 };
 
 /** What the page adds after an address action about the own domain's other form (D-240). */
@@ -102,7 +102,7 @@ function DnsRecordsTable({ caption, records }: { caption: string; records: DnsRe
 function ownDomainStatus(ownDomain: SetupOwnDomain): string {
   if (ownDomain.configured) return "working; the Mercurius address redirects to it";
   if (ownDomain.stoppedWorkingAt) {
-    return `stopped working on ${formatInstant(ownDomain.stoppedWorkingAt, STAFF_TIME_ZONE)}; the Mercurius address serves the website again`;
+    return `stopped working on ${formatInstant(ownDomain.stoppedWorkingAt, STAFF_TIME_ZONE)}; the Mercurius address serves the Public Site and Owner Area again`;
   }
   return "waiting for its DNS records";
 }
@@ -331,10 +331,10 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
               <>
                 <p className="mb-4 max-w-prose">
                   {ownDomain.configured
-                    ? `${ownDomain.domain} serves the website, and the Mercurius address redirects to it. Check the DNS records at any time to confirm it still works.`
+                    ? `${ownDomain.domain} serves the Public Site and Owner Area, and the Mercurius address redirects to it. Check the DNS records at any time to confirm it still works.`
                     : ownDomain.stoppedWorkingAt
                       ? `${ownDomain.domain} stopped working: a check on ${formatInstant(ownDomain.stoppedWorkingAt, STAFF_TIME_ZONE)} found its DNS records no longer set. Until a check finds these records again, the Mercurius address serves the Public Site and Owner Area instead of redirecting to it.`
-                      : `${ownDomain.domain} serves the website once these records are set. The Mercurius address redirects to it once a check finds them.`}
+                      : `${ownDomain.domain} serves the Public Site and Owner Area once these records are set. The Mercurius address redirects to it once a check finds them.`}
                 </p>
                 <DnsRecordsTable
                   caption={`DNS records for ${ownDomain.domain}, connected ${formatInstant(ownDomain.connectedAt, STAFF_TIME_ZONE)}`}
@@ -432,14 +432,14 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
           {departure ? (
             <p className="max-w-prose">
               Left on {formatInstant(departure.leftAt, STAFF_TIME_ZONE)}, on {departure.authorisingDirector}&apos;s
-              written instruction: {departure.writtenInstruction}. Its website is offline, its own domain is released and
-              its records are read-only.
+              written instruction: {departure.writtenInstruction}. Its Public Site and Owner Area are offline, its own
+              domain is released and its records are read-only.
             </p>
           ) : (
             <>
               <p className="mb-6 max-w-prose">
-                Only on a director&apos;s written instruction. The website goes offline, its own domain is released and
-                its records become read-only. Nothing is deleted.
+                Only on a director&apos;s written instruction. Its Public Site and Owner Area go offline, its own domain is
+                released and its records become read-only. Nothing is deleted.
               </p>
               <RecordDepartureForm associationId={association.id} />
             </>
