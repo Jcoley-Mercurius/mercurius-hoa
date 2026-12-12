@@ -243,21 +243,33 @@ export type AddressDone =
   | "left-domain-on-hosting"
   | "reset";
 
+/**
+ * What the page adds about the own domain's other form, keyed by the
+ * ?otherForm= it redirects with (D-240): connecting couldn't add it, or a check
+ * found it working or not.
+ */
+export type OtherFormNote = "refused" | "working" | "not-working";
+
 async function addressAction(
   associationId: string,
   values: Record<string, string>,
-  work: (staff: Awaited<ReturnType<typeof requireStaff>>) => Promise<AddressDone>,
+  work: (
+    staff: Awaited<ReturnType<typeof requireStaff>>,
+  ) => Promise<AddressDone | { done: AddressDone; otherForm: OtherFormNote | null }>,
 ): Promise<FormState> {
   const staff = await requireStaff();
   let done: AddressDone;
+  let otherForm: OtherFormNote | null = null;
   try {
-    done = await work(staff);
+    const outcome = await work(staff);
+    if (typeof outcome === "string") done = outcome;
+    else ({ done, otherForm } = outcome);
   } catch (error) {
     if (error instanceof CommandRefused) return { problem: error.message, values };
     throw error;
   }
   revalidatePath("/");
-  redirect(`/associations/${associationId}?done=${done}`);
+  redirect(`/associations/${associationId}?done=${done}${otherForm ? `&otherForm=${otherForm}` : ""}`);
 }
 
 export async function changeSubdomainAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
@@ -275,17 +287,18 @@ export async function connectDomainAction(associationId: string, _previous: Form
   const problem = newOwnDomainProblem(domain);
   if (problem) return { problem: "Check the domain.", fieldProblems: { domain: problem }, values: { domain } };
   return addressAction(associationId, { domain }, async (staff) => {
-    const { configured } = await connectOwnDomain(staffServices(), staff, associationId, domain);
-    return configured ? "configured" : "connected";
+    const { configured, otherForm } = await connectOwnDomain(staffServices(), staff, associationId, domain);
+    return { done: configured ? "configured" : "connected", otherForm: otherForm?.refusal ? "refused" : null };
   });
 }
 
 export async function checkDomainAction(associationId: string): Promise<FormState> {
   return addressAction(associationId, {}, async (staff) => {
-    const { configured, change } = await checkOwnDomain(staffServices(), staff, associationId);
-    if (change === "configured") return "configured";
-    if (change === "unconfigured") return "stopped-working";
-    return configured ? "still-configured" : "not-configured";
+    const { configured, change, otherForm } = await checkOwnDomain(staffServices(), staff, associationId);
+    const note: OtherFormNote | null = otherForm ? (otherForm.configured ? "working" : "not-working") : null;
+    if (change === "configured") return { done: "configured", otherForm: note };
+    if (change === "unconfigured") return { done: "stopped-working", otherForm: note };
+    return { done: configured ? "still-configured" : "not-configured", otherForm: note };
   });
 }
 
