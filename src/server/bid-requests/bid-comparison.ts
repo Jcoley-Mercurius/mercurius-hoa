@@ -270,10 +270,18 @@ function summaryCell(
       );
     }
     case "original":
-      return { lines: [`Version ${bid.version} as received (PDF)`], flags: [], fileId: bid.fileId };
+      return { lines: [`${asReceived(bid.version)} (PDF)`], flags: [], fileId: bid.fileId };
     case "managerNote":
       return note ? { lines: [note.text], flags: [], writtenBy: note.writtenBy } : cell(["No note"]);
   }
+}
+
+/**
+ * The start of the original Bid cell: "Version 2 as received". The Workspace
+ * links it to the file; the Board Packet says where the Bid is in its appendix (D-245).
+ */
+export function asReceived(version: number): string {
+  return `Version ${version} as received`;
 }
 
 /** One printed page of a Bid Comparison: some of its Vendors, with every row cut to just their cells. */

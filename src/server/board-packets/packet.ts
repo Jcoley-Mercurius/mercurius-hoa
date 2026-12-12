@@ -4,6 +4,7 @@ import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { formatDollars } from "@/lib/money";
 import { meetingName, meetingWhen } from "@/lib/meetings";
 import {
+  asReceived,
   bidComparison,
   byName,
   comparisonPages,
@@ -35,7 +36,8 @@ import type { NoticeContent } from "@/server/notices/content";
  *
  * 5. The appendix (D-054, D-161): a divider page listing the latest version of
  *    each Bid in the comparisons, as supplied by the Vendors. Their files
- *    follow it in the PDF, one bookmark each.
+ *    follow it in the PDF, one bookmark each. Each comparison's original-Bid
+ *    cell names the Bid's entry there, in words, never a link (D-245).
  *
  * Every page is footed "Contains Official Records: for directors, not for
  * posting" (L-21): the packet is for directors only and is never Published.
@@ -155,6 +157,8 @@ export interface PacketDocument {
 /** The latest version of one Bid, in the appendix (D-054). */
 export interface PacketBid {
   number: number;
+  /** The Candidate whose Bid it is, in its section's comparison. */
+  candidateId: string;
   /** Its bookmark, over its file's first page. */
   bookmark: string;
   vendor: string;
@@ -166,6 +170,8 @@ export interface PacketBid {
   /** "Follows this page", or why it isn't in the file. */
   where: string;
   included: boolean;
+  /** What its section's comparison says in its original-Bid cell: its version and this entry (D-245). */
+  originalCell: string;
 }
 
 export interface PacketBidRequest {
@@ -207,12 +213,17 @@ export function boardPacket(input: BoardPacketInput): BoardPacket {
   }));
 
   // One section per Bid Request, at its first Agenda Item; a later item that lists it again points there.
+  // Its Bids are numbered in the appendix as it is laid out, and its comparison names those numbers.
   const sections = new Map<string, PacketBidRequest>();
+  const appendix: PacketBid[] = [];
   for (const item of content.agenda) {
     if (!item.bidRequestId || sections.has(item.bidRequestId)) continue;
     const request = input.bidRequests.get(item.bidRequestId);
     if (!request) throw new Error(`Bid Request ${item.bidRequestId} on the agenda wasn't given.`);
-    sections.set(item.bidRequestId, bidRequestSection(request, sections.size + 1, item, input.today));
+    const number = sections.size + 1;
+    const bids = appendixBids(request, number, appendix.length, input.bidFilesLeftOut);
+    appendix.push(...bids);
+    sections.set(item.bidRequestId, bidRequestSection(request, number, item, input.today, bids));
   }
   const bidRequests = [...sections.values()];
 
@@ -257,41 +268,65 @@ export function boardPacket(input: BoardPacketInput): BoardPacket {
     agenda,
     documents,
     bidRequests,
-    appendix: appendix(sections, input),
+    appendix,
   };
 }
 
 /**
- * The latest version of each Bid in each section's comparison, numbered across
- * the packet: Not considered Candidates are out of the comparison, so out of
+ * The appendix entries for one section: the latest version of each Bid in its
+ * comparison, alphabetical, numbered on from the `before` Bids of the sections
+ * ahead of it. Not considered Candidates are out of the comparison, so out of
  * the appendix too (D-110).
  */
-function appendix(
-  sections: ReadonlyMap<string, PacketBidRequest>,
-  { bidRequests, bidFilesLeftOut }: Pick<BoardPacketInput, "bidRequests" | "bidFilesLeftOut">,
+function appendixBids(
+  request: PacketBidRequestInput,
+  section: number,
+  before: number,
+  bidFilesLeftOut: ReadonlySet<string>,
 ): PacketBid[] {
-  const bids: PacketBid[] = [];
-  for (const [bidRequestId, section] of sections) {
-    const considered = bidRequests.get(bidRequestId)!.candidates.filter((candidate) => candidate.notConsidered === null);
-    for (const candidate of considered.sort(byName)) {
-      if (!candidate.bid) continue;
-      const { latest, versionCount } = candidate.bid;
-      const number = bids.length + 1;
+  const considered = request.candidates.filter((candidate) => candidate.notConsidered === null).sort(byName);
+  return considered
+    .flatMap((candidate) => (candidate.bid ? [{ candidate, ...candidate.bid }] : []))
+    .map(({ candidate, latest, versionCount }, index) => {
+      const number = before + index + 1;
       const included = !bidFilesLeftOut.has(latest.fileId);
-      bids.push({
+      return {
         number,
-        bookmark: `Bid ${number}: ${candidate.businessName} (Section ${section.number})`,
+        candidateId: candidate.id,
+        bookmark: `Bid ${number}: ${candidate.businessName} (Section ${section})`,
         vendor: candidate.businessName,
-        section: `Section ${section.number}: ${section.heading}`,
+        section: `Section ${section}: ${request.title}`,
         version: versionCount > 1 ? `${latest.version} of ${versionCount}` : String(latest.version),
         received: formatCalendarDate(latest.receivedOn),
         fileId: latest.fileId,
         where: included ? "Follows this page" : LEFT_OUT,
         included,
-      });
-    }
-  }
-  return bids;
+        originalCell: included
+          ? `${asReceived(latest.version)} (PDF): Bid ${number} in the appendix`
+          : `${asReceived(latest.version)}: Bid ${number} in the appendix list. ${LEFT_OUT}`,
+      };
+    });
+}
+
+/**
+ * A printed comparison page whose original-Bid cells name each Bid's appendix
+ * entry in words (D-245). Text, not a link: the appendix is merged in after the
+ * packet is tagged and checked (D-161).
+ */
+function pointToAppendix(page: ComparisonPage, bids: readonly PacketBid[]): ComparisonPage {
+  const entry = (candidateId: string) => {
+    const bid = bids.find((candidate) => candidate.candidateId === candidateId);
+    if (!bid) throw new Error(`Candidate ${candidateId}'s Bid isn't in the appendix.`);
+    return bid;
+  };
+  return {
+    ...page,
+    summaryRows: page.summaryRows.map((row) =>
+      row.key === "original"
+        ? { ...row, cells: row.cells.map((cell, index) => ({ ...cell, lines: [entry(page.vendors[index]!.candidateId).originalCell] })) }
+        : row,
+    ),
+  };
 }
 
 function itemTitle(content: NoticeContent, agendaItemId: string): string {
@@ -355,6 +390,8 @@ function bidRequestSection(
   number: number,
   item: { id: string; title: string },
   today: string,
+  /** This section's Bids in the appendix. */
+  bids: readonly PacketBid[],
 ): PacketBidRequest {
   const comparison = bidComparison({
     state: request.state,
@@ -400,7 +437,7 @@ function bidRequestSection(
     })),
     referralDisclosure: referralDisclosure(request.referredCandidates),
     statement: comparison.statement,
-    comparisonPages: comparisonPages(comparison),
+    comparisonPages: comparisonPages(comparison).map((page) => pointToAppendix(page, bids)),
     noBidsYet: comparison.vendors.length === 0 ? "No Bids have been recorded yet." : null,
     overallNote: comparison.overallNote,
   };
