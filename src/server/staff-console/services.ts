@@ -4,10 +4,12 @@ import { createFileStore, type FileStore } from "@/server/files/file-store";
 import type { MailTransport } from "@/server/mail/transport";
 import { isMercuriusAddress } from "@/server/people/addresses";
 import {
+  requestPasswordResetLink,
   signedInPerson,
   signInWithPassword,
   type LoginServices,
   type Request,
+  type ResetRequestResult,
   type SignedInPerson,
   type SignInResult,
 } from "@/server/people/sign-in";
@@ -50,7 +52,7 @@ export function createStaffServices({
     mailer,
     hosting,
     files,
-    auth: createStaffAuth({ connectionString }),
+    auth: createStaffAuth({ database, clock, mailer, connectionString }),
     // Staff attempts are kept in staff.attempt, through the Staff Console's own role.
     throttle: createThrottle({
       database: { outsideAssociation: (work) => database.transaction(work) },
@@ -74,6 +76,20 @@ export function signInStaff(
   input: { email: string; password: string },
 ): Promise<SignInResult> {
   return signInWithPassword(services, request, input, async (email) => !isMercuriusAddress(email));
+}
+
+/**
+ * Asks for a password-reset link for a staff login (D-246). An address outside
+ * the Mercurius domains is sent nothing, and the instance sends nothing to an
+ * unknown address or a fictional actor; the answer is the same for all of them.
+ * Every request counts against staff.attempt, as staff sign-ins do.
+ */
+export function requestStaffPasswordReset(
+  services: StaffServices,
+  request: Request,
+  input: { email: string },
+): Promise<ResetRequestResult> {
+  return requestPasswordResetLink(services, request, input, async (email) => !isMercuriusAddress(email));
 }
 
 /** The staff member signed in on this request, if any. */

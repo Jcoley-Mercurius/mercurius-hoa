@@ -306,12 +306,28 @@ export async function signOut(services: Pick<LoginServices, "auth">, headers: He
 // Password reset
 // ---------------------------------------------------------------------------
 
+export type ResetRequestResult = { kind: "requested" } | Refusal;
+
 /** Always answers the same way, whether or not the address has a login. */
 export async function requestPasswordReset(
   services: PeopleServices,
   request: Request,
   input: { email: string },
-): Promise<{ kind: "requested" } | Refusal> {
+): Promise<ResetRequestResult> {
+  return requestPasswordResetLink(services, request, input, (email) => signInDisabled(services.database, email));
+}
+
+/**
+ * Asks either login instance to e-mail a reset link. `refused` names addresses
+ * that are sent nothing; the answer is the same for them, for an unknown
+ * address, and for a login's own.
+ */
+export async function requestPasswordResetLink(
+  services: LoginServices,
+  request: Request,
+  input: { email: string },
+  refused: (email: string) => Promise<boolean>,
+): Promise<ResetRequestResult> {
   const email = normaliseEmail(input.email);
   if (!email) return { kind: "refused", message: "Enter your e-mail address." };
   // Every request counts, so nobody can fill an inbox with reset e-mails.
@@ -320,14 +336,15 @@ export async function requestPasswordReset(
     return { kind: "slowed", seconds, message: `Too many requests from here. Try again in ${describeWait(seconds)}.` };
   }
   await services.throttle.record("password_reset_request", request.source, "failed");
-  if (!(await signInDisabled(services.database, email))) {
+  if (!(await refused(email))) {
     await services.auth.api.requestPasswordReset({ body: { email }, headers: request.headers });
   }
   return { kind: "requested" };
 }
 
+/** Sets a new password from a reset link, on the instance that sent it. */
 export async function resetPassword(
-  services: PeopleServices,
+  services: LoginServices,
   request: Request,
   input: { token: string; newPassword: string },
 ): Promise<{ kind: "reset" } | Refusal> {

@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 
+import pg from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { listMercuriusActivity } from "@/server/associations/queries";
 import { FakeClock } from "@/server/clock/clock";
 import { CommandRefused } from "@/server/commands/command";
 import { createDatabase } from "@/server/db/database";
+import { databaseUrl, staffOrigin } from "@/server/env";
 import { listEmailCopies, ONE_TIME_LINK_PLACEHOLDER } from "@/server/mail/outbox";
 import { MemoryTransport } from "@/server/mail/transport";
 import { acceptAsNewLogin, withCookies } from "@/server/people/accept";
@@ -13,11 +15,14 @@ import { inviteManager, managedAssociations } from "@/server/people/invitations"
 import {
   beginEnrolment,
   completeEnrolment,
+  requestPasswordReset,
+  resetPassword,
   signedInPerson,
   signIn,
   verifySecondFactor,
   type Request,
 } from "@/server/people/sign-in";
+import { FREE_FAILURES } from "@/server/people/throttle";
 import {
   createAssociationWithManager,
   getAssociationSetup,
@@ -25,10 +30,25 @@ import {
 } from "@/server/staff-console/associations";
 import { createStaffConsoleDatabase } from "@/server/staff-console/database";
 import { addStaffLogin, staffLoginProblem } from "@/server/staff-console/logins";
-import { createStaffServices, signedInStaff, signInStaff, type StaffServices } from "@/server/staff-console/services";
+import {
+  createStaffServices,
+  requestStaffPasswordReset,
+  signedInStaff,
+  signInStaff,
+  type StaffServices,
+} from "@/server/staff-console/services";
 import { listStaffMembers, resetStaffSecondFactor } from "@/server/staff-console/staff-members";
 import { setupKeyFromUri, totpCode } from "../support/totp";
-import { createTestAssociation, invitationToken, PASSWORD, STAFF, testServices, uniqueEmail, uniqueSubdomain } from "./support";
+import {
+  createTestAssociation,
+  invitationToken,
+  invitedManager,
+  PASSWORD,
+  STAFF,
+  testServices,
+  uniqueEmail,
+  uniqueSubdomain,
+} from "./support";
 
 /**
  * Ticket 30: Mercurius Staff sign in to the Staff Console with their own logins
@@ -167,6 +187,130 @@ describe("resetting a staff member's second factor (D-126)", () => {
 
     const again = await signInStaff(services, browser(), { email: riley.email, password: PASSWORD });
     expect(again.kind).toBe("enrol");
+  });
+});
+
+/** Runs one statement as the database owner, for a state no app role can reach. */
+async function asOwner(text: string, values: unknown[]): Promise<void> {
+  const client = new pg.Client({ connectionString: databaseUrl() });
+  await client.connect();
+  try {
+    await client.query(text, values);
+  } finally {
+    await client.end();
+  }
+}
+
+/** The token in the latest reset link e-mailed to an address, and the link itself. */
+function resetLink(mailer: MemoryTransport, email: string): { link: string; token: string } {
+  const link = mailer.linksTo(email).find((url) => url.includes("/reset-password/"));
+  if (!link) throw new Error(`No reset link was e-mailed to ${email}.`);
+  return { link, token: link.slice(link.lastIndexOf("/") + 1) };
+}
+
+describe("a staff member's forgotten password (D-246)", () => {
+  it("is reset by a one-time link to the Staff Console, keeping the copy without it", async () => {
+    const services = staffServices();
+    const { staff, email, setupKey, request: earlier } = await enrolledStaff(services);
+
+    expect(await requestStaffPasswordReset(services, browser(), { email: email.toUpperCase() })).toEqual({
+      kind: "requested",
+    });
+    expect(services.mailer.to(email)).toHaveLength(1);
+    const { link, token } = resetLink(services.mailer, email);
+    expect(new URL(link).origin).toBe(new URL(staffOrigin()).origin);
+
+    const copy = (await listEmailCopies(database, null)).find((m) => m.recipients[0] === email);
+    expect(copy).toMatchObject({ kind: "staff_password_reset", status: "Sent" });
+    expect(copy?.body).toContain(ONE_TIME_LINK_PLACEHOLDER);
+    expect(copy?.body).not.toContain(token);
+
+    const newPassword = "a brand new staff passphrase";
+    expect(await resetPassword(services, browser(), { token, newPassword })).toEqual({ kind: "reset" });
+    // Once only.
+    expect(await resetPassword(services, browser(), { token, newPassword: "yet another passphrase" })).toMatchObject({
+      kind: "refused",
+      message: "This reset link has expired or been used. Ask for a new one.",
+    });
+
+    // The reset ended the session the staff member already had.
+    expect(await signedInStaff(services, earlier.headers)).toBeNull();
+
+    expect((await signInStaff(services, browser(), { email, password: PASSWORD })).kind).toBe("refused");
+    let request = browser();
+    const first = await signInStaff(services, request, { email, password: newPassword });
+    // The authenticator still guards the login.
+    expect(first.kind).toBe("second-factor");
+    request = keep(request, first);
+    expect(await signedInStaff(services, request.headers)).toBeNull();
+    request = keep(request, await verifySecondFactor(services, request, { code: totpCode(setupKey) }));
+    expect(await signedInStaff(services, request.headers)).toMatchObject({ id: staff.id, twoFactorEnabled: true });
+  });
+
+  it("refuses a link after an hour", async () => {
+    const services = staffServices();
+    const { staff, email } = await enrolledStaff(services);
+    await requestStaffPasswordReset(services, browser(), { email });
+    const { token } = resetLink(services.mailer, email);
+
+    await asOwner(
+      `update staff.verification set expires_at = now() - interval '1 second'
+       where value = $1 and identifier like 'reset-password:%'`,
+      [staff.id],
+    );
+    expect(await resetPassword(services, browser(), { token, newPassword: "a brand new staff passphrase" })).toMatchObject({
+      kind: "refused",
+      message: "This reset link has expired or been used. Ask for a new one.",
+    });
+    expect((await signInStaff(services, browser(), { email, password: PASSWORD })).kind).toBe("second-factor");
+  });
+
+  it("sends nothing to an unknown, non-Mercurius or disabled address, answering the same way", async () => {
+    const services = staffServices();
+    const unknown = staffEmail();
+    const outsider = "someone@test.invalid";
+    const disabled = staffEmail();
+    const disabledId = await addStaffLogin({ name: "Removed Staff", email: disabled, password: PASSWORD });
+    await asOwner(`update staff."user" set sign_in_disabled = true where id = $1`, [disabledId]);
+
+    for (const email of [unknown, outsider, disabled]) {
+      expect(await requestStaffPasswordReset(services, browser(), { email })).toEqual({ kind: "requested" });
+      expect(services.mailer.to(email)).toEqual([]);
+    }
+    const copies = await listEmailCopies(database, null);
+    expect(copies.filter((m) => [unknown, outsider, disabled].includes(m.recipients[0]!))).toEqual([]);
+  });
+
+  it("opens only on the instance that sent it: a Manager's link is refused here, and a staff link there", async () => {
+    const services = staffServices();
+    const { email: staffAddress } = await enrolledStaff(services);
+    const people = testServices({ database, clock: new FakeClock(new Date()) });
+    const { associationId } = await createTestAssociation(people.run);
+    const manager = await invitedManager(people, associationId);
+
+    await requestPasswordReset(people, browser(), { email: manager.email });
+    const managerLink = resetLink(people.mailer, manager.email);
+    expect(new URL(managerLink.link).origin).not.toBe(new URL(staffOrigin()).origin);
+    await requestStaffPasswordReset(services, browser(), { email: staffAddress });
+    const staffLink = resetLink(services.mailer, staffAddress);
+
+    const newPassword = "a brand new passphrase";
+    expect((await resetPassword(services, browser(), { token: managerLink.token, newPassword })).kind).toBe("refused");
+    expect((await resetPassword(people, browser(), { token: staffLink.token, newPassword })).kind).toBe("refused");
+
+    // Each still works where it belongs.
+    expect(await resetPassword(people, browser(), { token: managerLink.token, newPassword })).toEqual({ kind: "reset" });
+    expect(await resetPassword(services, browser(), { token: staffLink.token, newPassword })).toEqual({ kind: "reset" });
+  });
+
+  it("slows repeated requests from one place, and not from elsewhere", async () => {
+    const services = staffServices();
+    const from = browser();
+    for (let i = 0; i < FREE_FAILURES; i++) {
+      expect(await requestStaffPasswordReset(services, from, { email: staffEmail() })).toEqual({ kind: "requested" });
+    }
+    expect(await requestStaffPasswordReset(services, from, { email: staffEmail() })).toMatchObject({ kind: "slowed" });
+    expect(await requestStaffPasswordReset(services, browser(), { email: staffEmail() })).toEqual({ kind: "requested" });
   });
 });
 

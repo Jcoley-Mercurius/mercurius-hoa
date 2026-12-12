@@ -286,7 +286,9 @@ test("the Workspace and the Board Packet share-link viewer, as a Manager of Hero
 });
 
 test("the Staff Console", async ({ page }) => {
-  await visit(page, address("staff", "/sign-in/code"));
+  for (const path of ["/sign-in/code", "/forgot-password", `/reset-password/${unknownToken()}`]) {
+    await visit(page, address("staff", path));
+  }
 
   const email = uniqueEmail("e2e-sweep-staff", "mercuriusmarketplace.com");
   await addStaffLogin({ name: "Sweep Staff", email, password: PASSWORD });
