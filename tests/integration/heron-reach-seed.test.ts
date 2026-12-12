@@ -950,7 +950,8 @@ describe("Heron Reach seed", { timeout: 60_000 }, () => {
           name: "Morgan Reyes",
           email: MORGAN_REYES_EMAIL,
           twoFactorEnabled: false,
-          signInDisabled: true,
+          fictional: true,
+          removal: null,
         },
       ]);
       const outcome = await signInStaff(services, { headers: new Headers(), source: `seed-test-${randomUUID()}` }, {
