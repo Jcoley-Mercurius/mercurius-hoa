@@ -1,13 +1,13 @@
 # Mercurius HOA
 
-The language of a Florida Chapter 720 homeowners' association running its statutory website and contracting for common-area work, with vendors sourced in part from Mercurius Marketplace.
+The language of a Florida Chapter 720 homeowners' association or Chapter 718 condominium association running its statutory website and contracting for common-area work, with vendors sourced in part from Mercurius Marketplace.
 
 ## Language
 
 ### People and roles
 
 **Association**:
-A Florida homeowners' association governed by Chapter 720 that operates one community; the customer Mercurius HOA serves.
+A Florida homeowners' association governed by Chapter 720 that operates one community, or a Florida condominium association governed by Chapter 718 that operates one condominium; the customer Mercurius HOA serves. Which chapter governs it is a fact about the **Association**, not a different kind of customer.
 _Avoid_: HOA (in product copy), community, client, account
 
 **Board**:
@@ -23,7 +23,7 @@ The business that employs an **Association**'s **Managers** and holds its manage
 _Avoid_: Management company, CAM firm
 
 **Parcel Owner**:
-A person who owns a parcel in the **Association**'s community.
+A person who owns a **Parcel**. Called a **Unit Owner** in a condominium association.
 _Avoid_: Homeowner, resident, user, member (outside meeting names)
 
 **Mercurius Staff**:
@@ -33,8 +33,8 @@ _Avoid_: Operator, concierge, admin
 ### Parcels and owner access
 
 **Parcel**:
-One lot in the **Association**'s community, with a parcel identification and a property address, owned by one or more **Parcel Owners**.
-_Avoid_: Lot, unit, property, home
+One lot in a homeowners' association's community, or one unit with its share of the common elements in a condominium association, with a parcel identification and a property address, owned by one or more **Parcel Owners**. Called a **Unit** in a condominium association; the statutory unit count of a condominium is its **Parcel** count.
+_Avoid_: Lot, property, home; unit (except as the condominium word for a **Parcel**)
 
 **Roster**:
 The **Association**'s list of **Parcels** and their **Parcel Owners**, with each owner's mailing address and any notice e-mail they consented to; an **Official Record**.
@@ -88,7 +88,11 @@ _Avoid_: Quote, proposal, estimate
 
 **Bid List**:
 The published list of a **Bid Request**'s **Bids** (each **Vendor**, amount and date received), shown in place of the **Bid** documents themselves.
-_Avoid_: Bid summary, bid tab, results
+_Avoid_: Bid tab, results
+
+**Bid Summary**:
+In a condominium association, the published summary of one **Bid** over $500: its **Vendor**, price and terms and which **Scope Lines** it covers, shown in place of the **Bid** document. A **Bid List** lists every **Bid**; a **Bid Summary** describes one.
+_Avoid_: Bid abstract, bid tab, bid recap
 
 **Selection**:
 The **Board**'s choice of a **Vendor** for a **Bid Request**, made at a **Board Meeting**. It need not be the lowest **Bid**.
@@ -109,7 +113,7 @@ A meeting of the **Board** to conduct **Association** business, open to **Parcel
 _Avoid_: Directors' meeting
 
 **Members' Meeting**:
-A meeting of the **Association**'s members, such as the annual meeting; its notice rules differ from a **Board Meeting**'s.
+A meeting of the **Association**'s members, such as the annual meeting; its notice rules differ from a **Board Meeting**'s. Called a **Unit Owners' Meeting** in a condominium association.
 _Avoid_: Owners' meeting, general meeting
 
 **Notice**:
@@ -163,7 +167,7 @@ Where **Mercurius Staff** set up **Associations**, answer **Referral Requests** 
 _Avoid_: Admin, back office, operator console
 
 **Official Record**:
-Anything the **Association** must keep under § 720.303(4)(a).
+Anything the **Association** must keep under § 720.303(4)(a) or, for a condominium association, § 718.111(12)(a).
 _Avoid_: File, document (when the legal status matters)
 
 **Publish**:
