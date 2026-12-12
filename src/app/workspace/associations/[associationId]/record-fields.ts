@@ -9,6 +9,7 @@ export const RECORD_FIELD_LABELS = {
   timeZone: "Time zone",
   fiscalYearStartMonth: "First month of the fiscal year",
   declaredParcelCount: "Declared parcel count",
+  containsTimeshareUnits: "Contains timeshare units",
   firmName: "Management Firm name",
   firmAddress: "Management Firm address",
   firmPhone: "Management Firm telephone",

@@ -10,6 +10,7 @@ import type { Json } from "@/server/db/schema.generated";
 import { FileRefused } from "@/server/files/file-store";
 import { MAX_PHOTO_BYTES, PHOTO_TYPES } from "@/server/files/file-types";
 import { defaultTimeZone, floridaCounty, type FloridaCounty } from "./florida-counties";
+import { isGoverningChapter, type GoverningChapter } from "./governing-chapter";
 import { monthName } from "./fiscal-year";
 import { formatCalendarDate } from "@/lib/format";
 import { localDate } from "@/server/clock/calendar";
@@ -30,6 +31,11 @@ export interface CreateAssociationInput {
   county: string;
   subdomain: string;
   demo: boolean;
+  /**
+   * Which chapter governs it (D-258). The Staff Console always asks; seeds and
+   * tests that leave it out get Chapter 720.
+   */
+  governingChapter?: GoverningChapter;
 }
 
 export const createAssociation = defineCommand<CreateAssociationInput, { associationId: string }>({
@@ -53,16 +59,20 @@ export const createAssociation = defineCommand<CreateAssociationInput, { associa
     if (await subdomainTaken(tx, subdomain)) {
       throw new CommandRefused(this.name, `The subdomain "${subdomain}" is already in use.`);
     }
+    const governingChapter = input.governingChapter ?? "720";
+    if (!isGoverningChapter(governingChapter)) {
+      throw new CommandRefused(this.name, "The governing chapter is Chapter 720 or Chapter 718.");
+    }
 
     const timeZone = defaultTimeZone(county);
     await tx
       .insertInto("association")
-      .values({ id: associationId, createdAt: now, legalName, county, timeZone, subdomain, demo: input.demo })
+      .values({ id: associationId, createdAt: now, legalName, county, timeZone, subdomain, demo: input.demo, governingChapter })
       .execute();
 
     return {
       output: { associationId },
-      audit: { legalName, county, timeZone, subdomain, demo: input.demo },
+      audit: { legalName, county, timeZone, subdomain, demo: input.demo, governingChapter },
     };
   },
 });
@@ -88,6 +98,8 @@ export interface AssociationRecordChanges {
   timeZone?: string;
   fiscalYearStartMonth?: number;
   declaredParcelCount?: number | null;
+  /** Whether the condominium contains timeshare units (D-258). Only a Chapter 718 Association has it. */
+  containsTimeshareUnits?: boolean;
   firmName?: string | null;
   firmAddress?: string | null;
   firmPhone?: string | null;
@@ -127,6 +139,9 @@ export const editAssociationRecord = defineCommand<
     if (!current) throw new CommandRefused(this.name, "There is no such Association.");
 
     const next = normalise(this.name, changes);
+    if (next.containsTimeshareUnits !== undefined && current.governingChapter !== "718") {
+      throw new CommandRefused(this.name, "Only a condominium association records whether it contains timeshare units.");
+    }
     if (next.county !== undefined && changes.timeZone === undefined && next.county !== current.county) {
       next.timeZone = defaultTimeZone(next.county);
     }
@@ -171,6 +186,7 @@ function normalise(command: string, changes: AssociationRecordChanges) {
     timeZone: string;
     fiscalYearStartMonth: number;
     declaredParcelCount: number | null;
+    containsTimeshareUnits: boolean;
     firmName: string | null;
     firmAddress: string | null;
     firmPhone: string | null;
@@ -208,6 +224,7 @@ function normalise(command: string, changes: AssociationRecordChanges) {
         ? null
         : wholeNumber(command, "The declared parcel count", changes.declaredParcelCount, 0);
   }
+  if (changes.containsTimeshareUnits !== undefined) out.containsTimeshareUnits = changes.containsTimeshareUnits;
   for (const field of [
     "displayName",
     "firmName",

@@ -5,6 +5,7 @@ import { sql } from "kysely";
 import { subdomainProblem } from "@/lib/routing/address";
 import type { DnsRecord } from "@/server/domains/hosting";
 import { defaultTimeZone, floridaCounty } from "@/server/associations/florida-counties";
+import { isGoverningChapter, type GoverningChapter } from "@/server/associations/governing-chapter";
 import type { SiteStatus } from "@/server/associations/site-status";
 import { ARCHIVED_DEMO, CommandRefused, READ_ONLY } from "@/server/commands/command";
 import type { Tx } from "@/server/db/database";
@@ -25,8 +26,8 @@ import type { SignedInStaff, StaffServices } from "./services";
 
 /**
  * Setting up Associations from the Staff Console (D-063, D-064). Staff see only
- * an Association's setup facts: its names, county, Managers, address, demo flag
- * and live status, read through the staff_console views. Every change goes
+ * an Association's setup facts: its names, county, governing chapter, Managers,
+ * address, demo flag and live status, read through the staff_console views. Every change goes
  * through a staff_console function that writes its Mercurius activity entry in
  * the same transaction (D-114, D-121).
  */
@@ -41,6 +42,8 @@ export interface AssociationSetup {
   legalName: string;
   displayName: string | null;
   county: string;
+  /** Chosen by staff at setup (D-258). */
+  governingChapter: GoverningChapter;
   subdomain: string;
   demo: boolean;
   siteStatus: SiteStatus;
@@ -154,6 +157,7 @@ function setupQuery(tx: Tx) {
       "legalName",
       "displayName",
       "county",
+      "governingChapter",
       "subdomain",
       "demo",
       "siteStatus",
@@ -188,6 +192,7 @@ function toSetup(row: SetupRow): AssociationSetup {
     legalName: row.legalName!,
     displayName: row.displayName,
     county: row.county!,
+    governingChapter: row.governingChapter as GoverningChapter,
     subdomain: row.subdomain!,
     demo: row.demo!,
     siteStatus: row.siteStatus as SiteStatus,
@@ -342,6 +347,8 @@ export async function getAssociationSetup(
 export interface NewAssociation {
   legalName: string;
   county: string;
+  /** "720" or "718"; staff must choose (D-258). */
+  governingChapter: string;
   subdomain: string;
   /** The first Manager's e-mail address (D-064). */
   managerEmail: string;
@@ -356,6 +363,9 @@ export function checkNewAssociation(input: NewAssociation): NewAssociationProble
   const problems: NewAssociationProblems = {};
   if (!input.legalName.trim()) problems.legalName = "Enter the Association's legal name.";
   if (!floridaCounty(input.county)) problems.county = "Choose the Florida county the community is in.";
+  if (!isGoverningChapter(input.governingChapter)) {
+    problems.governingChapter = "Choose whether Chapter 720 or Chapter 718 governs the Association.";
+  }
 
   const subdomain = input.subdomain.trim().toLowerCase();
   const problem = subdomainProblem(subdomain);
@@ -374,9 +384,9 @@ export function checkNewAssociation(input: NewAssociation): NewAssociationProble
 }
 
 /**
- * Creates an Association from its legal name, county and subdomain, and invites
- * its first Manager through the same invitation, link and e-mail as every other
- * Manager invitation (D-063, D-064, D-068). Both are written in one transaction,
+ * Creates an Association from its legal name, county, governing chapter and
+ * subdomain, and invites its first Manager through the same invitation, link and
+ * e-mail as every other Manager invitation (D-063, D-064, D-068). Both are written in one transaction,
  * each with its Mercurius activity entry; the e-mail goes after it commits.
  */
 export async function createAssociationWithManager(
@@ -389,6 +399,7 @@ export async function createAssociationWithManager(
 
   const legalName = input.legalName.trim();
   const county = floridaCounty(input.county)!;
+  const governingChapter = input.governingChapter as GoverningChapter;
   const subdomain = input.subdomain.trim().toLowerCase();
   const email = normaliseEmail(input.managerEmail)!;
   const associationId = randomUUID();
@@ -403,7 +414,7 @@ export async function createAssociationWithManager(
       await sql`
         select staff_console.create_association(
           ${staff.id}::uuid, ${now}, ${associationId}::uuid, ${legalName}, ${county},
-          ${defaultTimeZone(county)}, ${subdomain}, false
+          ${defaultTimeZone(county)}, ${subdomain}, false, ${governingChapter}
         )
       `.execute(tx);
       return inviteManagerFromConsole(tx, { staffId: staff.id, now, associationId, email });

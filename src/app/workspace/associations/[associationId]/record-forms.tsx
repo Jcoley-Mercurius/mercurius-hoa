@@ -6,6 +6,7 @@ import {
   CheckboxField,
   Field,
   FormProblem,
+  RadioGroupField,
   SavedStatus,
   SelectField,
   SubmitButton,
@@ -178,7 +179,16 @@ export function BudgetForm({
   );
 }
 
-export function ParcelsForm({ associationId, declared }: { associationId: string; declared: number | null }) {
+export function ParcelsForm({
+  associationId,
+  declared,
+  containsTimeshareUnits,
+}: {
+  associationId: string;
+  declared: number | null;
+  /** Whether the condominium contains timeshare units; left out for a Chapter 720 Association (D-258). */
+  containsTimeshareUnits?: boolean;
+}) {
   const { state, action, value } = useSection(associationId, "parcels");
   return (
     <SectionForm state={state} action={action} submit="Save parcel count">
@@ -191,6 +201,18 @@ export function ParcelsForm({ associationId, declared }: { associationId: string
         className="[&_input]:max-w-40"
         defaultValue={value("declaredParcelCount", declared)}
       />
+      {containsTimeshareUnits !== undefined && (
+        <RadioGroupField
+          legend={LABEL.containsTimeshareUnits}
+          hint="Whether timeshare estates have been created in any unit (§ 718.103(30)). With even one, the website is voluntary at any size."
+          name="containsTimeshareUnits"
+          options={[
+            { value: "no", label: "No" },
+            { value: "yes", label: "Yes" },
+          ]}
+          defaultValue={value("containsTimeshareUnits", containsTimeshareUnits ? "yes" : "no")}
+        />
+      )}
     </SectionForm>
   );
 }

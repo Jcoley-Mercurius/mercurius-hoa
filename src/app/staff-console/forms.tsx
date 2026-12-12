@@ -15,6 +15,7 @@ import {
   SelectField,
   SubmitButton,
 } from "@/components/form";
+import { GOVERNING_CHAPTERS, governingChapterName } from "@/server/associations/governing-chapter";
 import { MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
 import type { Enrolment } from "@/server/people/sign-in";
 import {
@@ -192,6 +193,18 @@ export function CreateAssociationForm({ counties }: { counties: readonly string[
         required
         options={[{ value: "", label: "Choose a county" }, ...counties.map((county) => ({ value: county, label: county }))]}
         problem={problems.county}
+      />
+      <SelectField
+        label="Governing chapter"
+        hint="Chapter 718 for a condominium association. Every chapter rule follows it, and after launch only Mercurius Staff change it."
+        name="governingChapter"
+        defaultValue={state.values?.governingChapter ?? ""}
+        required
+        options={[
+          { value: "", label: "Choose a chapter" },
+          ...GOVERNING_CHAPTERS.map((chapter) => ({ value: chapter, label: governingChapterName(chapter) })),
+        ]}
+        problem={problems.governingChapter}
       />
       <Field
         label="Mercurius subdomain"

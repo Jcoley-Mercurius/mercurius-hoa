@@ -61,7 +61,11 @@ test("a Manager keeps the record and homepage, and the homepage shows on the Pub
   await parcels.getByLabel("Declared parcel count").fill("80");
   await parcels.getByRole("button", { name: "Save parcel count" }).click();
   await expect(parcels.getByRole("status")).toHaveText("Saved.");
-  await expect(parcels).toContainText("the website is voluntary for this Association");
+  await expect(parcels).toContainText(
+    "With fewer than 100 parcels, the website is voluntary for this Association (§ 720.303(4)(b)1).",
+  );
+  // Only a condominium is asked about timeshare units (D-258).
+  await expect(parcels.getByRole("group", { name: "Contains timeshare units" })).toHaveCount(0);
 
   // The budget is kept per fiscal year.
   const fiscal = page.getByRole("region", { name: "Fiscal year and budget" });
@@ -152,6 +156,50 @@ test("a Manager keeps the record and homepage, and the homepage shows on the Pub
   await expect(fields.getByRole("status")).toHaveText("Saved.");
   await page.goto(address(subdomain));
   await expect(page.getByText("Eighty homes beside Pensacola Bay.")).toBeVisible();
+});
+
+test("a condominium's Manager records timeshare units, and the voluntary note gives its reason", async ({ page }) => {
+  const { associationId } = await run(createAssociation, STAFF, {
+    legalName: "Mangrove Point Condominium Association, Inc.",
+    county: "Collier",
+    subdomain: uniqueSubdomain("e2e"),
+    demo: false,
+    governingChapter: "718",
+  });
+  const email = uniqueEmail("e2e");
+  await run(inviteManager, STAFF, { associationId, email });
+  const link = mailer.linksTo(email).find((url) => url.includes("/invitation/"))!;
+  await acceptAndEnrol(page, link, "Sam Mangrove");
+  await expect(page).toHaveURL(address("app", `/associations/${associationId}`));
+
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Association record" }).click();
+  const parcels = page.getByRole("region", { name: "Parcels" });
+  const timeshare = parcels.getByRole("group", { name: "Contains timeshare units" });
+  await expect(timeshare.getByLabel("No")).toBeChecked();
+  await expectAxeClean(page);
+
+  // Under 25 units the website is voluntary (D-259, D-271).
+  await parcels.getByLabel("Declared parcel count").fill("24");
+  await parcels.getByRole("button", { name: "Save parcel count" }).click();
+  await expect(parcels.getByRole("status")).toHaveText("Saved.");
+  await expect(parcels).toContainText(
+    "With fewer than 25 units, the website is voluntary for this Association (§ 718.111(12)(g)1).",
+  );
+
+  // At 25 units it is required, unless the condominium contains timeshare units.
+  await parcels.getByLabel("Declared parcel count").fill("25");
+  await parcels.getByRole("button", { name: "Save parcel count" }).click();
+  await expect(parcels.getByRole("status")).toHaveText("Saved.");
+  await expect(parcels).not.toContainText("the website is voluntary");
+
+  await timeshare.getByLabel("Yes").check();
+  await parcels.getByRole("button", { name: "Save parcel count" }).click();
+  await expect(parcels.getByRole("status")).toHaveText("Saved.");
+  await expect(parcels).toContainText(
+    "With timeshare units in the condominium, the website is voluntary for this Association (§ 718.111(12)(g)1).",
+  );
+  await expect(timeshare.getByLabel("Yes")).toBeChecked();
+  await expectAxeClean(page);
 });
 
 test("a Manager downloads the full records export, contacts only if chosen, and each is logged", async ({ page }) => {

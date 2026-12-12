@@ -1,15 +1,18 @@
 -- Database boundaries for the Association record and stored files (D-069, D-079,
--- D-094, D-122, D-123): files stay with their Association, are insert-only, and
--- the record's rules hold even for a write that skips the commands.
+-- D-094, D-122, D-123, D-258): files stay with their Association, are
+-- insert-only, and the record's rules hold even for a write that skips the
+-- commands.
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(12);
+select plan(17);
 
 insert into public.association (id, created_at, subdomain, demo, legal_name, county, time_zone) values
   ('00000000-0000-4000-8000-0000000000a1', now(), 'pgtap-record-a', false, 'Alpha HOA', 'Lee', 'America/New_York'),
   ('00000000-0000-4000-8000-0000000000b1', now(), 'pgtap-record-b', false, 'Beta HOA', 'Lee', 'America/New_York');
+insert into public.association (id, created_at, subdomain, demo, legal_name, county, time_zone, governing_chapter) values
+  ('00000000-0000-4000-8000-0000000000c1', now(), 'pgtap-record-c', false, 'Gamma Condominium', 'Lee', 'America/New_York', '718');
 insert into public.stored_file (id, association_id, storage_key, content_type, size_bytes, sha256, stored_at) values
   ('00000000-0000-4000-8000-0000000000fa', '00000000-0000-4000-8000-0000000000a1', 'pgtap/a', 'image/jpeg', 10,
    repeat('a', 64), now()),
@@ -80,7 +83,37 @@ select throws_ok(
   'the app role cannot delete a stored file'
 );
 
+-- The governing chapter (D-258).
+select results_eq(
+  $$ select governing_chapter, contains_timeshare_units from public.association $$,
+  $$ values ('720'::text, false) $$,
+  'an Association created without a chapter reads as Chapter 720, with no timeshare units'
+);
+select throws_ok(
+  $$ update public.association set governing_chapter = '718' where id = '00000000-0000-4000-8000-0000000000a1' $$,
+  '42501', null,
+  'the Manager cannot change the governing chapter'
+);
+select throws_ok(
+  $$ update public.association set contains_timeshare_units = true where id = '00000000-0000-4000-8000-0000000000a1' $$,
+  '23514', null,
+  'a Chapter 720 Association cannot contain timeshare units'
+);
+
+select set_config('app.association_id', '00000000-0000-4000-8000-0000000000c1', true);
+select lives_ok(
+  $$ update public.association set contains_timeshare_units = true where id = '00000000-0000-4000-8000-0000000000c1' $$,
+  'a condominium''s Manager can record that it contains timeshare units'
+);
+
 reset role;
+
+select throws_ok(
+  $$ insert into public.association (id, created_at, subdomain, demo, legal_name, county, time_zone, governing_chapter)
+     values (gen_random_uuid(), now(), 'pgtap-record-d', false, 'Delta', 'Lee', 'America/New_York', '719') $$,
+  '23514', null,
+  'the governing chapter is 720 or 718'
+);
 
 ------------------------------------------------------------------------------
 -- Storage: both buckets exist and are private (D-123).

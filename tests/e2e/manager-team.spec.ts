@@ -42,7 +42,7 @@ async function association(name: string) {
   const { associationId } = await createAssociationWithManager(
     services,
     { id: staffId, name: "Blair Staff", email: "", twoFactorEnabled: true },
-    { legalName: name, county: "Lee", subdomain: uniqueSubdomain("e2e-team"), managerEmail },
+    { legalName: name, county: "Lee", governingChapter: "720", subdomain: uniqueSubdomain("e2e-team"), managerEmail },
   );
   const link = mailer.linksTo(managerEmail).find((url) => url.includes("/invitation/"))!;
   return { associationId, managerEmail, link };

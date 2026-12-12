@@ -48,12 +48,14 @@ test("staff sign in, enrol, and set up an Association by inviting its first Mana
   await page.getByRole("button", { name: "Set up the Association and invite the Manager" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toHaveText("Check the details below.");
   await expect(page.getByText("Choose the Florida county the community is in.")).toBeVisible();
+  await expect(page.getByText("Choose whether Chapter 720 or Chapter 718 governs the Association.")).toBeVisible();
   await expectAxeClean(page);
 
   const subdomain = uniqueSubdomain("e2e-staff");
   const managerEmail = uniqueEmail("e2e-first");
   await page.getByLabel("Legal name").fill("Spoonbill Landing Homeowners' Association, Inc.");
   await page.getByLabel("County").selectOption("Charlotte");
+  await page.getByLabel("Governing chapter").selectOption("Chapter 720 (homeowners' association)");
   await page.getByLabel("Mercurius subdomain").fill(subdomain);
   await page.getByLabel("First Manager's e-mail address").fill(managerEmail);
   await page.getByRole("button", { name: "Set up the Association and invite the Manager" }).click();
@@ -65,6 +67,7 @@ test("staff sign in, enrol, and set up an Association by inviting its first Mana
   await expect(page.getByRole("row", { name: new RegExp(managerEmail) })).toContainText("Waiting");
   await expect(page.getByText(`${subdomain}.localhost`)).toBeVisible();
   await expect(page.getByText("Not launched")).toBeVisible();
+  await expect(page.getByText("Chapter 720 (homeowners' association)")).toBeVisible();
   await expectAxeClean(page);
 
   // While no Manager can sign in, staff send a new link; the old one is replaced (D-238).
@@ -192,6 +195,7 @@ test("the first Manager reads what staff did as Mercurius activity", async ({ pa
     {
       legalName: "Wood Stork Hammock Homeowners' Association, Inc.",
       county: "Lee",
+      governingChapter: "720",
       subdomain: uniqueSubdomain("e2e-activity"),
       managerEmail,
     },

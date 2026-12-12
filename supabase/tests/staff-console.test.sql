@@ -144,7 +144,9 @@ select columns_are('staff_console', 'association_setup',
     -- When its own domain stopped working, if it has (ticket 112).
     'own_domain_unconfigured_at',
     -- Its own domain's other form, added or refused (ticket 113).
-    'own_domain_other_form', 'own_domain_other_form_dns_records', 'own_domain_other_form_refusal'],
+    'own_domain_other_form', 'own_domain_other_form_dns_records', 'own_domain_other_form_refusal',
+    -- The governing chapter staff chose at setup (ticket 149, D-258).
+    'governing_chapter'],
   'the setup view shows no budget, and no record or homepage field but the firm''s public contact');
 select columns_are('staff_console', 'association_manager',
   array['association_id', 'person_id', 'name', 'email', 'granted_at',
@@ -162,7 +164,7 @@ set local role hoa_staff;
 select lives_ok(
   $$ select staff_console.create_association(
        '00000000-0000-4000-8000-0000000005e1', now(), '00000000-0000-4000-8000-0000000005f1',
-       'Gamma Homeowners'' Association, Inc.', 'Lee', 'America/New_York', 'pgtap-staff-g', false) $$,
+       'Gamma Homeowners'' Association, Inc.', 'Lee', 'America/New_York', 'pgtap-staff-g', false, '720') $$,
   'staff create an Association through its function'
 );
 select results_eq(
@@ -189,7 +191,7 @@ select throws_ok(
 select throws_ok(
   $$ select staff_console.create_association(
        '00000000-0000-4000-8000-0000000005c1', now(), gen_random_uuid(),
-       'Delta', 'Lee', 'America/New_York', 'pgtap-staff-d', false) $$,
+       'Delta', 'Lee', 'America/New_York', 'pgtap-staff-d', false, '720') $$,
   '42501', null,
   'only a staff member can act through the functions'
 );

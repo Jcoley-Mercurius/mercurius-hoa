@@ -37,7 +37,12 @@ export default async function RosterPage({ params, searchParams }: Props) {
     listReminders(database, associationId, clock.now()),
   ]);
   if (!record) notFound();
-  const differs = parcelCountNotes({ declared: record.declaredParcelCount, onRoster: record.rosterParcelCount }).find(
+  const differs = parcelCountNotes({
+    governingChapter: record.governingChapter,
+    containsTimeshareUnits: record.containsTimeshareUnits,
+    declared: record.declaredParcelCount,
+    onRoster: record.rosterParcelCount,
+  }).find(
     (note) => note.kind === "roster_differs",
   );
 

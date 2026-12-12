@@ -91,6 +91,7 @@ describe("changing the subdomain", () => {
       createAssociationWithManager(services, staff, {
         legalName: "Other Homeowners' Association, Inc.",
         county: "Lee",
+        governingChapter: "720",
         subdomain,
         managerEmail: uniqueEmail(),
       }),

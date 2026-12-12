@@ -45,20 +45,98 @@ describe("parcel-count notes (D-070)", () => {
     ["120 declared, no Roster yet", 120, null, []],
     ["the counts agree", 120, 120, []],
     ["the counts differ", 120, 118, [{ kind: "roster_differs", declared: 120, onRoster: 118 }]],
-    ["under 100 declared", 80, null, [{ kind: "website_voluntary", parcels: 80, source: "declared" }]],
+    [
+      "under 100 declared",
+      80,
+      null,
+      [{ kind: "website_voluntary", reasons: ["under_100_parcels"], count: 80, source: "declared" }],
+    ],
     ["exactly 100 declared", 100, null, []],
-    ["under 100 on the Roster, none declared", null, 99, [{ kind: "website_voluntary", parcels: 99, source: "roster" }]],
+    [
+      "under 100 on the Roster, none declared",
+      null,
+      99,
+      [{ kind: "website_voluntary", reasons: ["under_100_parcels"], count: 99, source: "roster" }],
+    ],
     [
       "under 100 declared and differing",
       90,
       104,
       [
         { kind: "roster_differs", declared: 90, onRoster: 104 },
-        { kind: "website_voluntary", parcels: 90, source: "declared" },
+        { kind: "website_voluntary", reasons: ["under_100_parcels"], count: 90, source: "declared" },
       ],
     ],
-  ] as const)("%s", (_label, declared, onRoster, notes) => {
-    expect(parcelCountNotes({ declared, onRoster })).toEqual(notes);
+  ] as const)("Chapter 720: %s", (_label, declared, onRoster, notes) => {
+    expect(parcelCountNotes({ governingChapter: "720", containsTimeshareUnits: false, declared, onRoster })).toEqual(notes);
+  });
+});
+
+// The boundary cases in docs/product/chapter-718-proposal.md (D-258, D-259, D-271).
+describe("the website-voluntary note follows the governing chapter", () => {
+  const notesFor = (
+    governingChapter: "720" | "718",
+    { declared, onRoster = null, timeshare = false }: { declared: number | null; onRoster?: number | null; timeshare?: boolean },
+  ) => parcelCountNotes({ governingChapter, containsTimeshareUnits: timeshare, declared, onRoster });
+
+  it("B1: a condominium of 24 units declared, no timeshare units, gets the note: under 25 units", () => {
+    expect(notesFor("718", { declared: 24 })).toEqual([
+      { kind: "website_voluntary", reasons: ["under_25_units"], count: 24, source: "declared" },
+    ]);
+  });
+
+  it("B2: a condominium of 25 units declared, no timeshare units, gets no note", () => {
+    expect(notesFor("718", { declared: 25 })).toEqual([]);
+  });
+
+  it("B3: a condominium of 60 units with timeshare units gets the note at any size: contains timeshare units", () => {
+    expect(notesFor("718", { declared: 60, timeshare: true })).toEqual([
+      { kind: "website_voluntary", reasons: ["contains_timeshare_units"], count: 60, source: "declared" },
+    ]);
+  });
+
+  it("B4: Chapter 720 with 99 parcels declared gets the note: under 100 parcels", () => {
+    expect(notesFor("720", { declared: 99 })).toEqual([
+      { kind: "website_voluntary", reasons: ["under_100_parcels"], count: 99, source: "declared" },
+    ]);
+  });
+
+  it("B5: Chapter 720 with 100 parcels declared gets no note", () => {
+    expect(notesFor("720", { declared: 100 })).toEqual([]);
+  });
+
+  it("B6: a condominium of 25 declared and 24 on the Roster shows the mismatch and no note, as the declared count drives it", () => {
+    expect(notesFor("718", { declared: 25, onRoster: 24 })).toEqual([
+      { kind: "roster_differs", declared: 25, onRoster: 24 },
+    ]);
+  });
+
+  it("B7: a condominium with no count declared and 24 on the Roster gets the note from the Roster count", () => {
+    expect(notesFor("718", { declared: null, onRoster: 24 })).toEqual([
+      { kind: "website_voluntary", reasons: ["under_25_units"], count: 24, source: "roster" },
+    ]);
+  });
+
+  it("gives both reasons for a small condominium with timeshare units", () => {
+    expect(notesFor("718", { declared: 12, timeshare: true })).toEqual([
+      { kind: "website_voluntary", reasons: ["under_25_units", "contains_timeshare_units"], count: 12, source: "declared" },
+    ]);
+  });
+
+  it("shows the timeshare note before any count is known", () => {
+    expect(notesFor("718", { declared: null, timeshare: true })).toEqual([
+      { kind: "website_voluntary", reasons: ["contains_timeshare_units"], count: null, source: null },
+    ]);
+  });
+
+  it("keeps Chapter 720's threshold for a homeowners' association between 25 and 99 parcels", () => {
+    expect(notesFor("720", { declared: 60 })).toEqual([
+      { kind: "website_voluntary", reasons: ["under_100_parcels"], count: 60, source: "declared" },
+    ]);
+  });
+
+  it("ignores a timeshare flag on a Chapter 720 Association", () => {
+    expect(notesFor("720", { declared: 120, timeshare: true })).toEqual([]);
   });
 });
 

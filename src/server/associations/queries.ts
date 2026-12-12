@@ -1,6 +1,7 @@
 import type { Database } from "@/server/db/database";
 import type { ActorKind } from "@/server/commands/command";
 import type { Json } from "@/server/db/schema.generated";
+import type { GoverningChapter } from "./governing-chapter";
 import { siteStatus, type SiteStatus } from "./site-status";
 
 export interface AssociationRecord {
@@ -13,7 +14,11 @@ export interface AssociationRecord {
   county: string;
   timeZone: string;
   fiscalYearStartMonth: number;
+  /** Set by Mercurius Staff at setup (D-258). */
+  governingChapter: GoverningChapter;
   declaredParcelCount: number | null;
+  /** Whether the condominium contains timeshare units; always false for Chapter 720 (D-258). */
+  containsTimeshareUnits: boolean;
   firmName: string | null;
   firmAddress: string | null;
   firmPhone: string | null;
@@ -103,6 +108,7 @@ export async function getAssociationRecord(
 
     return {
       ...fields,
+      governingChapter: fields.governingChapter as GoverningChapter,
       financialReportBylawsDate: month !== null && day !== null ? { month, day } : null,
       homepagePhoto: fileId && altText ? { fileId, altText } : null,
       budgets,
