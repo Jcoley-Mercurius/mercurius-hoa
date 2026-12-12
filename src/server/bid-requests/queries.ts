@@ -55,6 +55,8 @@ export interface CandidateView {
   email: string | null;
   phone: string | null;
   outcome: CandidateOutcome;
+  /** The reason the Vendor gave, if the Manager recorded one; only while declined (D-242). */
+  declinedReason: string | null;
   /** Set once the Manager marks it Not considered (D-110). */
   notConsidered: { at: Date; reason: string } | null;
   /**
@@ -514,6 +516,7 @@ async function candidatesOf(tx: Tx, bidRequestId: string): Promise<Omit<Candidat
       "candidate.email",
       "candidate.phone",
       "candidate.outcome",
+      "candidate.declinedReason",
       "candidate.notConsideredAt",
       "candidate.notConsideredReason",
       "referral.approvedOn",
@@ -534,6 +537,7 @@ async function candidatesOf(tx: Tx, bidRequestId: string): Promise<Omit<Candidat
     email: row.email,
     phone: row.phone,
     outcome: row.outcome,
+    declinedReason: row.declinedReason,
     notConsidered:
       row.notConsideredAt && row.notConsideredReason ? { at: row.notConsideredAt, reason: row.notConsideredReason } : null,
     referral:

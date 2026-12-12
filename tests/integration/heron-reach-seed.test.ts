@@ -15,6 +15,10 @@ import { getBidComparison, getBidRequest, getCandidateBids, listBidRequests } fr
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
 import { createFileStore } from "@/server/files/file-store";
+import { produceBoardPacket } from "@/server/board-packets/commands";
+import { createCommandRunner } from "@/server/commands/command";
+import { publishNotice } from "@/server/notices/commands";
+import { chromiumRenderer, type PdfRenderer } from "@/server/pdf/renderer";
 import { getDutyChecklist, getNotice, listNotices, workingDeadline } from "@/server/notices/queries";
 import { arrangeNotices, loadPublicNotices, loadPublicPhoto, loadPublicSite } from "@/server/site/public-site";
 import { managedAssociations } from "@/server/people/invitations";
@@ -60,6 +64,7 @@ import { MemoryTransport } from "@/server/mail/transport";
 import { createStaffConsoleDatabase } from "@/server/staff-console/database";
 import { createStaffServices, signInStaff } from "@/server/staff-console/services";
 import { listStaffMembers } from "@/server/staff-console/staff-members";
+import { openReferralRequest } from "@/server/staff-console/referral-requests";
 import { getVendor, listReferralTerms, listVendors } from "@/server/staff-console/vendors";
 import { PASSWORD, testServices, uniqueEmail, uniqueSubdomain } from "./support";
 
@@ -416,15 +421,17 @@ describe("Heron Reach seed", { timeout: 60_000 }, () => {
       "Annual mulch",
       "Debris removal",
     ]);
-    expect(landscape?.candidates.map((c) => [c.businessName, c.source, c.outcome, c.notConsidered])).toEqual([
+    expect(
+      landscape?.candidates.map((c) => [c.businessName, c.source, c.outcome, c.declinedReason, c.notConsidered]),
+    ).toEqual([
       // Gulfline first: the re-bid of its Contract marks it Incumbent (D-049, D-051).
-      ["Gulfline Grounds LLC", "incumbent", "bid_received", null],
-      ["Caloosa Turf & Tree Co.", "manager", "awaiting", null],
-      ["Big Cypress Grounds", "manager", "awaiting", null],
-      // Morgan refers the two demo Vendors at R−10; Sunrise declines at R−8, and
-      // Morgan records Palmetto's Bid at R−6.
-      ["Palmetto Edge Landscaping Inc.", "referral", "bid_received", null],
-      ["Sunrise Lawn Pros", "referral", "declined", null],
+      ["Gulfline Grounds LLC", "incumbent", "bid_received", null, null],
+      ["Caloosa Turf & Tree Co.", "manager", "awaiting", null, null],
+      ["Big Cypress Grounds", "manager", "awaiting", null, null],
+      // Morgan refers the two demo Vendors at R−10; Sunrise declines at R−8 with
+      // its reason (D-242), and Morgan records Palmetto's Bid at R−6.
+      ["Palmetto Edge Landscaping Inc.", "referral", "bid_received", null, null],
+      ["Sunrise Lawn Pros", "referral", "declined", "Fully booked for next year", null],
     ]);
     expect(landscape?.rebidOf).toMatchObject({ party: "Gulfline Grounds LLC", subject: "Common-area landscape maintenance" });
     // Every fictional address is at example.com (D-151).
@@ -624,8 +631,47 @@ describe("Heron Reach seed", { timeout: 60_000 }, () => {
     expect(comparison.withoutBids.map((c) => [c.businessName, c.response, c.referralFee])).toEqual([
       ["Big Cypress Grounds", "Awaiting", null],
       ["Caloosa Turf & Tree Co.", "Awaiting", null],
-      ["Sunrise Lawn Pros", "Declined", REFERRAL_FEE_LINE],
+      ["Sunrise Lawn Pros", "Declined: Fully booked for next year", REFERRAL_FEE_LINE],
     ]);
+  });
+
+  it("prints Sunrise's reason in a Board Packet produced from the demo (D-242)", async () => {
+    const clock = new FakeClock(R);
+    const files = createFileStore();
+    const { associationId } = await seedHeronReach({ database, clock, resetMoment: R, subdomain: uniqueSubdomain("heronreach"), files });
+    const run = createCommandRunner({ database, clock, mailer: new MemoryTransport(), files });
+    // The presenter publishes the drafted Board Meeting Notice, then produces its packet (D-235).
+    const [draft] = await listNotices(database, associationId);
+    await run(publishNotice, DANA_WHITFIELD, { associationId, noticeId: draft!.id });
+    // Chromium prints it as the app does; the HTML it was given is kept to read.
+    let printed = "";
+    const renderer: PdfRenderer = {
+      render: (html, identity) => {
+        printed = html;
+        return chromiumRenderer().render(html, identity);
+      },
+    };
+    await run(produceBoardPacket(renderer), DANA_WHITFIELD, { associationId, noticeId: draft!.id });
+    const text = printed.replace(/<!--.*?-->/g, "").replace(/<[^>]+>/g, "");
+    expect(text).toContain("Sunrise Lawn Pros (Referred by Mercurius): Declined: Fully booked for next year");
+  });
+
+  it("shows Morgan Sunrise's Referral as declined, without the reason it gave (D-196, D-242)", async () => {
+    const clock = new FakeClock(R);
+    const { associationId } = await seedHeronReach({ database, clock, resetMoment: R, subdomain: uniqueSubdomain("heronreach") });
+    const [summary] = await listBidRequests(database, associationId);
+    const { referralRequest } = (await getReferralSide(database, associationId, summary!.id, R))!;
+    const staffDatabase = createStaffConsoleDatabase();
+    try {
+      const services = createStaffServices({ database: staffDatabase, clock, mailer: new MemoryTransport() });
+      const morgan = { id: MORGAN_REYES.id, name: MORGAN_REYES.name, email: MORGAN_REYES_EMAIL, twoFactorEnabled: true };
+      const opened = (await openReferralRequest(services, morgan, referralRequest!.id))!;
+      const sunrise = opened.referralsMade.find((made) => made.businessName === "Sunrise Lawn Pros")!;
+      expect(sunrise.status).toBe("declined");
+      expect(JSON.stringify(opened)).not.toContain("Fully booked");
+    } finally {
+      await staffDatabase.close();
+    }
   });
 
   it("posts watermarked fictional documents in a–d, f–i and Other documents, with j and k none as of R−100 (D-154)", async () => {

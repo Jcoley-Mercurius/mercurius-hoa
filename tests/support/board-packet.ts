@@ -99,6 +99,7 @@ function candidate(name: string, extra: Partial<CandidateView> = {}): CandidateV
     email: null,
     phone: null,
     outcome: "awaiting",
+    declinedReason: null,
     notConsidered: null,
     referral: null,
     bid: null,
@@ -116,7 +117,7 @@ export const CANDIDATES: CandidateView[] = [
   withBid("Banyan Landscape Group", 5_990_000),
   withBid("Mangrove Maintenance", 6_250_000),
   withBid("Diamond Palm Services", 5_700_000),
-  candidate("Sunrise Lawn Care", { outcome: "declined" }),
+  candidate("Sunrise Lawn Care", { outcome: "declined", declinedReason: "Fully booked for next year" }),
   candidate("Overlooked Mowing", { notConsidered: { at: new Date("2026-11-05T15:00:00Z"), reason: "Not licensed in Lee County" } }),
 ];
 

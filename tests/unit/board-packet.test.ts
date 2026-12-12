@@ -166,9 +166,10 @@ describe("the packet's structure (D-054)", () => {
       "Estero Lawn Works: Bid received",
       "Gulfline Grounds LLC: Bid received",
       "Mangrove Maintenance: Bid received",
-      "Sunrise Lawn Care: Declined",
+      "Sunrise Lawn Care: Declined: Fully booked for next year",
     ]);
     const html = text(await boardPacketHtml(boardPacket(packetInput())));
+    expect(html).toContain("Sunrise Lawn Care (Added by the Manager): Declined: Fully booked for next year");
     expect(html).not.toContain("Overlooked Mowing");
     expect(html).toContain("The Board need not select the lowest Bid (§ 720.3055(1)).");
   });

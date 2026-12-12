@@ -65,9 +65,11 @@ function candidate(
     latest,
     versionCount = 1,
     notConsidered = false,
+    declinedReason = null,
   }: {
     source?: CandidateSource;
     outcome?: CandidateOutcome;
+    declinedReason?: string | null;
     latest?: BidVersionView;
     versionCount?: number;
     notConsidered?: boolean;
@@ -83,6 +85,7 @@ function candidate(
     email: null,
     phone: null,
     outcome: outcome ?? (latest ? "bid_received" : "awaiting"),
+    declinedReason,
     notConsidered: notConsidered ? { at: new Date("2026-11-10T15:00:00Z"), reason: "No workers' compensation cover" } : null,
     referral: null,
     bid: latest ? { latest, versionCount } : null,
@@ -155,12 +158,13 @@ describe("who is in it", () => {
   const gulfline = candidate("Gulfline Grounds LLC", { source: "incumbent", latest: bid() });
   const caloosa = candidate("Caloosa Turf & Tree Co.", { latest: bid() });
   const sunrise = candidate("Sunrise Lawn Care", { outcome: "declined" });
+  const pineIsland = candidate("Pine Island Mowing", { outcome: "declined", declinedReason: "Fully booked for next year" });
   const quiet = candidate("Quiet Acres Landscaping", { outcome: "no_response" });
   const bigCypress = candidate("Big Cypress Grounds", { outcome: "awaiting" });
   const excludedWithBid = candidate("Anchor Grounds", { latest: bid(), notConsidered: true });
   const excludedWithout = candidate("Mangrove Mowing", { outcome: "declined", notConsidered: true });
   const comparison = bidComparison(
-    input([gulfline, sunrise, caloosa, excludedWithBid, quiet, bigCypress, excludedWithout]),
+    input([gulfline, sunrise, caloosa, excludedWithBid, quiet, pineIsland, bigCypress, excludedWithout]),
   );
 
   it("has a column for each Candidate with a Bid, and none for one without", () => {
@@ -170,6 +174,7 @@ describe("who is in it", () => {
   it("lists declined, no-response and awaiting Candidates below, alphabetically, with how each responded", () => {
     expect(comparison.withoutBids.map((c) => [c.businessName, c.response])).toEqual([
       ["Big Cypress Grounds", "Awaiting"],
+      ["Pine Island Mowing", "Declined: Fully booked for next year"],
       ["Quiet Acres Landscaping", "No response"],
       ["Sunrise Lawn Care", "Declined"],
     ]);

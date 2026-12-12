@@ -103,7 +103,7 @@ test("a presenter walks the Heron Reach demo path, and Pat Alvarez reads the res
   const candidates = page.getByRole("region", { name: "Candidates" });
   const candidate = (name: string) => candidates.getByRole("listitem").filter({ hasText: name });
   await expect(candidate("Palmetto Edge Landscaping Inc.")).toContainText("Outcome: Bid received");
-  await expect(candidate("Sunrise Lawn Pros")).toContainText("Outcome: Declined");
+  await expect(candidate("Sunrise Lawn Pros")).toContainText("Outcome: Declined: Fully booked for next year");
   await expectAxeClean(page);
 
   // ---- 3. Record Caloosa's e-mailed Bid, from the kit ----
@@ -148,7 +148,7 @@ test("a presenter walks the Heron Reach demo path, and Pat Alvarez reads the res
   await expect(table.getByRole("row", { name: /Debris removal/ }).getByRole("cell").first()).toHaveText("Not stated");
   const withoutBids = page.getByRole("list", { name: "Candidates without a Bid" }).getByRole("listitem");
   await expect(withoutBids.filter({ hasText: "Big Cypress Grounds" })).toContainText("Awaiting");
-  await expect(withoutBids.filter({ hasText: "Sunrise Lawn Pros" })).toContainText("Declined");
+  await expect(withoutBids.filter({ hasText: "Sunrise Lawn Pros" })).toContainText("Declined: Fully booked for next year");
   await page.getByLabel("Your overall note").fill("Big Cypress Grounds never sent a Bid.");
   await page.getByRole("button", { name: "Save note overall" }).click();
   await expect(page.getByRole("region", { name: "Overall note" })).toContainText("Note by Jordan Presenter");

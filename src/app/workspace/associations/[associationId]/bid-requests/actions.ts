@@ -179,6 +179,7 @@ export async function setCandidateOutcomeAction(
         bidRequestId,
         candidateId,
         outcome: text(form, "outcome") as ManualOutcome,
+        reason: text(form, "reason"),
       }),
     typedValues(form),
   );
