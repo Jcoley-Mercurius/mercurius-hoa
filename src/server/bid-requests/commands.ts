@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { sql } from "kysely";
+
 import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
 import { isCalendarDate, optionalText, requiredText } from "@/server/commands/fields";
 import type { Tx } from "@/server/db/database";
@@ -311,16 +313,15 @@ export const addCandidate = defineCommand<
   async execute({ tx, now, associationId }, input) {
     await openRequest(tx, this.name, input.bidRequestId);
     const fields = candidateFields(this.name, input);
-    const { businessName } = fields;
 
-    const others = await tx
-      .selectFrom("candidate")
-      .select(["businessName", "source"])
-      .where("bidRequestId", "=", input.bidRequestId)
-      .execute();
-    const same = others.find((other) => sameBusiness(other.businessName, businessName));
+    const same = await matchingCandidate(tx, input.bidRequestId, fields);
     if (same) throw new CommandRefused(this.name, `${same.businessName} is already a Candidate on this Bid Request.`);
-    const incumbent = others.find((other) => other.source === "incumbent");
+    const incumbent = await tx
+      .selectFrom("candidate")
+      .select("businessName")
+      .where("bidRequestId", "=", input.bidRequestId)
+      .where("source", "=", "incumbent")
+      .executeTakeFirst();
     if (input.source === "incumbent" && incumbent) {
       throw new CommandRefused(this.name, `${incumbent.businessName} is already the Incumbent on this Bid Request.`);
     }
@@ -505,10 +506,31 @@ export async function candidateOn(tx: Tx, command: string, bidRequestId: string,
   return candidate;
 }
 
-/** Two business names name the same Vendor when they match ignoring case and spacing. */
-function sameBusiness(a: string, b: string): boolean {
-  const normal = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
-  return normal(a) === normal(b);
+/**
+ * The Candidate already on the Bid Request that these details name, if any (D-193,
+ * D-243): one sharing a business name, e-mail or telephone by the database's own
+ * rule, `public.vendor_match_keys`, the one a Referral is checked against. When
+ * several match, one matching by name comes first. Any command that sets a
+ * Candidate's name, e-mail or phone checks it here, passing that Candidate's own
+ * id as `exceptId`.
+ */
+async function matchingCandidate(
+  tx: Tx,
+  bidRequestId: string,
+  details: { businessName: string; email: string | null; phone: string | null },
+  exceptId?: string,
+): Promise<{ id: string; businessName: string } | undefined> {
+  const keys = sql<string[]>`public.vendor_match_keys(${details.businessName}, ${details.email}, ${details.phone})`;
+  let query = tx
+    .selectFrom("candidate")
+    .select(["id", "businessName"])
+    .where("bidRequestId", "=", bidRequestId)
+    .where(sql<boolean>`match_keys && ${keys}`)
+    .orderBy(sql`exists (select 1 from unnest(match_keys) as key where key like 'name:%' and key = any(${keys}))`, "desc")
+    .orderBy("createdAt")
+    .orderBy("id");
+  if (exceptId) query = query.where("id", "<>", exceptId);
+  return query.executeTakeFirst();
 }
 
 function isId(value: string): boolean {
