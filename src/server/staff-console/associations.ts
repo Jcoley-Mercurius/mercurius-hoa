@@ -6,7 +6,7 @@ import { subdomainProblem } from "@/lib/routing/address";
 import type { DnsRecord } from "@/server/domains/hosting";
 import { defaultTimeZone, floridaCounty } from "@/server/associations/florida-counties";
 import type { SiteStatus } from "@/server/associations/site-status";
-import { CommandRefused } from "@/server/commands/command";
+import { ARCHIVED_DEMO, CommandRefused, READ_ONLY } from "@/server/commands/command";
 import type { Tx } from "@/server/db/database";
 import { deliverRecorded, keptCopy, withheldAsDemonstration, type PendingEmail } from "@/server/mail/outbox";
 import { isMercuriusAddress, normaliseEmail } from "@/server/people/addresses";
@@ -105,6 +105,8 @@ export interface SetupManager {
   grantedAt: Date;
   /** Whether they have an authenticator app that staff could reset (D-126). */
   twoFactorEnabled: boolean;
+  /** False for a demo's fictional Manager, such as Dana Whitfield (D-150). */
+  canSignIn: boolean;
 }
 
 export interface SetupInvitation {
@@ -232,7 +234,7 @@ async function managersOf(tx: Tx, associationIds: string[]): Promise<Map<string,
   if (associationIds.length === 0) return byAssociation;
   const rows = await tx
     .selectFrom("staffConsole.associationManager")
-    .select(["associationId", "personId", "name", "email", "grantedAt", "twoFactorEnabled"])
+    .select(["associationId", "personId", "name", "email", "grantedAt", "twoFactorEnabled", "canSignIn"])
     .where("associationId", "in", associationIds)
     .orderBy("grantedAt")
     .orderBy("name")
@@ -245,6 +247,7 @@ async function managersOf(tx: Tx, associationIds: string[]): Promise<Map<string,
       email: row.email!,
       grantedAt: new Date(row.grantedAt!),
       twoFactorEnabled: row.twoFactorEnabled!,
+      canSignIn: row.canSignIn!,
     });
     byAssociation.set(row.associationId!, managers);
   }
@@ -513,6 +516,106 @@ export async function inviteManagerFromConsole(
   `.execute(tx);
   const { invitationId, messageId } = written[0]!;
   return { invitationId, pending: messageId ? { messageId, associationId, email: invitation.send } : null };
+}
+
+// ---------------------------------------------------------------------------
+// Send a new link for a Manager invitation
+// ---------------------------------------------------------------------------
+
+export const RESEND_INVITATION = "manager.resend_invitation";
+
+/**
+ * Why staff can't send a new link for an invitation from the Staff Console, or
+ * null when they can (D-238). Only while the Association has no Manager who can
+ * sign in (D-175), and only for the newest invitation to its address that was
+ * neither accepted nor withdrawn by a change of Management Firm (D-177).
+ */
+export function consoleResendRefusal(
+  invitation: Pick<SetupInvitation, "status">,
+  managers: Pick<SetupManager, "canSignIn">[],
+): string | null {
+  switch (invitation.status) {
+    case "accepted":
+      return "That invitation has been accepted.";
+    case "withdrawn":
+      return "A change of Management Firm withdrew that invitation, so it is never resent.";
+    case "replaced":
+      return "A newer invitation has been sent to that address. Send a new link for that one instead.";
+  }
+  if (managers.some((manager) => manager.canSignIn)) {
+    return "The Association has a Manager who can sign in, so resending invitations is theirs to do from the Workspace.";
+  }
+  return null;
+}
+
+/**
+ * Sends a new link for a Manager invitation from the Staff Console (D-238): a
+ * fresh invitation to the same address with 02's link and e-mail, so the old link
+ * stops working, as a resend from the Workspace does (D-068). The new invitation
+ * and its Mercurius activity entry, naming the one it replaces, are written in
+ * one transaction; the e-mail goes after it commits.
+ */
+export async function resendManagerInvitationFromConsole(
+  services: StaffServices,
+  staff: SignedInStaff,
+  associationId: string,
+  invitationId: string,
+): Promise<{ invitationId: string; email: string }> {
+  const now = services.clock.now();
+  try {
+    const { written, email, pending } = await services.database.transaction(async (tx) => {
+      const setup = await tx
+        .selectFrom("staffConsole.associationSetup")
+        .select(["leftAt", "archivedAt"])
+        .where("id", "=", associationId)
+        .executeTakeFirst();
+      if (!setup) throw new CommandRefused(RESEND_INVITATION, "There is no such Association.");
+      if (setup.leftAt) throw new CommandRefused(RESEND_INVITATION, READ_ONLY);
+      if (setup.archivedAt) throw new CommandRefused(RESEND_INVITATION, ARCHIVED_DEMO);
+
+      const previous = await tx
+        .selectFrom("staffConsole.managerInvitation")
+        .select(["email", "expiresAt", "accepted", "replaced", "withdrawn"])
+        .where("id", "=", invitationId)
+        .where("associationId", "=", associationId)
+        .executeTakeFirst();
+      if (!previous) throw new CommandRefused(RESEND_INVITATION, "There is no such invitation.");
+      const status = managerInvitationStatus(
+        {
+          expiresAt: new Date(previous.expiresAt!),
+          accepted: previous.accepted!,
+          replaced: previous.replaced!,
+          withdrawn: previous.withdrawn!,
+        },
+        now,
+      );
+      const managers = (await managersOf(tx, [associationId])).get(associationId) ?? [];
+      const refusal = consoleResendRefusal({ status }, managers);
+      if (refusal) throw new CommandRefused(RESEND_INVITATION, refusal);
+
+      const email = previous.email!;
+      const invitation = await prepareConsoleInvitation(tx, RESEND_INVITATION, { now, associationId, email });
+      const { rows } = await sql<{ invitationId: string; messageId: string | null }>`
+        select invitation_id as "invitationId", message_id as "messageId"
+        from staff_console.resend_manager_invitation(
+          ${staff.id}::uuid, ${now}, ${associationId}::uuid, ${invitationId}::uuid, ${invitation.tokenHash},
+          ${invitation.expiresAt}, ${invitation.subject}, ${invitation.keptBody}, ${invitation.withheld}
+        )
+      `.execute(tx);
+      const { invitationId: written, messageId } = rows[0]!;
+      return { written, email, pending: messageId ? { messageId, associationId, email: invitation.send } : null };
+    });
+    await deliverFromConsole(services, pending);
+    return { invitationId: written, email };
+  } catch (error) {
+    if (isPostgresError(error, "23514") || isPostgresError(error, "P0002")) {
+      throw new CommandRefused(
+        RESEND_INVITATION,
+        "Someone has just changed this Association's Managers or invitations. Reload the page and try again.",
+      );
+    }
+    throw error;
+  }
 }
 
 export async function deliverFromConsole(

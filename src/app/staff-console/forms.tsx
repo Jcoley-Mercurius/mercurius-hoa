@@ -32,6 +32,7 @@ import {
   resetDemoAction,
   resetManagerFactorAction,
   resetPasswordAction,
+  resendInvitationAction,
   resetSecondFactorAction,
   secondFactorAction,
   setUpDemoAction,
@@ -436,6 +437,17 @@ export function ResetManagerFactorForm({
         problem={state.fieldProblems?.phoneCheck}
       />
       <SubmitButton className="px-4 py-2 text-base">Reset {name}&apos;s second factor</SubmitButton>
+    </form>
+  );
+}
+
+/** Sends a new link for a Manager invitation; the old link stops working (D-238). */
+export function ResendInvitationForm({ associationId, invitationId }: { associationId: string; invitationId: string }) {
+  const [state, action] = useActionState(resendInvitationAction.bind(null, associationId, invitationId), EMPTY);
+  return (
+    <form action={action}>
+      <FormProblem message={state.problem} />
+      <SubmitButton className="px-4 py-2 text-base">Send a new link</SubmitButton>
     </form>
   );
 }
