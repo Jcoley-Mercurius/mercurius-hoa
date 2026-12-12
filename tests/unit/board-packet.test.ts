@@ -202,6 +202,34 @@ describe("the packet's structure (D-054)", () => {
   });
 });
 
+/**
+ * A packet with a second Bid Request, fence repair, after the landscape one: its
+ * two Bids, from the same Candidates as two of the landscape Bids, are Bids 7
+ * and 8, and Estero Lawn Works' file couldn't be put in the PDF.
+ */
+function twoSectionPacket() {
+  const fencing = {
+    ...LANDSCAPE,
+    id: "fencing",
+    title: "Perimeter fence repair",
+    candidates: [CANDIDATES[2]!, CANDIDATES[0]!],
+  };
+  const agenda = [
+    ...NOTICE.agenda,
+    { ...NOTICE.agenda[3]!, id: "item-6", position: 6, title: "Consider Bids for fence repair", bidRequestId: "fencing" },
+  ];
+  return boardPacket(
+    packetInput({
+      notice: { ...packetInput().notice, content: { ...NOTICE, agenda } },
+      bidRequests: new Map([
+        ["landscape", LANDSCAPE],
+        ["fencing", fencing],
+      ]),
+      bidFilesLeftOut: new Set(["Estero Lawn Works-file"]),
+    }),
+  );
+}
+
 describe("the appendix of Bids (D-054, D-161)", () => {
   it("lists the latest version of each Bid in the comparison, alphabetical by Vendor, each with its bookmark", () => {
     const packet = boardPacket(packetInput());
@@ -244,26 +272,7 @@ describe("the appendix of Bids (D-054, D-161)", () => {
   });
 
   it("numbers the Bids across sections, in section order, and says when one couldn't be put in the file", () => {
-    const fencing = {
-      ...LANDSCAPE,
-      id: "fencing",
-      title: "Perimeter fence repair",
-      candidates: [CANDIDATES[2]!, CANDIDATES[0]!],
-    };
-    const agenda = [
-      ...NOTICE.agenda,
-      { ...NOTICE.agenda[3]!, id: "item-6", position: 6, title: "Consider Bids for fence repair", bidRequestId: "fencing" },
-    ];
-    const packet = boardPacket(
-      packetInput({
-        notice: { ...packetInput().notice, content: { ...NOTICE, agenda } },
-        bidRequests: new Map([
-          ["landscape", LANDSCAPE],
-          ["fencing", fencing],
-        ]),
-        bidFilesLeftOut: new Set(["Estero Lawn Works-file"]),
-      }),
-    );
+    const packet = twoSectionPacket();
     expect(packet.appendix.slice(5).map(({ number, bookmark, where }) => ({ number, bookmark, where }))).toEqual([
       { number: 6, bookmark: "Bid 6: Mangrove Maintenance (Section 1)", where: "Follows this page" },
       {
@@ -274,6 +283,35 @@ describe("the appendix of Bids (D-054, D-161)", () => {
       { number: 8, bookmark: "Bid 8: Gulfline Grounds LLC (Section 2)", where: "Follows this page" },
     ]);
     expect(packet.appendix[6]!.included).toBe(false);
+  });
+
+  it("names each original-Bid cell's appendix entry by the divider's number, section by section (D-245)", async () => {
+    const packet = twoSectionPacket();
+    const originals = packet.bidRequests.map((section) =>
+      section.comparisonPages.flatMap((page) => page.summaryRows.find((row) => row.key === "original")!.cells.map((cell) => cell.lines)),
+    );
+    expect(originals[1]).toEqual([
+      [
+        "Version 1 as received: Bid 7 in the appendix list. Not in this file: it couldn't be read as a PDF. It is in the Workspace.",
+      ],
+      ["Version 1 as received (PDF): Bid 8 in the appendix"],
+    ]);
+    // Every cell, in both sections, names the entry the divider lists for that Vendor.
+    const vendors = packet.bidRequests.flatMap((section) => section.comparisonPages.flatMap((page) => page.vendors));
+    expect(vendors.map((vendor, index) => `${vendor.businessName}: ${originals.flat()[index]![0]!.match(/Bid (\d+)/)![1]}`)).toEqual(
+      packet.appendix.map((bid) => `${bid.vendor}: ${bid.number}`),
+    );
+
+    const [, , second] = comparisonTables(await boardPacketHtml(packet));
+    expect(text(second!)).toContain("Version 1 as received (PDF): Bid 8 in the appendix");
+    expect(second).not.toContain("href");
+  });
+
+  it("says in a left-out Bid's cell that it isn't in this file, in the divider's words (D-245)", () => {
+    const packet = boardPacket(packetInput({ bidFilesLeftOut: new Set(["Banyan Landscape Group-file"]) }));
+    const [banyan] = packet.bidRequests[0]!.comparisonPages[0]!.summaryRows.find((row) => row.key === "original")!.cells;
+    expect(banyan!.lines).toEqual([`Version 1 as received: Bid 1 in the appendix list. ${packet.appendix[0]!.where}`]);
+    expect(packet.appendix[0]!.included).toBe(false);
   });
 
   it("prints a divider page that lists the Bids as supplied by the Vendors, who may not have made them accessible", async () => {
@@ -351,8 +389,9 @@ describe("the Bid Comparison's printed pages (D-054)", () => {
 
   it("names the original Bid in words, with no link a director couldn't follow", async () => {
     const [first] = comparisonTables(await boardPacketHtml(boardPacket(packetInput())));
-    expect(text(first!)).toContain("Version 1 as received (PDF)");
+    expect(text(first!)).toContain("Version 1 as received (PDF): Bid 1 in the appendix");
     expect(first).not.toContain("<a ");
+    expect(first).not.toContain("href");
   });
 });
 
