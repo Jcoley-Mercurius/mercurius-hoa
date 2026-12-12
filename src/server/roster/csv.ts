@@ -1,6 +1,7 @@
 /**
  * Reading a CSV a Manager made in a spreadsheet: the shared parser shape for the
- * Roster upload (D-056) and the bulk-invite CSV (D-146). Pure.
+ * Roster upload (D-056) and the bulk-invite CSV (D-146). Writing a cell of any
+ * CSV the app hands out, guarded so a spreadsheet won't run it (D-237). Pure.
  *
  * Each caller names its columns. The reader matches headers loosely ("Parcel ID",
  * "parcel_id" and "PARCEL-ID" are the same column), refuses a header it doesn't
@@ -24,7 +25,7 @@ export interface CsvProblem {
 
 export interface CsvRow<Key extends string> {
   row: number;
-  /** Every column's cell, trimmed; empty when the row leaves it blank. */
+  /** Every column's cell, trimmed, without an export's formula guard (D-237); empty when the row leaves it blank. */
   cells: Record<Key, string>;
 }
 
@@ -40,6 +41,28 @@ export interface CsvTable<Key extends string> {
  * (120 Parcels is about 15 KB), and under the 1 MB a Workspace form may send.
  */
 export const MAX_CSV_BYTES = 900 * 1024;
+
+/** A cell a spreadsheet would read as a formula, or as the start of one (D-237). */
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+/**
+ * A cell of a CSV the app writes: a `'` before a cell a spreadsheet would read
+ * as a formula (D-237), then quoted when it holds a comma, quote or line break.
+ * Only the exported copy changes; the record as stored never does.
+ */
+export function csvCell(value: string): string {
+  const safe = FORMULA_START.test(value) ? `'${value}` : value;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+/**
+ * A cell as read back: the one `'` that `csvCell` put before a guarded cell is
+ * taken off, so an exported file uploads again unchanged. A `'` before anything
+ * else is the cell's own.
+ */
+export function unguardedCell(cell: string): string {
+  return cell.startsWith("'") && FORMULA_START.test(cell.slice(1)) ? cell.slice(1) : cell;
+}
 
 /** Reads a CSV into rows of the named columns, with every problem found. */
 export function readCsvTable<Key extends string>(text: string, columns: readonly CsvColumn<Key>[]): CsvTable<Key> {
@@ -93,7 +116,7 @@ export function readCsvTable<Key extends string>(text: string, columns: readonly
     const cells = Object.fromEntries(columns.map((column) => [column.key, ""])) as Record<Key, string>;
     record.cells.forEach((cell, index) => {
       const key = positions[index];
-      if (key) cells[key] = cell.trim();
+      if (key) cells[key] = unguardedCell(cell.trim()).trim();
       else if (index >= header.cells.length && cell.trim() !== "") {
         problems.push({ row: record.row, message: "This row has more cells than the header has columns." });
       }

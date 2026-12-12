@@ -72,6 +72,15 @@ describe("the export's CSVs", () => {
     );
   });
 
+  it("puts a ' before every cell a spreadsheet would read as a formula, quoting it where it must", () => {
+    const cells = ["=1+1", "+1 555 0100", "-5 Elm St", "@SUM(A1)", "\tTabbed", "\rReturn", "=HYPERLINK(\"x\"), now"];
+    expect(toCsv(["=header"], cells.map((cell) => ({ "=header": cell })))).toBe(
+      ["'=header", "'=1+1", "'+1 555 0100", "'-5 Elm St", "'@SUM(A1)", "'\tTabbed", "\"'\rReturn\"", `"'=HYPERLINK(""x""), now"`, ""].join("\r\n"),
+    );
+    // Only a cell that starts with one is guarded.
+    expect(toCsv(["a"], [{ a: "1 + 1 = 2" }, { a: "it's" }])).toBe("a\r\n1 + 1 = 2\r\nit's\r\n");
+  });
+
   it("writes only the header for an empty table", () => {
     expect(toCsv(["id", "name"], [])).toBe("id,name\r\n");
   });

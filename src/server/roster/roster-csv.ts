@@ -1,5 +1,5 @@
 import { isCalendarDate } from "@/server/commands/fields";
-import { readCsvTable, type CsvColumn, type CsvProblem } from "./csv";
+import { csvCell, readCsvTable, type CsvColumn, type CsvProblem } from "./csv";
 
 /**
  * The Roster CSV diff (D-056): parse an upload with an error preview, match it
@@ -612,9 +612,4 @@ export function rosterCsv(roster: RosterContents, { includeContacts }: { include
     }
   }
   return `${lines.map((line) => line.map(csvCell).join(",")).join("\r\n")}\r\n`;
-}
-
-/** A CSV cell, quoted when it holds a comma, quote or line break. */
-export function csvCell(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }

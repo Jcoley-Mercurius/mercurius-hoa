@@ -1,5 +1,6 @@
 import { isCalendarDate } from "@/server/commands/fields";
 import type { CandidateSource } from "@/server/db/schema.generated";
+import { csvCell } from "@/server/roster/csv";
 import { formatRate } from "./terms";
 
 /**
@@ -161,7 +162,7 @@ const CSV_COLUMNS: readonly { header: string; cell: (entry: FeeEntry, timeZone: 
 /**
  * The ledger as a CSV for Mercurius finance, oldest entry first, with amounts as
  * plain numbers (1234.50). Demo entries are left out (D-152). A cell that a
- * spreadsheet would read as a formula is prefixed with an apostrophe.
+ * spreadsheet would read as a formula is prefixed with an apostrophe (D-237).
  */
 export function ledgerCsv(entries: readonly FeeEntry[], timeZone: string): string {
   const rows = entries
@@ -172,11 +173,6 @@ export function ledgerCsv(entries: readonly FeeEntry[], timeZone: string): strin
     ...rows.map((entry) => CSV_COLUMNS.map((column) => column.cell(entry, timeZone))),
   ];
   return `${lines.map((line) => line.map(csvCell).join(",")).join("\r\n")}\r\n`;
-}
-
-function csvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 /** Cents as a plain number of dollars, two places: 123450 is "1234.50". */
