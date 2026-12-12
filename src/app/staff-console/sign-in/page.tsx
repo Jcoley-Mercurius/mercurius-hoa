@@ -8,11 +8,11 @@ import { currentStaff } from "../session";
 
 export const metadata: Metadata = { title: "Sign in" };
 
-type Props = { searchParams: Promise<{ next?: string; reset?: string }> };
+type Props = { searchParams: Promise<{ next?: string; reset?: string; invited?: string }> };
 
 /** Staff sign in with their Mercurius address, password and authenticator (D-126). */
 export default async function SignIn({ searchParams }: Props) {
-  const { next: rawNext, reset } = await searchParams;
+  const { next: rawNext, reset, invited } = await searchParams;
   const next = safeNext(rawNext);
   const staff = await currentStaff();
   if (staff?.twoFactorEnabled) redirect(next ?? "/");
@@ -21,6 +21,11 @@ export default async function SignIn({ searchParams }: Props) {
       {reset && (
         <p role="status" className="mb-6 rounded-md border-2 border-primary p-4">
           Your password has been changed. Sign in with it now, then enter the code from your authenticator app.
+        </p>
+      )}
+      {invited && (
+        <p role="status" className="mb-6 rounded-md border-2 border-primary p-4">
+          Your password is set. Sign in with it now, then set up your authenticator app.
         </p>
       )}
       <p className="mb-6 max-w-prose">

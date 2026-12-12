@@ -319,7 +319,12 @@ test("the Workspace and the Board Packet share-link viewer, as a Manager of Hero
 });
 
 test("the Staff Console", async ({ page }) => {
-  for (const path of ["/sign-in/code", "/forgot-password", `/reset-password/${unknownToken()}`]) {
+  for (const path of [
+    "/sign-in/code",
+    "/forgot-password",
+    `/reset-password/${unknownToken()}`,
+    `/invitation/${unknownToken()}`,
+  ]) {
     await visit(page, address("staff", path));
   }
 

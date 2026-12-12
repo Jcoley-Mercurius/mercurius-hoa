@@ -1430,13 +1430,65 @@ export interface StaffConsoleReferralRequestScopeLine {
   scopeLineId: string | null;
 }
 
+export interface StaffConsoleStaffInvitation {
+  accepted: boolean | null;
+  email: string | null;
+  expiresAt: Timestamp | null;
+  id: string | null;
+  invitedAt: Timestamp | null;
+  invitedByName: string | null;
+  name: string | null;
+  replaced: boolean | null;
+  restores: boolean | null;
+  withdrawn: boolean | null;
+}
+
 export interface StaffConsoleStaffMember {
   createdAt: Timestamp | null;
   email: string | null;
+  fictional: boolean | null;
   id: string | null;
   name: string | null;
+  removedAt: Timestamp | null;
+  removedByName: string | null;
   signInDisabled: boolean | null;
   twoFactorEnabled: boolean | null;
+}
+
+export interface StaffInvitation {
+  email: string;
+  expiresAt: Timestamp;
+  id: Generated<string>;
+  invitedAt: Timestamp;
+  invitedBy: string;
+  invitedByName: string;
+  name: string;
+  sequence: Generated<Int8>;
+  tokenHash: string;
+}
+
+export interface StaffInvitationAcceptance {
+  acceptedAt: Timestamp;
+  invitationId: string;
+  staffId: string;
+}
+
+export interface StaffInvitationWithdrawal {
+  invitationId: string;
+  withdrawnAt: Timestamp;
+  withdrawnBy: string;
+  withdrawnByName: string;
+}
+
+export interface StaffMembershipChange {
+  actorId: string;
+  actorName: string;
+  change: string;
+  id: Generated<string>;
+  invitationId: string | null;
+  occurredAt: Timestamp;
+  sequence: Generated<Int8>;
+  staffId: string;
 }
 
 export interface StaffSession {
@@ -1600,6 +1652,10 @@ export interface DB {
   siteStatusEvent: SiteStatusEvent;
   "staff.account": StaffAccount;
   "staff.attempt": StaffAttempt;
+  "staff.invitation": StaffInvitation;
+  "staff.invitationAcceptance": StaffInvitationAcceptance;
+  "staff.invitationWithdrawal": StaffInvitationWithdrawal;
+  "staff.membershipChange": StaffMembershipChange;
   "staff.session": StaffSession;
   "staff.twoFactor": StaffTwoFactor;
   "staff.user": StaffUser;
@@ -1616,6 +1672,7 @@ export interface DB {
   "staffConsole.referralRequest": StaffConsoleReferralRequest;
   "staffConsole.referralRequestDocument": StaffConsoleReferralRequestDocument;
   "staffConsole.referralRequestScopeLine": StaffConsoleReferralRequestScopeLine;
+  "staffConsole.staffInvitation": StaffConsoleStaffInvitation;
   "staffConsole.staffMember": StaffConsoleStaffMember;
   storedFile: StoredFile;
   unsortedFile: UnsortedFile;

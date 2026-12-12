@@ -18,6 +18,7 @@ import {
 import { MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
 import type { Enrolment } from "@/server/people/sign-in";
 import {
+  acceptStaffInvitationAction,
   beginEnrolmentAction,
   beginInstructionUploadAction,
   changeFirmAction,
@@ -27,16 +28,20 @@ import {
   connectDomainAction,
   createAssociationAction,
   forgotPasswordAction,
+  inviteStaffAction,
   recordDepartureAction,
   releaseDomainAction,
+  removeStaffAction,
   resetDemoAction,
   resetManagerFactorAction,
   resetPasswordAction,
   resendInvitationAction,
+  resendStaffInvitationAction,
   resetSecondFactorAction,
   secondFactorAction,
   setUpDemoAction,
   signInAction,
+  withdrawStaffInvitationAction,
   type FormState,
 } from "./actions";
 
@@ -226,6 +231,98 @@ export function ResetSecondFactorForm({ memberId, name }: { memberId: string; na
     <form action={action}>
       <FormProblem message={state.problem} />
       <SubmitButton className="px-4 py-2 text-base">Reset {name}&apos;s second factor</SubmitButton>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Inviting and removing staff (D-247)
+// ---------------------------------------------------------------------------
+
+export function InviteStaffForm() {
+  const [state, action] = useActionState(inviteStaffAction, EMPTY);
+  const problems = state.fieldProblems ?? {};
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <Field
+        label="Name"
+        name="name"
+        autoComplete="off"
+        defaultValue={state.values?.name}
+        required
+        problem={problems.name}
+      />
+      <Field
+        label="Mercurius e-mail address"
+        hint="They're e-mailed a link to set a password, which works once and lasts 7 days."
+        name="email"
+        type="email"
+        autoComplete="off"
+        defaultValue={state.values?.email}
+        required
+        problem={problems.email}
+      />
+      <SubmitButton>Send the invitation</SubmitButton>
+    </form>
+  );
+}
+
+export function ResendStaffInvitationForm({ invitationId, email }: { invitationId: string; email: string }) {
+  const [state, action] = useActionState(resendStaffInvitationAction.bind(null, invitationId), EMPTY);
+  return (
+    <form action={action}>
+      <FormProblem message={state.problem} />
+      <SubmitButton className="px-4 py-2 text-base">
+        Send a new link<span className="sr-only"> to {email}</span>
+      </SubmitButton>
+    </form>
+  );
+}
+
+export function WithdrawStaffInvitationForm({ invitationId, email }: { invitationId: string; email: string }) {
+  const [state, action] = useActionState(withdrawStaffInvitationAction.bind(null, invitationId), EMPTY);
+  return (
+    <form action={action}>
+      <FormProblem message={state.problem} />
+      <SubmitButton className="px-4 py-2 text-base">
+        Withdraw<span className="sr-only"> the invitation to {email}</span>
+      </SubmitButton>
+    </form>
+  );
+}
+
+export function RemoveStaffForm({ memberId, name }: { memberId: string; name: string }) {
+  const [state, action] = useActionState(removeStaffAction.bind(null, memberId), EMPTY);
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <CheckboxField
+        label={`Remove ${name} from the Staff Console`}
+        hint="Their sign-in stops and they are signed out at once. Their name stays on everything they did. To bring them back, invite them again at the same address."
+        name="confirm"
+        value="yes"
+      />
+      <SubmitButton className="px-4 py-2 text-base">Remove {name}</SubmitButton>
+    </form>
+  );
+}
+
+/** Where a staff invitation's link opens: the invitee sets a password. */
+export function AcceptStaffInvitationForm({ token }: { token: string }) {
+  const [state, action] = useActionState(acceptStaffInvitationAction.bind(null, token), EMPTY);
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <Field
+        label="Password"
+        hint={`At least ${MIN_PASSWORD_LENGTH} characters.`}
+        name="password"
+        type="password"
+        autoComplete="new-password"
+        required
+      />
+      <SubmitButton>Set my password</SubmitButton>
     </form>
   );
 }
