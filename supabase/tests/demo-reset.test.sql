@@ -8,7 +8,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(39);
+select plan(41);
 
 -- The Old demo, with a former subdomain and its own domain; two fresh seeds; a
 -- seed that never finished; and a Real Association.
@@ -219,6 +219,13 @@ select throws_ok(
   '42501', null,
   'only a staff member resets from the Staff Console'
 );
+-- Its own domain has stopped working by the time of the next reset (D-239).
+select is(
+  (select staff_console.record_own_domain_check('00000000-0000-4000-8000-00000000de21', now(),
+     '00000000-0000-4000-8000-00000000de02', 'pgtap-reset.example', false)),
+  'unconfigured'::public.own_domain_change,
+  'a check finds the fresh copy''s own domain stopped working'
+);
 select lives_ok(
   $$ select staff_console.reset_demo('00000000-0000-4000-8000-00000000de21', now(),
        '00000000-0000-4000-8000-00000000de02', '00000000-0000-4000-8000-00000000de03') $$,
@@ -234,6 +241,12 @@ select results_eq(
        ('00000000-0000-4000-8000-00000000de03'::uuid, true, false, null::uuid, null::text, null::text,
         '00000000-0000-4000-8000-00000000de02'::uuid) $$,
   'staff see which copy is archived, who reset it, and what replaced it'
+);
+select results_eq(
+  $$ select own_domain, own_domain_configured from staff_console.association_setup
+     where id = '00000000-0000-4000-8000-00000000de03' $$,
+  $$ values ('pgtap-reset.example'::text, false) $$,
+  'an own domain that stopped working moves to the fresh copy unconfigured'
 );
 select results_eq(
   $$ select person_id from staff_console.association_manager

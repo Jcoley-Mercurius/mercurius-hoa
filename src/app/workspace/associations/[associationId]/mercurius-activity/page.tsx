@@ -31,9 +31,16 @@ function describe(entry: AuditEntry): string {
         ? `Connected the Association's own domain, ${String(detail.domain)}`
         : `Connected the Association's own domain, ${String(detail.domain)}, waiting for its DNS records`;
     case "domain.check":
+      // Checks logged before D-239 carry no change, and a passing one always read as the first.
+      if (detail.change === "unconfigured") {
+        return `Checked ${String(detail.domain)}: it has stopped working, so the Mercurius address no longer redirects to it and serves the website again`;
+      }
+      if (detail.configured && (detail.change === "configured" || !("change" in detail))) {
+        return `Checked ${String(detail.domain)}: it works, and the Mercurius address now redirects to it`;
+      }
       return detail.configured
-        ? `Checked ${String(detail.domain)}: it works, and the Mercurius address now redirects to it`
-        : `Checked ${String(detail.domain)}: its DNS records aren't set yet`;
+        ? `Checked ${String(detail.domain)}: it still works, and the Mercurius address still redirects to it`
+        : `Checked ${String(detail.domain)}: its DNS records aren't set`;
     case "domain.release":
       return `Released the Association's own domain, ${String(detail.domain)}`;
     case "association.change_firm": {

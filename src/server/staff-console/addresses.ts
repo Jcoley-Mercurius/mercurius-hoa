@@ -181,14 +181,23 @@ export async function connectOwnDomain(
 }
 
 /**
- * Asks hosting whether the own domain is configured yet. Once it is, the
- * subdomain redirects to it. Each check is logged.
+ * What a check changed: the domain became configured, so the subdomain now
+ * redirects to it; it stopped working, so the subdomain serves the site again
+ * (D-239); or null, nothing.
+ */
+export type OwnDomainCheckChange = "configured" | "unconfigured" | null;
+
+/**
+ * Asks hosting whether the own domain is configured, at any time while one is
+ * connected. Found configured, the subdomain redirects to it; found broken
+ * after it was configured, the subdomain serves the site again (D-239). Each
+ * check is logged.
  */
 export async function checkOwnDomain(
   services: StaffServices,
   staff: SignedInStaff,
   associationId: string,
-): Promise<{ domain: string; configured: boolean }> {
+): Promise<{ domain: string; configured: boolean; change: OwnDomainCheckChange }> {
   const domain = await services.database.transaction(async (tx) => {
     const facts = await addressFacts(tx, CHECK_DOMAIN, associationId);
     if (!facts.ownDomain) throw new CommandRefused(CHECK_DOMAIN, "This Association has no own domain to check.");
@@ -196,14 +205,16 @@ export async function checkOwnDomain(
   });
 
   const setup = await callHosting(CHECK_DOMAIN, () => services.hosting.check(domain));
-  await recordWithStaffFunction(services, CHECK_DOMAIN, (tx) =>
-    sql`
+  let change: OwnDomainCheckChange = null;
+  await recordWithStaffFunction(services, CHECK_DOMAIN, async (tx) => {
+    const { rows } = await sql<{ change: OwnDomainCheckChange }>`
       select staff_console.record_own_domain_check(
         ${staff.id}::uuid, ${services.clock.now()}, ${associationId}::uuid, ${domain}, ${setup.configured}
-      )
-    `.execute(tx),
-  );
-  return { domain, configured: setup.configured };
+      ) as change
+    `.execute(tx);
+    change = rows[0]?.change ?? null;
+  });
+  return { domain, configured: setup.configured, change };
 }
 
 /**

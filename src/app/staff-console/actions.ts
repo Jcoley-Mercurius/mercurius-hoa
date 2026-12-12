@@ -235,6 +235,8 @@ export type AddressDone =
   | "subdomain"
   | "connected"
   | "configured"
+  | "still-configured"
+  | "stopped-working"
   | "not-configured"
   | "released"
   | "left"
@@ -280,8 +282,10 @@ export async function connectDomainAction(associationId: string, _previous: Form
 
 export async function checkDomainAction(associationId: string): Promise<FormState> {
   return addressAction(associationId, {}, async (staff) => {
-    const { configured } = await checkOwnDomain(staffServices(), staff, associationId);
-    return configured ? "configured" : "not-configured";
+    const { configured, change } = await checkOwnDomain(staffServices(), staff, associationId);
+    if (change === "configured") return "configured";
+    if (change === "unconfigured") return "stopped-working";
+    return configured ? "still-configured" : "not-configured";
   });
 }
 

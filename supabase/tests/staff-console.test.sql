@@ -140,7 +140,9 @@ select columns_are('staff_console', 'association_setup',
     'firm_name', 'firm_phone',
     -- Whether a demo is archived by a reset, by whom, and which copy replaced
     -- which (ticket 46).
-    'archived_at', 'archived_from_subdomain', 'replaced_by', 'archived_by_kind', 'archived_by_name', 'replaces'],
+    'archived_at', 'archived_from_subdomain', 'replaced_by', 'archived_by_kind', 'archived_by_name', 'replaces',
+    -- When its own domain stopped working, if it has (ticket 112).
+    'own_domain_unconfigured_at'],
   'the setup view shows no budget, and no record or homepage field but the firm''s public contact');
 select columns_are('staff_console', 'association_manager',
   array['association_id', 'person_id', 'name', 'email', 'granted_at',

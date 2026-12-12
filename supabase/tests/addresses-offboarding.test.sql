@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(43);
+select plan(54);
 
 insert into public.association (id, created_at, subdomain, demo, legal_name, display_name, county, time_zone) values
   ('00000000-0000-4000-8000-0000000006a1', now(), 'pgtap-addr-a', false, 'Alpha Homeowners'' Association, Inc.', 'Alpha', 'Lee', 'America/New_York'),
@@ -153,10 +153,18 @@ select results_eq(
 );
 reset role;
 
+-- A check that changes nothing records no event (D-239).
 set local role hoa_staff;
-select lives_ok(
-  $$ select staff_console.record_own_domain_check('00000000-0000-4000-8000-0000000006e1', now(),
-       '00000000-0000-4000-8000-0000000006a1', 'alpha.pgtap.example', true) $$,
+select is(
+  (select staff_console.record_own_domain_check('00000000-0000-4000-8000-0000000006e1', now(),
+       '00000000-0000-4000-8000-0000000006a1', 'alpha.pgtap.example', false)),
+  null,
+  'a failed check on a domain not yet configured records nothing'
+);
+select is(
+  (select staff_console.record_own_domain_check('00000000-0000-4000-8000-0000000006e1', now(),
+       '00000000-0000-4000-8000-0000000006a1', 'alpha.pgtap.example', true)),
+  'configured'::public.own_domain_change,
   'a check that finds the domain configured is recorded'
 );
 reset role;
@@ -167,6 +175,76 @@ select results_eq(
   'once configured, the subdomain knows to redirect to it'
 );
 reset role;
+
+set local role hoa_staff;
+select is(
+  (select staff_console.record_own_domain_check('00000000-0000-4000-8000-0000000006e1', now(),
+       '00000000-0000-4000-8000-0000000006a1', 'alpha.pgtap.example', true)),
+  null,
+  'a passing check on a configured domain records nothing'
+);
+-- A failed check on a configured domain ends the redirect (D-239).
+select is(
+  (select staff_console.record_own_domain_check('00000000-0000-4000-8000-0000000006e1', now(),
+       '00000000-0000-4000-8000-0000000006a1', 'alpha.pgtap.example', false)),
+  'unconfigured'::public.own_domain_change,
+  'a failed check on a configured domain records that it stopped working'
+);
+select results_eq(
+  $$ select own_domain_configured, own_domain_unconfigured_at is not null
+     from staff_console.association_setup where id = '00000000-0000-4000-8000-0000000006a1' $$,
+  $$ values (false, true) $$,
+  'staff see that the domain stopped working, and when'
+);
+reset role;
+set local role hoa_app;
+select results_eq(
+  $$ select matched, own_domain, own_domain_configured from public.site_address('pgtap-addr-a', null) $$,
+  $$ values ('subdomain'::text, 'alpha.pgtap.example'::text, false) $$,
+  'once it stops working, the subdomain serves the site again'
+);
+reset role;
+
+set local role hoa_staff;
+select is(
+  (select staff_console.record_own_domain_check('00000000-0000-4000-8000-0000000006e1', now(),
+       '00000000-0000-4000-8000-0000000006a1', 'alpha.pgtap.example', false)),
+  null,
+  'a further failed check records nothing more'
+);
+select is(
+  (select staff_console.record_own_domain_check('00000000-0000-4000-8000-0000000006e1', now(),
+       '00000000-0000-4000-8000-0000000006a1', 'alpha.pgtap.example', true)),
+  'configured'::public.own_domain_change,
+  'a check that finds it configured again is recorded'
+);
+select results_eq(
+  $$ select own_domain_configured, own_domain_unconfigured_at is null
+     from staff_console.association_setup where id = '00000000-0000-4000-8000-0000000006a1' $$,
+  $$ values (true, true) $$,
+  'configured again, it no longer shows as stopped'
+);
+reset role;
+set local role hoa_app;
+select results_eq(
+  $$ select own_domain_configured from public.site_address('pgtap-addr-a', null) $$,
+  $$ values (true) $$,
+  'configured again, the subdomain redirects to it again'
+);
+reset role;
+
+select results_eq(
+  $$ select array_agg(change::text order by sequence) from public.own_domain_event
+     where association_id = '00000000-0000-4000-8000-0000000006a1' $$,
+  $$ values (array['connected', 'configured', 'unconfigured', 'configured']::text[]) $$,
+  'only the checks that changed something recorded an event'
+);
+select results_eq(
+  $$ select array_agg(coalesce(detail->>'change', '-') order by id) from public.audit_log
+     where association_id = '00000000-0000-4000-8000-0000000006a1' and command = 'domain.check' $$,
+  $$ values (array['-', 'configured', '-', 'unconfigured', '-', 'configured']::text[]) $$,
+  'every check is logged, with the event it recorded'
+);
 
 set local role hoa_staff;
 select lives_ok(
@@ -191,7 +269,8 @@ reset role;
 select results_eq(
   $$ select array_agg(command order by id) from public.audit_log
      where association_id = '00000000-0000-4000-8000-0000000006a1' and command like 'domain.%' $$,
-  $$ values (array['domain.connect', 'domain.check', 'domain.release']::text[]) $$,
+  $$ values (array['domain.connect', 'domain.check', 'domain.check', 'domain.check', 'domain.check',
+                   'domain.check', 'domain.check', 'domain.release']::text[]) $$,
   'connecting, checking and releasing are each Mercurius activity'
 );
 

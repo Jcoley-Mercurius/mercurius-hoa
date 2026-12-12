@@ -65,7 +65,7 @@ export type MeetingType = "board_meeting" | "members_meeting";
 
 export type NoticeDuty = "actual_notice" | "affidavit" | "board_posting" | "bylaws_rule" | "fourteen_day" | "hyperlinked_email";
 
-export type OwnDomainChange = "configured" | "connected" | "released";
+export type OwnDomainChange = "configured" | "connected" | "released" | "unconfigured";
 
 export type PriceBasis = "one_time" | "per_month" | "per_year" | "unit_rates";
 
@@ -935,6 +935,7 @@ export interface OwnDomainCurrent {
   connectedAt: Timestamp | null;
   dnsRecords: Json | null;
   domain: string | null;
+  unconfiguredAt: Timestamp | null;
 }
 
 export interface OwnDomainEvent {
@@ -1284,6 +1285,7 @@ export interface StaffConsoleAssociationSetup {
   ownDomainConfigured: boolean | null;
   ownDomainConnectedAt: Timestamp | null;
   ownDomainDnsRecords: Json | null;
+  ownDomainUnconfiguredAt: Timestamp | null;
   replacedBy: string | null;
   replaces: string | null;
   siteStatus: string | null;
