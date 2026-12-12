@@ -324,7 +324,7 @@ describe("a Members' Meeting's deadlines", () => {
 // Noticed earlier on the previous website (D-144)
 // ---------------------------------------------------------------------------
 
-describe("a meeting noticed earlier on the previous website (D-144)", () => {
+describe("a meeting noticed earlier on the previous website (D-144, D-236)", () => {
   // Monday 14 December 2026 at 6:30 pm EST: a Board Meeting due on the website by
   // Saturday the 12th at 6:30 pm (23:30Z), and an annual Members' Meeting due by
   // Monday 30 November at 7:00 pm (00:00Z on 1 December).
@@ -353,6 +353,20 @@ describe("a meeting noticed earlier on the previous website (D-144)", () => {
     "a Board Meeting published %s",
     (_label, publishAt, earlier, late, lateWarning, noticedEarlier) => {
       expect(board(publishAt, earlier)).toMatchObject({ late, lateWarning, noticedEarlier });
+    },
+  );
+
+  // Each published late here; only an earlier posting there by the deadline stands in for the warning.
+  it.each([
+    // earlier posting, warning, note
+    ["before the deadline", "2026-12-12T15:00:00Z", false, true],
+    ["exactly at the deadline", "2026-12-12T23:30:00Z", false, true],
+    ["a second after the deadline", "2026-12-12T23:30:01Z", true, false],
+    ["24 hours before the meeting", "2026-12-13T23:30:00Z", true, false],
+  ] satisfies [string, string, boolean, boolean][])(
+    "a late Board Meeting first posted on the previous website %s",
+    (_label, earlier, lateWarning, noticedEarlier) => {
+      expect(board("2026-12-14T15:00:00Z", new Date(earlier))).toMatchObject({ late: true, lateWarning, noticedEarlier });
     },
   );
 

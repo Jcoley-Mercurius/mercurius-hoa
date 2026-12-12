@@ -35,7 +35,8 @@ import { createTestAssociation, invitedManager, upload } from "./support";
  * Notice; the Manager may record when it was first posted there, with optional
  * evidence that is never Published. The late check still runs on the publish
  * time here, and the Workspace notes the earlier posting in place of the late
- * warning; the Notices Page shows only the publish time here. A list of bids
+ * warning when that posting was by the deadline (D-236); the Notices Page shows
+ * only the publish time here. A list of bids
  * from the old site within the past year is uploaded into section e and leaves
  * the Owner Area 12 months after bidding closed.
  */
@@ -129,6 +130,33 @@ describe("a meeting noticed earlier on the previous website (D-144)", () => {
 
     const [summary] = await listNotices(database, associationId);
     expect(summary).toMatchObject({ firstPostedOnPreviousWebsite: FIRST_POSTED_AT, published: { late: true } });
+  });
+
+  it("posted there after the deadline too, a late Publish still needs its warning acknowledged (D-236)", async () => {
+    const { associationId, manager } = await association();
+    const noticeId = await reentered(associationId, manager);
+    clock.set(LATE);
+    // Sunday 13 December at 9:00 am EST: on the old site, but after the deadline as well.
+    await run(recordPreviousWebsitePosting, manager, {
+      associationId,
+      noticeId,
+      firstPostedOn: "2026-12-13",
+      firstPostedTime: "09:00",
+    });
+
+    const before = (await getNotice(database, associationId, noticeId))!;
+    expect(before.firstPostedOnPreviousWebsite).toEqual(new Date("2026-12-13T14:00:00Z"));
+    expect(workingDeadline(before, LATE)).toMatchObject({
+      websiteDeadline: DEADLINE,
+      late: true,
+      lateWarning: true,
+      noticedEarlier: false,
+    });
+
+    expect(await refusal(run(publishNotice, manager, { associationId, noticeId }))).toMatch(/^This Notice is late/);
+    await run(publishNotice, manager, { associationId, noticeId, acknowledgeLate: true });
+    expect((await lastAudit(associationId))?.detail).toMatchObject({ late: true, lateWarningAcknowledged: true });
+    expect((await lastAudit(associationId))?.detail).not.toHaveProperty("noticedEarlierOnPreviousWebsite");
   });
 
   it("without the record, a late Publish still needs its warning acknowledged", async () => {

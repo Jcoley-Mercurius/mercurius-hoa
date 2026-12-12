@@ -22,9 +22,11 @@ import { addDays } from "@/server/clock/calendar";
  *
  * An upcoming meeting already noticed on the previous website may carry the time
  * it was first posted there (D-144). The late check still runs on the Mercurius
- * HOA publish time, but the Workspace shows "Noticed earlier on the previous
- * website" in place of the late warning, so a late Publish needs no
- * acknowledgement.
+ * HOA publish time. When that earlier posting was itself on time, at or before
+ * the calculated website deadline, the Workspace shows "Noticed earlier on the
+ * previous website" in place of the late warning, so a late Publish needs no
+ * acknowledgement. A posting there after the deadline doesn't stand in for the
+ * warning: it stays, and needs acknowledging (D-236).
  */
 
 export type NoticeMeetingType = "board_meeting" | "members_meeting";
@@ -96,11 +98,15 @@ export type NoticeDeadline =
       /** Whether publishing at `publishAt` misses it. Late is a warning, never a refusal (D-025). */
       late: boolean;
       /**
-       * Whether the Workspace warns that it is late: late, with no earlier posting
-       * on the previous website recorded (D-144). Only a warning needs acknowledging.
+       * Whether the Workspace warns that it is late: late, and not noticed earlier
+       * on the previous website by the deadline (D-144, D-236). It still warns when
+       * the earlier posting there was late too. Only a warning needs acknowledging.
        */
       lateWarning: boolean;
-      /** Late, but noticed earlier on the previous website: the note shown in place of the warning (D-144). */
+      /**
+       * Late, but first posted on the previous website at or before the deadline:
+       * the note shown in place of the warning (D-144, D-236).
+       */
       noticedEarlier: boolean;
       /** The Board Meeting rules that make it 14 days, each once; empty otherwise. */
       setBy: FourteenDayRule[];
@@ -229,13 +235,25 @@ function noDeadline(none: "emergency" | "announced_before_adjournment"): NoticeD
 
 /**
  * The late check, made on the Mercurius HOA publish time whatever the previous
- * website shows, and whether it is a warning or, with an earlier posting there
- * recorded, the note in its place (D-077, D-144).
+ * website shows, and whether it is a warning or, with an earlier posting there by
+ * the deadline, the note in its place (D-077, D-144, D-236).
  */
 function lateCheck(timing: MeetingTiming, websiteDeadline: Date) {
   const late = isLate(timing.publishAt, websiteDeadline);
-  const noticedEarlier = late && timing.firstPostedOnPreviousWebsite != null;
+  const noticedEarlier = late && postedOnPreviousWebsiteInTime(timing.firstPostedOnPreviousWebsite, websiteDeadline);
   return { late, lateWarning: late && !noticedEarlier, noticedEarlier };
+}
+
+/**
+ * Whether the meeting was first posted on the previous website at or before the
+ * website deadline, by the same comparison as the late check (D-236). False
+ * when nothing is recorded, or when there is no deadline.
+ */
+export function postedOnPreviousWebsiteInTime(
+  firstPosted: Date | null | undefined,
+  websiteDeadline: Date | null,
+): boolean {
+  return firstPosted != null && websiteDeadline !== null && !isLate(firstPosted, websiteDeadline);
 }
 
 /** Exactly at the deadline is exactly the full period ahead, which is on time. */
