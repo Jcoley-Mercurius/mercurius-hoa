@@ -4,9 +4,14 @@
  * it to the project, and hosting says which DNS records the Association must
  * set. This is the adapter; tests and the end-to-end server use the fake.
  *
+ * A bare domain's `www.` form, or a `www.` name's bare domain, is its other
+ * form (D-240). Connecting an own domain adds its other form too, as a
+ * permanent redirect to it; any other name has no other form.
+ *
  * Every call is safe to repeat: connecting a domain the project already has, or
- * releasing one it doesn't, succeeds. So a command calls hosting first and
- * records the result after, and a retry after a failure in between does no harm.
+ * releasing one it doesn't, succeeds, and leaves the domain redirecting where
+ * the call asked. So a command calls hosting first and records the result
+ * after, and a retry after a failure in between does no harm.
  */
 
 /** A DNS record an Association's DNS provider must hold. Names are in full. */
@@ -21,11 +26,30 @@ export interface DomainSetup {
   records: DnsRecord[];
   /** The domain points at hosting and its ownership is verified, so it can serve the site. */
   configured: boolean;
+  /**
+   * The bare domain hosting takes the name to be under: heronreach.org for
+   * www.heronreach.org, and example.co.uk for www.example.co.uk.
+   */
+  apex: string;
+}
+
+/**
+ * The other form of a domain (D-240): `www.` and the domain when it is the bare
+ * domain, the bare domain when it is `www.` and the bare domain, otherwise none.
+ * The bare domain is hosting's, not a count of dots.
+ */
+export function otherFormOf(domain: string, apex: string): string | null {
+  if (domain === apex) return `www.${domain}`;
+  if (domain === `www.${apex}`) return apex;
+  return null;
 }
 
 export interface DomainHosting {
-  /** Adds the domain to hosting. */
-  connect(domain: string): Promise<DomainSetup>;
+  /**
+   * Adds the domain to hosting. With redirectTo, the domain redirects there
+   * permanently instead of serving the site; without it, it serves the site.
+   */
+  connect(domain: string, options?: { redirectTo?: string }): Promise<DomainSetup>;
   /** Asks hosting again whether the domain is configured, verifying it if it can. */
   check(domain: string): Promise<DomainSetup>;
   /** Removes the domain from hosting. */
@@ -44,6 +68,9 @@ export class HostingFailed extends Error {
 // Vercel
 // ---------------------------------------------------------------------------
 
+/** A permanent redirect that keeps the method, as Vercel recommends. */
+const PERMANENT_REDIRECT = 308;
+
 export interface VercelSettings {
   token: string;
   projectId: string;
@@ -54,6 +81,7 @@ export interface VercelSettings {
 interface ProjectDomain {
   name: string;
   apexName: string;
+  redirect?: string | null;
   verified: boolean;
   verification?: { type: string; domain: string; value: string }[];
 }
@@ -115,23 +143,32 @@ export function vercelHosting(settings: VercelSettings): DomainHosting {
     for (const challenge of found.verified ? [] : (found.verification ?? [])) {
       if (challenge.type === "TXT") records.push({ type: "TXT", name: challenge.domain, value: challenge.value });
     }
-    return { records, configured: found.verified && !config.misconfigured };
+    return { records, configured: found.verified && !config.misconfigured, apex: found.apexName };
   }
 
   return {
-    async connect(domain) {
+    async connect(domain, options = {}) {
+      const redirect = options.redirectTo ?? null;
+      const redirection = { redirect, redirectStatusCode: redirect ? PERMANENT_REDIRECT : null };
       const { status, payload } = await request(
         "POST",
         `/v10/projects/${encodeURIComponent(settings.projectId)}/domains`,
         {},
-        { name: domain },
+        redirect ? { name: domain, ...redirection } : { name: domain },
       );
       if (status === 200) return setup(payload as unknown as ProjectDomain);
       // Vercel refuses a domain the project already has with a 400: carry on as
-      // if just added. Anything else, such as another project holding it, fails.
+      // if just added, redirecting where asked. Anything else, such as another
+      // project holding it, fails.
       if (status === 400) {
         const existing = await request("GET", project(domain));
-        if (existing.status === 200) return setup(existing.payload as unknown as ProjectDomain);
+        if (existing.status === 200) {
+          const found = existing.payload as unknown as ProjectDomain;
+          if ((found.redirect ?? null) === redirect) return setup(found);
+          const changed = await request("PATCH", project(domain), {}, redirection);
+          if (changed.status === 200) return setup(changed.payload as unknown as ProjectDomain);
+          throw failed(`change where ${domain} redirects`, changed.status, changed.payload);
+        }
       }
       throw failed(`add ${domain}`, status, payload);
     },
@@ -162,15 +199,34 @@ export const FAKE_APEX_IP = "76.76.21.21";
 export const FAKE_CNAME = "cname.vercel-dns.com";
 
 /**
+ * Suffixes under which a bare domain has three labels, as the public suffix
+ * list Vercel uses has them. Enough for the fake to agree with Vercel on the
+ * names the tests use; every other name's bare domain is its last two labels.
+ */
+const FAKE_TWO_LABEL_SUFFIXES = new Set(["co.uk", "org.uk", "com.au", "org.au"]);
+
+/** The bare domain the fake takes a name to be under. */
+export function fakeApex(domain: string): string {
+  const labels = domain.split(".");
+  const size = FAKE_TWO_LABEL_SUFFIXES.has(labels.slice(-2).join(".")) ? 3 : 2;
+  return labels.slice(-size).join(".");
+}
+
+/**
  * Hosting in memory. A connected domain is not configured until `configure` is
  * called, or, with `configuredOnCheck`, until the first check: the end-to-end
  * server can't be reached from the tests, so its checks always succeed.
  * `unconfigure` breaks a configured domain again, as a DNS change would.
+ * `refuse` makes connecting a domain fail, as another Vercel project holding it
+ * would.
  */
 export class FakeDomainHosting implements DomainHosting {
   readonly connected = new Set<string>();
+  /** Where each connected domain that redirects goes. */
+  readonly redirects = new Map<string, string>();
   readonly released: string[] = [];
   private readonly configured = new Set<string>();
+  private readonly refused = new Map<string, string>();
   /** Set to make the next call fail, as Vercel being down would. */
   failNext: string | null = null;
 
@@ -184,9 +240,17 @@ export class FakeDomainHosting implements DomainHosting {
     this.configured.delete(domain);
   }
 
-  async connect(domain: string): Promise<DomainSetup> {
+  refuse(domain: string, message: string) {
+    this.refused.set(domain, message);
+  }
+
+  async connect(domain: string, options: { redirectTo?: string } = {}): Promise<DomainSetup> {
     this.maybeFail();
+    const refusal = this.refused.get(domain);
+    if (refusal) throw new HostingFailed(refusal);
     this.connected.add(domain);
+    if (options.redirectTo) this.redirects.set(domain, options.redirectTo);
+    else this.redirects.delete(domain);
     return this.setup(domain);
   }
 
@@ -200,18 +264,21 @@ export class FakeDomainHosting implements DomainHosting {
   async release(domain: string): Promise<void> {
     this.maybeFail();
     this.connected.delete(domain);
+    this.redirects.delete(domain);
     this.configured.delete(domain);
     this.released.push(domain);
   }
 
   private setup(domain: string): DomainSetup {
-    const apex = domain.split(".").length === 2;
+    const apex = fakeApex(domain);
     const configured = this.configured.has(domain);
     const records: DnsRecord[] = [
-      apex ? { type: "A", name: domain, value: FAKE_APEX_IP } : { type: "CNAME", name: domain, value: FAKE_CNAME },
+      domain === apex
+        ? { type: "A", name: domain, value: FAKE_APEX_IP }
+        : { type: "CNAME", name: domain, value: FAKE_CNAME },
     ];
     if (!configured) records.push({ type: "TXT", name: `_vercel.${domain}`, value: `vc-domain-verify=${domain},fake` });
-    return { records, configured };
+    return { records, configured, apex };
   }
 
   private maybeFail() {

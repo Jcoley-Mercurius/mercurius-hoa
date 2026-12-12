@@ -7,9 +7,10 @@ import { formatDollars } from "@/lib/money";
 import { feeAmountCents, FEE_STATUS_LABELS } from "@/server/referrals/fee";
 import { referralFeesOf } from "@/server/staff-console/referral-fees";
 import { hoaDomain, siteOrigin } from "@/server/env";
+import type { DnsRecord } from "@/server/domains/hosting";
 import { getAssociationSetup, setupName, type SetupOwnDomain } from "@/server/staff-console/associations";
 import { staffServices } from "@/server/staff-console/runtime";
-import type { AddressDone } from "../../actions";
+import type { AddressDone, OtherFormNote } from "../../actions";
 import { INVITATION_STATUS_NAMES, setupStatusName, STAFF_TIME_ZONE } from "../../describe";
 import {
   ChangeFirmForm,
@@ -33,7 +34,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Props = {
   params: Promise<{ associationId: string }>;
-  searchParams: Promise<{ created?: string; done?: string }>;
+  searchParams: Promise<{ created?: string; done?: string; otherForm?: string }>;
 };
 
 /** What the page says after an address action (D-065, D-073). */
@@ -53,8 +54,49 @@ const DONE: Record<AddressDone, string> = {
   reset:
     "The demo is reset. This is the fresh copy, at the same address and with the same Managers; the old copy is archived.",
   "left-domain-on-hosting":
-    "Recorded. The website is offline and its records are read-only. Vercel couldn't remove its own domain just now: it serves nothing, but remove it from the Vercel project by hand.",
+    "Recorded. The website is offline and its records are read-only. Vercel couldn't remove its own domain just now: it serves nothing, but remove it from the Vercel project by hand, with its www. or bare form if that was added.",
 };
+
+/** What the page adds after an address action about the own domain's other form (D-240). */
+function otherFormNote(note: string | undefined, ownDomain: SetupOwnDomain | null): string | null {
+  const other = ownDomain?.otherForm;
+  if (!other) return null;
+  switch (note as OtherFormNote) {
+    case "refused":
+      return other.added ? null : `${other.domain} wasn't added, so it doesn't redirect to ${ownDomain.domain}: see why below.`;
+    case "working":
+      return `${other.domain} redirects to ${ownDomain.domain}.`;
+    case "not-working":
+      return `${other.domain} doesn't redirect to ${ownDomain.domain} yet: its DNS records below aren't set. That doesn't change where the Mercurius address goes.`;
+    default:
+      return null;
+  }
+}
+
+/** The DNS records hosting asked for, for one name. */
+function DnsRecordsTable({ caption, records }: { caption: string; records: DnsRecord[] }) {
+  return (
+    <table className="mb-6 w-full max-w-3xl border-collapse text-left">
+      <caption className="mb-2 text-left font-semibold">{caption}</caption>
+      <thead>
+        <tr className="border-b-2 border-foreground/60">
+          <th scope="col" className="py-2 pr-4">Type</th>
+          <th scope="col" className="py-2 pr-4">Name</th>
+          <th scope="col" className="py-2">Value</th>
+        </tr>
+      </thead>
+      <tbody>
+        {records.map((record) => (
+          <tr key={`${record.type} ${record.name} ${record.value}`} className="border-b border-border align-top">
+            <td className="py-3 pr-4">{record.type}</td>
+            <td className="py-3 pr-4 font-mono break-all">{record.name}</td>
+            <td className="py-3 font-mono break-all">{record.value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 
 /** Whether the own domain works, in a few words (D-239). */
 function ownDomainStatus(ownDomain: SetupOwnDomain): string {
@@ -69,15 +111,18 @@ function ownDomainStatus(ownDomain: SetupOwnDomain): string {
 export default async function AssociationSetupPage({ params, searchParams }: Props) {
   const staff = await requireStaff();
   const { associationId } = await params;
-  const { created, done } = await searchParams;
+  const { created, done, otherForm: otherFormDone } = await searchParams;
   if (!UUID.test(associationId)) notFound();
   const services = staffServices();
   const association = await getAssociationSetup(services.database, associationId, services.clock.now());
   if (!association) notFound();
   const waiting = association.invitations.filter((invitation) => invitation.status !== "accepted");
   const { firm } = association;
-  const doneMessage = done && Object.hasOwn(DONE, done) ? DONE[done as AddressDone] : null;
   const { ownDomain, departure, archive } = association;
+  const doneMessage =
+    done && Object.hasOwn(DONE, done)
+      ? [DONE[done as AddressDone], otherFormNote(otherFormDone, ownDomain)].filter(Boolean).join(" ")
+      : null;
   // Neither a departed Association nor an archived demo can be changed.
   const readOnly = departure !== null || archive !== null;
   const address = new URL(siteOrigin(association.subdomain)).host;
@@ -291,34 +336,31 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
                       ? `${ownDomain.domain} stopped working: a check on ${formatInstant(ownDomain.stoppedWorkingAt, STAFF_TIME_ZONE)} found its DNS records no longer set. Until a check finds these records again, the Mercurius address serves the Public Site and Owner Area instead of redirecting to it.`
                       : `${ownDomain.domain} serves the website once these records are set. The Mercurius address redirects to it once a check finds them.`}
                 </p>
-                <table className="mb-6 w-full max-w-3xl border-collapse text-left">
-                  <caption className="mb-2 text-left font-semibold">
-                    DNS records for {ownDomain.domain}, connected{" "}
-                    {formatInstant(ownDomain.connectedAt, STAFF_TIME_ZONE)}
-                  </caption>
-                  <thead>
-                    <tr className="border-b-2 border-foreground/60">
-                      <th scope="col" className="py-2 pr-4">Type</th>
-                      <th scope="col" className="py-2 pr-4">Name</th>
-                      <th scope="col" className="py-2">Value</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {/* Once it works, the verification record has done its job. */}
-                    {ownDomain.dnsRecords
-                      .filter((record) => !(ownDomain.configured && record.type === "TXT"))
-                      .map((record) => (
-                      <tr key={`${record.type} ${record.name} ${record.value}`} className="border-b border-border align-top">
-                        <td className="py-3 pr-4">{record.type}</td>
-                        <td className="py-3 pr-4 font-mono break-all">{record.name}</td>
-                        <td className="py-3 font-mono break-all">{record.value}</td>
-                      </tr>
-                      ))}
-                  </tbody>
-                </table>
+                <DnsRecordsTable
+                  caption={`DNS records for ${ownDomain.domain}, connected ${formatInstant(ownDomain.connectedAt, STAFF_TIME_ZONE)}`}
+                  // Once it works, the verification record has done its job.
+                  records={ownDomain.dnsRecords.filter((record) => !(ownDomain.configured && record.type === "TXT"))}
+                />
+                {ownDomain.otherForm?.added && (
+                  <DnsRecordsTable
+                    caption={`DNS records for ${ownDomain.otherForm.domain}, which redirects to ${ownDomain.domain}`}
+                    records={ownDomain.otherForm.dnsRecords}
+                  />
+                )}
+                {ownDomain.otherForm && !ownDomain.otherForm.added && (
+                  <p className="mb-6 max-w-prose">
+                    {ownDomain.otherForm.domain} wasn&apos;t added, so it doesn&apos;t redirect to {ownDomain.domain}.{" "}
+                    {ownDomain.otherForm.refusal} To add it once that is put right, release the domain and connect it
+                    again.
+                  </p>
+                )}
                 <CheckDomainForm associationId={association.id} />
                 <h4 className="mt-8 mb-3 text-lg font-semibold">Release the domain</h4>
-                <ReleaseDomainForm associationId={association.id} domain={ownDomain.domain} />
+                <ReleaseDomainForm
+                  associationId={association.id}
+                  domain={ownDomain.domain}
+                  otherForm={ownDomain.otherForm?.added ? ownDomain.otherForm.domain : null}
+                />
               </>
             )}
           </>

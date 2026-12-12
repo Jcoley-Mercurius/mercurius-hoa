@@ -142,7 +142,9 @@ select columns_are('staff_console', 'association_setup',
     -- which (ticket 46).
     'archived_at', 'archived_from_subdomain', 'replaced_by', 'archived_by_kind', 'archived_by_name', 'replaces',
     -- When its own domain stopped working, if it has (ticket 112).
-    'own_domain_unconfigured_at'],
+    'own_domain_unconfigured_at',
+    -- Its own domain's other form, added or refused (ticket 113).
+    'own_domain_other_form', 'own_domain_other_form_dns_records', 'own_domain_other_form_refusal'],
   'the setup view shows no budget, and no record or homepage field but the firm''s public contact');
 select columns_are('staff_console', 'association_manager',
   array['association_id', 'person_id', 'name', 'email', 'granted_at',

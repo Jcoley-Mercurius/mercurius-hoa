@@ -6,11 +6,12 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(54);
+select plan(66);
 
 insert into public.association (id, created_at, subdomain, demo, legal_name, display_name, county, time_zone) values
   ('00000000-0000-4000-8000-0000000006a1', now(), 'pgtap-addr-a', false, 'Alpha Homeowners'' Association, Inc.', 'Alpha', 'Lee', 'America/New_York'),
-  ('00000000-0000-4000-8000-0000000006b1', now(), 'pgtap-addr-b', false, 'Beta Homeowners'' Association, Inc.', 'Beta', 'Lee', 'America/New_York');
+  ('00000000-0000-4000-8000-0000000006b1', now(), 'pgtap-addr-b', false, 'Beta Homeowners'' Association, Inc.', 'Beta', 'Lee', 'America/New_York'),
+  ('00000000-0000-4000-8000-0000000006c1', now(), 'pgtap-addr-c', false, 'Gamma Homeowners'' Association, Inc.', 'Gamma', 'Lee', 'America/New_York');
 insert into public.site_status_event (association_id, change, occurred_at, authorising_director, previous_website) values
   ('00000000-0000-4000-8000-0000000006a1', 'launched', now() - interval '1 day', 'A Director', 'none');
 insert into staff."user" (id, name, email, two_factor_enabled) values
@@ -272,6 +273,103 @@ select results_eq(
   $$ values (array['domain.connect', 'domain.check', 'domain.check', 'domain.check', 'domain.check',
                    'domain.check', 'domain.check', 'domain.release']::text[]) $$,
   'connecting, checking and releasing are each Mercurius activity'
+);
+
+------------------------------------------------------------------------------
+-- An own domain's other form (D-240)
+------------------------------------------------------------------------------
+
+set local role hoa_staff;
+select lives_ok(
+  $$ select staff_console.connect_own_domain('00000000-0000-4000-8000-0000000006e1', now(),
+       '00000000-0000-4000-8000-0000000006a1', 'www.gamma.pgtap.example',
+       '[{"type":"CNAME","name":"www.gamma.pgtap.example","value":"cname.vercel-dns.com"}]'::jsonb, false,
+       'gamma.pgtap.example', '[{"type":"A","name":"gamma.pgtap.example","value":"76.76.21.21"}]'::jsonb, null) $$,
+  'staff connect an own domain with its other form'
+);
+select results_eq(
+  $$ select own_domain_other_form, own_domain_other_form_dns_records->0->>'type', own_domain_other_form_refusal
+     from staff_console.association_setup where id = '00000000-0000-4000-8000-0000000006a1' $$,
+  $$ values ('gamma.pgtap.example'::text, 'A'::text, null::text) $$,
+  'staff see the other form with its own DNS records'
+);
+select throws_ok(
+  $$ select staff_console.connect_own_domain('00000000-0000-4000-8000-0000000006e1', now(),
+       '00000000-0000-4000-8000-0000000006c1', 'gamma.pgtap.example', '[]'::jsonb, false) $$,
+  '23505', null,
+  'another Association''s other form can''t be connected as an own domain'
+);
+select throws_ok(
+  $$ select staff_console.connect_own_domain('00000000-0000-4000-8000-0000000006e1', now(),
+       '00000000-0000-4000-8000-0000000006c1', 'delta.pgtap.example', '[]'::jsonb, false,
+       'www.gamma.pgtap.example', '[]'::jsonb, null) $$,
+  '23505', null,
+  'nor added as another other form'
+);
+select lives_ok(
+  $$ select staff_console.connect_own_domain('00000000-0000-4000-8000-0000000006e1', now(),
+       '00000000-0000-4000-8000-0000000006c1', 'epsilon.pgtap.example', '[]'::jsonb, false,
+       'www.epsilon.pgtap.example', null, 'Vercel couldn''t add www.epsilon.pgtap.example (409).') $$,
+  'an own domain is connected when hosting refuses its other form'
+);
+select results_eq(
+  $$ select own_domain, own_domain_other_form, own_domain_other_form_dns_records, own_domain_other_form_refusal
+     from staff_console.association_setup where id = '00000000-0000-4000-8000-0000000006c1' $$,
+  $$ values ('epsilon.pgtap.example'::text, 'www.epsilon.pgtap.example'::text, null::jsonb,
+             'Vercel couldn''t add www.epsilon.pgtap.example (409).'::text) $$,
+  'staff see why the other form wasn''t added'
+);
+reset role;
+select throws_ok(
+  $$ insert into public.own_domain_event (association_id, domain, change, occurred_at, dns_records, other_form)
+     values ('00000000-0000-4000-8000-0000000006c1', 'zeta.pgtap.example', 'connected', now(), '[]'::jsonb,
+             'www.zeta.pgtap.example') $$,
+  '23514', null,
+  'an other form is either added, with its records, or refused, with the reason'
+);
+select results_eq(
+  $$ select detail->>'otherForm', detail->'otherFormDnsRecords'->0->>'name', detail->>'otherFormRefusal'
+     from public.audit_log where command = 'domain.connect'
+       and association_id in ('00000000-0000-4000-8000-0000000006a1', '00000000-0000-4000-8000-0000000006c1')
+       and detail ? 'otherForm'
+     order by id $$,
+  $$ values ('gamma.pgtap.example'::text, 'gamma.pgtap.example'::text, null::text),
+            ('www.epsilon.pgtap.example'::text, null::text, 'Vercel couldn''t add www.epsilon.pgtap.example (409).'::text) $$,
+  'connecting logs the other form, added or not'
+);
+
+set local role hoa_staff;
+select lives_ok(
+  $$ select staff_console.record_own_domain_check('00000000-0000-4000-8000-0000000006e1', now(),
+       '00000000-0000-4000-8000-0000000006a1', 'www.gamma.pgtap.example', false, true) $$,
+  'a check records what it found of the other form'
+);
+reset role;
+select results_eq(
+  $$ select (detail->>'configured')::boolean, detail->>'otherForm', (detail->>'otherFormConfigured')::boolean,
+            (select own_domain_configured from staff_console.association_setup
+             where id = '00000000-0000-4000-8000-0000000006a1')
+     from public.audit_log
+     where association_id = '00000000-0000-4000-8000-0000000006a1' and command = 'domain.check'
+     order by id desc limit 1 $$,
+  $$ values (false, 'gamma.pgtap.example'::text, true, false) $$,
+  'a working other form is logged, and leaves the own domain unconfigured'
+);
+
+set local role hoa_staff;
+select lives_ok(
+  $$ select staff_console.release_own_domain('00000000-0000-4000-8000-0000000006e1', now(),
+       '00000000-0000-4000-8000-0000000006a1', 'www.gamma.pgtap.example') $$,
+  'staff release an own domain with its other form'
+);
+reset role;
+select results_eq(
+  $$ select detail->>'domain', detail->>'otherForm', public.own_domain_holder('gamma.pgtap.example')
+     from public.audit_log
+     where association_id = '00000000-0000-4000-8000-0000000006a1' and command = 'domain.release'
+     order by id desc limit 1 $$,
+  $$ values ('www.gamma.pgtap.example'::text, 'gamma.pgtap.example'::text, null::uuid) $$,
+  'releasing logs the other form, which is nobody''s from then on'
 );
 
 ------------------------------------------------------------------------------

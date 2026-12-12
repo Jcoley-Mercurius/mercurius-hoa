@@ -935,6 +935,9 @@ export interface OwnDomainCurrent {
   connectedAt: Timestamp | null;
   dnsRecords: Json | null;
   domain: string | null;
+  otherForm: string | null;
+  otherFormDnsRecords: Json | null;
+  otherFormRefusal: string | null;
   unconfiguredAt: Timestamp | null;
 }
 
@@ -945,6 +948,9 @@ export interface OwnDomainEvent {
   domain: string;
   id: Generated<string>;
   occurredAt: Timestamp;
+  otherForm: string | null;
+  otherFormDnsRecords: Json | null;
+  otherFormRefusal: string | null;
   sequence: Generated<Int8>;
 }
 
@@ -1285,6 +1291,9 @@ export interface StaffConsoleAssociationSetup {
   ownDomainConfigured: boolean | null;
   ownDomainConnectedAt: Timestamp | null;
   ownDomainDnsRecords: Json | null;
+  ownDomainOtherForm: string | null;
+  ownDomainOtherFormDnsRecords: Json | null;
+  ownDomainOtherFormRefusal: string | null;
   ownDomainUnconfiguredAt: Timestamp | null;
   replacedBy: string | null;
   replaces: string | null;

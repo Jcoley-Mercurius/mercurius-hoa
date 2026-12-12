@@ -22,6 +22,8 @@ import { acceptAndEnrol, expect, expectAxeClean } from "./workspace";
  * server's hosting is the fake, whose checks find a domain configured; Chromium
  * sends the .example own domain to the test server. Ticket 112: a check that
  * finds the domain broken ends the redirect until one finds it working (D-239).
+ * Ticket 113: its www. form is connected with it, as a redirect, and released
+ * with it (D-240).
  */
 
 test.describe.configure({ timeout: 240_000 });
@@ -87,6 +89,14 @@ test("staff rename the subdomain, connect an own domain, and record that the Ass
   await expect(records.getByRole("row").filter({ hasText: `_vercel.${domain}` }).getByRole("cell").first()).toHaveText(
     "TXT",
   );
+  // Its www. form redirects to it, with a DNS record of its own (D-240).
+  const www = `www.${domain}`;
+  const wwwRecords = page.getByRole("table", { name: `DNS records for ${www}, which redirects to ${domain}` });
+  await expect(wwwRecords.getByRole("row").filter({ hasText: "cname.vercel-dns.com" }).getByRole("cell")).toHaveText([
+    "CNAME",
+    www,
+    "cname.vercel-dns.com",
+  ]);
   await expectAxeClean(page);
 
   await site.goto(ownDomain(domain));
@@ -96,9 +106,11 @@ test("staff rename the subdomain, connect an own domain, and record that the Ass
   await site.goto(address(renamed));
   await expect(site).toHaveURL(address(renamed));
 
-  // Configured, the subdomain and the former one redirect to it.
+  // Configured, the subdomain and the former one redirect to it. The check
+  // reports the www. form too.
+  const wwwWorks = `${www} redirects to ${domain}.`;
   await page.getByRole("button", { name: "Check the DNS records" }).click();
-  await expect(status).toHaveText("The domain works. The Mercurius address now redirects to it.");
+  await expect(status).toHaveText(`The domain works. The Mercurius address now redirects to it. ${wwwWorks}`);
   await expectAxeClean(page);
 
   await site.goto(address(renamed, "/notices"));
@@ -110,7 +122,7 @@ test("staff rename the subdomain, connect an own domain, and record that the Ass
 
   // Working, the check stays on offer and finds nothing changed (D-239).
   await page.getByRole("button", { name: "Check the DNS records" }).click();
-  await expect(status).toHaveText("The domain still works. The Mercurius address keeps redirecting to it.");
+  await expect(status).toHaveText(`The domain still works. The Mercurius address keeps redirecting to it. ${wwwWorks}`);
 
   // Its DNS breaks. The test server's hosting finds every domain configured, so
   // a check against hosting of this test's own finds it broken.
@@ -137,7 +149,7 @@ test("staff rename the subdomain, connect an own domain, and record that the Ass
 
   // Working again, a check brings the redirect back.
   await page.getByRole("button", { name: "Check the DNS records" }).click();
-  await expect(status).toHaveText("The domain works. The Mercurius address now redirects to it.");
+  await expect(status).toHaveText(`The domain works. The Mercurius address now redirects to it. ${wwwWorks}`);
   await site.goto(address(renamed));
   await expect(site).toHaveURL(ownDomain(domain));
 
@@ -174,13 +186,18 @@ test("staff rename the subdomain, connect an own domain, and record that the Ass
   await managerPage.getByRole("link", { name: "Mercurius activity" }).click();
   const entries = managerPage.getByRole("listitem").filter({ hasText: "Quinn Staff, Mercurius Staff" });
   await expect(entries.nth(0)).toContainText("Recorded that the Association has left Mercurius HOA");
+  await expect(entries.nth(0)).toContainText(`${domain} and ${www} are released`);
   await expect(entries.nth(1)).toContainText(`Checked ${domain}: it works, and the Mercurius address now redirects to it`);
+  await expect(entries.nth(1)).toContainText(`${www} redirects to it`);
   await expect(entries.nth(2)).toContainText(
     `Checked ${domain}: it has stopped working, so the Mercurius address no longer redirects to it`,
   );
+  await expect(entries.nth(2)).toContainText(`${www} doesn't redirect to it`);
   await expect(entries.nth(3)).toContainText(`Checked ${domain}: it still works`);
   await expect(entries.nth(4)).toContainText(`Checked ${domain}: it works, and the Mercurius address now redirects to it`);
-  await expect(entries.nth(5)).toContainText(`Connected the Association's own domain, ${domain}`);
+  await expect(entries.nth(5)).toContainText(
+    `Connected the Association's own domain, ${domain}, waiting for its DNS records, with ${www} redirecting to it`,
+  );
   await expect(entries.nth(6)).toContainText(`Changed the website's Mercurius subdomain from ${subdomain} to ${renamed}`);
   await expectAxeClean(managerPage);
 });

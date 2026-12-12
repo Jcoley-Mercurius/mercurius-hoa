@@ -8,7 +8,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(41);
+select plan(42);
 
 -- The Old demo, with a former subdomain and its own domain; two fresh seeds; a
 -- seed that never finished; and a Real Association.
@@ -20,8 +20,9 @@ insert into public.association (id, created_at, subdomain, demo, legal_name, dis
   ('00000000-0000-4000-8000-00000000de04', now(), 'pgtap-reset-real', false, 'Real HOA, Inc.', 'Real', 'Lee', 'America/New_York');
 insert into public.former_subdomain (subdomain, association_id, retired_at) values
   ('pgtap-reset-was', '00000000-0000-4000-8000-00000000de01', now() - interval '1 day');
-insert into public.own_domain_event (association_id, domain, change, occurred_at, dns_records) values
-  ('00000000-0000-4000-8000-00000000de01', 'pgtap-reset.example', 'connected', now() - interval '2 days', '[]'::jsonb);
+insert into public.own_domain_event (association_id, domain, change, occurred_at, dns_records, other_form, other_form_dns_records) values
+  ('00000000-0000-4000-8000-00000000de01', 'pgtap-reset.example', 'connected', now() - interval '2 days', '[]'::jsonb,
+   'www.pgtap-reset.example', '[{"type": "CNAME", "name": "www.pgtap-reset.example", "value": "cname.vercel-dns.com"}]'::jsonb);
 insert into public.own_domain_event (association_id, domain, change, occurred_at) values
   ('00000000-0000-4000-8000-00000000de01', 'pgtap-reset.example', 'configured', now() - interval '2 days');
 -- Pia presents the demo; Dana is its fictional Manager, in every copy; Quinn
@@ -193,6 +194,12 @@ select results_eq(
        ('00000000-0000-4000-8000-00000000de02'::uuid, 'connected'::text),
        ('00000000-0000-4000-8000-00000000de02'::uuid, 'configured'::text) $$,
   'the own domain moves as events, and nothing is deleted'
+);
+select results_eq(
+  $$ select own_domain_other_form, own_domain_other_form_dns_records->0->>'name', own_domain_other_form_refusal
+     from staff_console.association_setup where id = '00000000-0000-4000-8000-00000000de02' $$,
+  $$ values ('www.pgtap-reset.example'::text, 'www.pgtap-reset.example'::text, null::text) $$,
+  'the own domain''s other form moves with it (D-240)'
 );
 
 ------------------------------------------------------------------------------

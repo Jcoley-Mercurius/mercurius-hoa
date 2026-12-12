@@ -12,6 +12,27 @@ export const metadata: Metadata = { title: "Mercurius activity" };
 
 type Detail = Record<string, unknown>;
 
+/** What a check of the own domain found of the domain itself (D-239). */
+function describeCheck(detail: Detail): string {
+  // Checks logged before D-239 carry no change, and a passing one always read as the first.
+  if (detail.change === "unconfigured") {
+    return `Checked ${String(detail.domain)}: it has stopped working, so the Mercurius address no longer redirects to it and serves the website again`;
+  }
+  if (detail.configured && (detail.change === "configured" || !("change" in detail))) {
+    return `Checked ${String(detail.domain)}: it works, and the Mercurius address now redirects to it`;
+  }
+  return detail.configured
+    ? `Checked ${String(detail.domain)}: it still works, and the Mercurius address still redirects to it`
+    : `Checked ${String(detail.domain)}: its DNS records aren't set`;
+}
+
+/** The own domain leaving released, with its other form (D-240), as a clause. */
+function released(detail: Detail): string {
+  if (!detail.releasedDomain) return "";
+  if (!detail.releasedOtherForm) return `, ${String(detail.releasedDomain)} is released`;
+  return `, ${String(detail.releasedDomain)} and ${String(detail.releasedOtherForm)} are released`;
+}
+
 /** What a Mercurius Staff action did, in a few words. */
 function describe(entry: AuditEntry): string {
   const detail = (entry.detail ?? {}) as Detail;
@@ -26,23 +47,28 @@ function describe(entry: AuditEntry): string {
       return `Added ${String(detail.name)} as the demonstration's fictional Manager`;
     case "association.change_subdomain":
       return `Changed the website's Mercurius subdomain from ${String(detail.from)} to ${String(detail.to)}; the old address redirects`;
-    case "domain.connect":
-      return detail.configured
+    case "domain.connect": {
+      const connected = detail.configured
         ? `Connected the Association's own domain, ${String(detail.domain)}`
         : `Connected the Association's own domain, ${String(detail.domain)}, waiting for its DNS records`;
+      // Its other form, when it has one (D-240).
+      if (!detail.otherForm) return connected;
+      return detail.otherFormRefusal
+        ? `${connected}. ${String(detail.otherForm)} wasn't added: ${String(detail.otherFormRefusal)}`
+        : `${connected}, with ${String(detail.otherForm)} redirecting to it`;
+    }
     case "domain.check":
-      // Checks logged before D-239 carry no change, and a passing one always read as the first.
-      if (detail.change === "unconfigured") {
-        return `Checked ${String(detail.domain)}: it has stopped working, so the Mercurius address no longer redirects to it and serves the website again`;
-      }
-      if (detail.configured && (detail.change === "configured" || !("change" in detail))) {
-        return `Checked ${String(detail.domain)}: it works, and the Mercurius address now redirects to it`;
-      }
-      return detail.configured
-        ? `Checked ${String(detail.domain)}: it still works, and the Mercurius address still redirects to it`
-        : `Checked ${String(detail.domain)}: its DNS records aren't set`;
+      return `${describeCheck(detail)}${
+        !detail.otherForm
+          ? ""
+          : detail.otherFormConfigured
+            ? `. ${String(detail.otherForm)} redirects to it`
+            : `. ${String(detail.otherForm)} doesn't redirect to it: its DNS records aren't set`
+      }`;
     case "domain.release":
-      return `Released the Association's own domain, ${String(detail.domain)}`;
+      return detail.otherForm
+        ? `Released the Association's own domain, ${String(detail.domain)}, and ${String(detail.otherForm)}, which redirected to it`
+        : `Released the Association's own domain, ${String(detail.domain)}`;
     case "association.change_firm": {
       const from = (detail.from ?? {}) as Detail;
       const to = (detail.to ?? {}) as Detail;
@@ -58,7 +84,7 @@ function describe(entry: AuditEntry): string {
     case "manager.reset_second_factor":
       return `Reset ${String(detail.name)}'s second factor after a phone check with the Management Firm: ${String(detail.phoneCheck)}`;
     case "association.leave":
-      return `Recorded that the Association has left Mercurius HOA, on ${String(detail.authorisingDirector)}'s written instruction: the website is offline${detail.releasedDomain ? `, ${String(detail.releasedDomain)} is released` : ""} and the records are read-only`;
+      return `Recorded that the Association has left Mercurius HOA, on ${String(detail.authorisingDirector)}'s written instruction: the website is offline${released(detail)} and the records are read-only`;
     case "association.reset_demo":
       return "Reset the demo: this fresh copy of the seed took over its address and its Managers";
     case "referral_request.view":

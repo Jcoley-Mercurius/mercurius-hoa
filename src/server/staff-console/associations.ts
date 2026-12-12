@@ -75,7 +75,17 @@ export interface SetupOwnDomain {
   /** The DNS records hosting asked for when it was connected. */
   dnsRecords: DnsRecord[];
   connectedAt: Date;
+  /** Its www. or bare form, if it has one (D-240). */
+  otherForm: SetupOtherForm | null;
 }
+
+/**
+ * An own domain's other form: added to hosting as a redirect to the own domain,
+ * with the DNS records hosting asked for, or not added, with the reason.
+ */
+export type SetupOtherForm =
+  | { domain: string; added: true; dnsRecords: DnsRecord[] }
+  | { domain: string; added: false; refusal: string };
 
 export interface SetupDeparture {
   leftAt: Date;
@@ -150,6 +160,9 @@ function setupQuery(tx: Tx) {
       "ownDomainDnsRecords",
       "ownDomainConnectedAt",
       "ownDomainUnconfiguredAt",
+      "ownDomainOtherForm",
+      "ownDomainOtherFormDnsRecords",
+      "ownDomainOtherFormRefusal",
       "leftAt",
       "leftAuthorisingDirector",
       "leftWrittenInstruction",
@@ -183,6 +196,15 @@ function toSetup(row: SetupRow): AssociationSetup {
           stoppedWorkingAt: row.ownDomainUnconfiguredAt ? new Date(row.ownDomainUnconfiguredAt) : null,
           dnsRecords: row.ownDomainDnsRecords as unknown as DnsRecord[],
           connectedAt: new Date(row.ownDomainConnectedAt!),
+          otherForm: !row.ownDomainOtherForm
+            ? null
+            : row.ownDomainOtherFormRefusal
+              ? { domain: row.ownDomainOtherForm, added: false, refusal: row.ownDomainOtherFormRefusal }
+              : {
+                  domain: row.ownDomainOtherForm,
+                  added: true,
+                  dnsRecords: row.ownDomainOtherFormDnsRecords as unknown as DnsRecord[],
+                },
         }
       : null,
     departure: row.leftAt
