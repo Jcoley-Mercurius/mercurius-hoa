@@ -193,4 +193,19 @@ describe("the ledger's totals and export", () => {
       `2027-01-10,Heron Reach,"Pool, spa and fountains","'=HYPERLINK(""x"")",MP-1001,2027 terms,5%,54200.00,2710.00,Owed,,,,`,
     );
   });
+
+  it("guards a cell starting with each character a spreadsheet would read as a formula", () => {
+    for (const [name, written] of [
+      ["=cmd", "'=cmd"],
+      ["+1 555 0100", "'+1 555 0100"],
+      ["-5 Elm St", "'-5 Elm St"],
+      ["@SUM(A1)", "'@SUM(A1)"],
+      ["\tTabbed", "'\tTabbed"],
+      ["\rReturn", `"'\rReturn"`],
+      ["-Pools, Inc.", `"'-Pools, Inc."`],
+    ] as const) {
+      const csv = ledgerCsv([entry({ businessName: name })], "America/New_York");
+      expect(csv, name).toContain(`,Landscape maintenance,${written},MP-1001,`);
+    }
+  });
 });

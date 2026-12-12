@@ -180,6 +180,25 @@ describe("the full records export", () => {
     expect(included.exported.fileName).toMatch(/-with-contacts\.zip$/);
   });
 
+  it("guards a cell a spreadsheet would read as a formula, and says so, leaving the record as it is", async () => {
+    // As the public form would keep it, word for word; inserted directly, since the form shows its own statement.
+    const statement = '=HYPERLINK("https://example.test","I own the Parcel")';
+    const { rows } = await owner.query<{ id: string }>(
+      `insert into public.access_request (association_id, channel, recorded_at, received_on, name, property_address, email, statement)
+       values ($1, 'online', $2, '2026-11-16', '@Mallory', '-9 Egret Run', 'mallory@example.test', $3) returning id`,
+      [associationId, R, statement],
+    );
+
+    const { text } = await download(false);
+    const request = parseCsv(text("access-history/access-requests.csv")).find((r) => r.id === rows[0]!.id);
+    expect(request).toMatchObject({ statement: `'${statement}`, name: "'@Mallory", property_address: "'-9 Egret Run" });
+    expect(text("README.txt")).toContain("has a ' in front of it in these CSVs");
+    expect(text("README.txt")).toContain("the records themselves are unchanged");
+
+    const stored = await owner.query<{ statement: string }>("select statement from public.access_request where id = $1", [rows[0]!.id]);
+    expect(stored.rows[0]!.statement).toBe(statement);
+  });
+
   it("logs every export, saying whether it included contacts", async () => {
     const before = (await listAuditEntries(database, associationId)).filter((e) => e.command === "records.export").length;
     await run(exportRecords, DANA_WHITFIELD, { associationId, includeContacts: false });

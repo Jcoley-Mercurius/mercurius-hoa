@@ -4,7 +4,8 @@ import { formatInstant } from "@/lib/format";
 import { localDate } from "@/server/clock/calendar";
 import { defineCommand } from "@/server/commands/command";
 import type { Tx } from "@/server/db/database";
-import { csvCell, rosterCsv } from "@/server/roster/roster-csv";
+import { csvCell } from "@/server/roster/csv";
+import { rosterCsv } from "@/server/roster/roster-csv";
 import { loadRoster, rosterContents } from "@/server/roster/store";
 import {
   associationColumn,
@@ -199,6 +200,8 @@ function readmeText({
     "Every record the Association keeps in Mercurius HOA, with every version, and every file kept for it.",
     "Each CSV is one kind of record, oldest first. Times are in UTC; amounts ending _cents are in cents.",
     "A column ending _file_id names a file: files/index.csv gives where it sits in files/.",
+    "A cell that would start a spreadsheet formula (=, +, -, @, a tab or a carriage return) has a ' in front of it in these CSVs,",
+    "so a spreadsheet shows it as text; the records themselves are unchanged. Uploading roster/roster.csv again takes the ' off.",
     "",
     line("roster/roster.csv", "The Roster as it stands, in the columns its upload takes"),
     ...tables.map((t) => line(t.path, `${t.about} (${t.rows} ${t.rows === 1 ? "row" : "rows"})`)),

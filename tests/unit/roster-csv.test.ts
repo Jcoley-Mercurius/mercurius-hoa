@@ -463,4 +463,64 @@ describe("the Roster export", () => {
     expect(without.problems).toEqual([]);
     expect(diffChangesAnything(diffRoster(roster, without.roster!))).toBe(false);
   });
+
+  const risky: RosterContents = {
+    parcels: [
+      { parcelId: "-7", propertyAddress: "+1 Egret Run", owners: ['=HYPERLINK("https://example.test","Click")'] },
+      { parcelId: "C2", propertyAddress: "2 Egret Run", owners: ["@Home Trust, LLC"] },
+    ],
+    owners: [
+      {
+        name: '=HYPERLINK("https://example.test","Click")',
+        mailingAddress: "-5 Elm St",
+        noticeEmail: null,
+        telephone: "+1 239 555 0101",
+        representatives: [],
+      },
+      { name: "@Home Trust, LLC", mailingAddress: "2 Egret Run", noticeEmail: null, telephone: null, representatives: [{ name: "=Ann Ray", basis: "-Trustee" }] },
+    ],
+  };
+
+  it("puts a ' before a cell a spreadsheet would read as a formula, quoting it where it must", () => {
+    expect(rosterCsv(risky, { includeContacts: true }).split("\r\n").slice(1)).toEqual([
+      `'-7,'+1 Egret Run,"'=HYPERLINK(""https://example.test"",""Click"")",'-5 Elm St,,,,,,'+1 239 555 0101`,
+      `C2,2 Egret Run,"'@Home Trust, LLC",2 Egret Run,'=Ann Ray,'-Trustee,,,,`,
+      "",
+    ]);
+  });
+
+  it("uploads an exported Roster again with nothing changed, guarded cells included", () => {
+    for (const includeContacts of [true, false]) {
+      const read = readRosterUpload(rosterCsv(risky, { includeContacts }), { today: TODAY, current: risky, revoked: [] });
+      expect(read.problems).toEqual([]);
+      expect(diffChangesAnything(diffRoster(risky, read.roster!)), `includeContacts: ${includeContacts}`).toBe(false);
+      expect(read.roster?.owners.map((o) => o.name).sort()).toEqual(risky.owners.map((o) => o.name).sort());
+    }
+  });
+});
+
+describe("an export's formula guard on upload", () => {
+  const cellsOf = (text: string) => readCsvTable(`Name\r\n${text}`, [{ key: "name", header: "Name", required: true }]).rows.map((r) => r.cells.name);
+
+  it("takes off the one ' before each guarded character", () => {
+    expect(cellsOf(["'=1+1", "'+1 555", "'-5 Elm St", "'@x", "'\tTabbed", "\"'\rReturn\"", "\"'=a, b\""].join("\r\n"))).toEqual([
+      "=1+1",
+      "+1 555",
+      "-5 Elm St",
+      "@x",
+      "Tabbed",
+      "Return",
+      "=a, b",
+    ]);
+  });
+
+  it("leaves a ' before anything else as it is", () => {
+    expect(cellsOf(["'Tis the Season LLC", "O'Brien", "'", "'5 Elm St", "''=x"].join("\r\n"))).toEqual([
+      "'Tis the Season LLC",
+      "O'Brien",
+      "'",
+      "'5 Elm St",
+      "''=x",
+    ]);
+  });
 });
