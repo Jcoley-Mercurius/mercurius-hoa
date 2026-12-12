@@ -190,7 +190,8 @@ test("a condominium's Manager records timeshare units, and the voluntary note gi
   await parcels.getByLabel("Declared parcel count").fill("25");
   await parcels.getByRole("button", { name: "Save parcel count" }).click();
   await expect(parcels.getByRole("status")).toHaveText("Saved.");
-  await expect(parcels).not.toContainText("the website is voluntary");
+  // The timeshare question's hint also mentions a voluntary website, so look for the note's own words.
+  await expect(parcels).not.toContainText("the website is voluntary for this Association");
 
   await timeshare.getByLabel("Yes").check();
   await parcels.getByRole("button", { name: "Save parcel count" }).click();
