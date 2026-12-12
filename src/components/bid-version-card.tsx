@@ -32,8 +32,8 @@ export function BidVersionCard({
   /** The current Scope Lines, in order. With none, the marks aren't shown. */
   scopeLines: readonly { id: string; position: number; description: string }[];
   timeZone: string;
-  /** Where the original file opens, or null where it isn't offered. */
-  fileHref: string | null;
+  /** Where the original file opens: in the Staff Console, through the logged opening (D-244). */
+  fileHref: string;
 }) {
   const headingId = `version-${version.version}`;
   const date = (value: string | null) => (value ? formatCalendarDate(value) : "Not stated");
@@ -66,14 +66,10 @@ export function BidVersionCard({
         </p>
       )}
       <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-[16rem_1fr]">
-        {fileHref && (
-          <>
-            <dt className="font-semibold">Original file</dt>
-            <dd>
-              <a href={fileHref}>Version {version.version} as received (PDF)</a>
-            </dd>
-          </>
-        )}
+        <dt className="font-semibold">Original file</dt>
+        <dd>
+          <a href={fileHref}>Version {version.version} as received (PDF)</a>
+        </dd>
         <dt className="font-semibold">Received</dt>
         <dd>
           {formatCalendarDate(version.receivedOn)}, by {BID_CHANNEL_NAMES[version.channel].toLowerCase()}
