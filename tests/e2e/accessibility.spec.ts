@@ -4,14 +4,18 @@ import { randomBytes } from "node:crypto";
 import { test, type Page } from "@playwright/test";
 
 import { createCommandRunner } from "@/server/commands/command";
-import { systemClock } from "@/server/clock/clock";
+import { FakeClock, systemClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
+import { createFileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
 import { inviteManager } from "@/server/people/invitations";
+import { createStaffConsoleDatabase } from "@/server/staff-console/database";
 import { addStaffLogin } from "@/server/staff-console/logins";
+import { createStaffServices } from "@/server/staff-console/services";
 import { HERON_REACH_SUBDOMAIN } from "@/seed/heron-reach";
 import { PAT_ALVAREZ_EMAIL } from "@/seed/heron-reach-roster";
 import { PASSWORD, STAFF, uniqueEmail } from "../integration/support";
+import { fictionalStaff, publishTerms, referralFeeSteps } from "../support/referral-fee";
 import { totpCode } from "../support/totp";
 import { address, NOT_LAUNCHED } from "./addresses";
 import { expect, expectAxeClean, pasteInto } from "./workspace";
@@ -22,10 +26,11 @@ import { expect, expectAxeClean, pasteInto } from "./workspace";
  * Packet share-link viewer, the Staff Console, and the page an address with no
  * website shows. Each surface is crawled from its start through its own links,
  * on the seeded Heron Reach demo, scanning the first page of each route it
- * reaches; pages nothing links to are opened directly. Every scanned page but
- * "No website here" has the Accessibility link in its footer (D-162). The last
- * test fails if any page route in src/app went unscanned, so a new one joins
- * the sweep or is listed below with a reason.
+ * reaches; pages nothing links to are opened directly. The seed opens no
+ * Referral Fee, so the sweep opens one of its own to scan its page. Every
+ * scanned page but "No website here" has the Accessibility link in its footer
+ * (D-162). The last test fails if any page route in src/app went unscanned,
+ * so a new one joins the sweep or is listed below with a reason.
  */
 
 test.describe.configure({ mode: "serial", timeout: 600_000 });
@@ -119,10 +124,38 @@ function routeOf(url: string): Route | null {
  * Pages the sweep can't open as they are shown. Each is still a page type the
  * sweep would otherwise miss, so the reason says where axe covers it, or why not.
  */
-const NOT_SWEPT: Record<string, string> = {
-  "staff-console /referral-fees/[feeId]":
-    "The seed opens no Referral Fee: one needs a referred Vendor's Selection to become Contracted, which the demo story doesn't reach (D-153).",
-};
+const NOT_SWEPT: Record<string, string> = {};
+
+/**
+ * A real Referral Fee entry, owed, so its page shows the moves staff can make.
+ * The seed opens none (#128), so it opens here as any does (D-201), on an
+ * Association of the sweep's own. Referral Terms are Mercurius-wide, so this
+ * works on a clock far ahead, as the Referral integration tests do, on a day none
+ * of theirs uses in practice: its terms are never in effect today, and no other
+ * spec meets them.
+ */
+async function openReferralFee(): Promise<string> {
+  const minutes = Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 60_000);
+  const clock = new FakeClock(new Date(Date.UTC(2200, 0, 1) + (minutes * 4 + 5) * 86_400_000 + 15 * 3_600_000));
+  const files = createFileStore();
+  const staffDatabase = createStaffConsoleDatabase();
+  try {
+    const world = {
+      database,
+      files,
+      mailer,
+      clock,
+      run: createCommandRunner({ database, clock, mailer, files }),
+      services: createStaffServices({ database: staffDatabase, clock, mailer, files }),
+    };
+    const staff = await fictionalStaff(world);
+    const termsId = await publishTerms(world, staff);
+    const { feeId } = await referralFeeSteps(world, { staff: () => staff, termsId: () => termsId }).openReferralFee();
+    return feeId;
+  } finally {
+    await staffDatabase.close();
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Scanning and crawling
@@ -308,9 +341,13 @@ test("the Staff Console", async ({ page }) => {
   await page.getByRole("button", { name: "Finish setting up" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Associations" })).toBeVisible();
 
+  const feeId = await openReferralFee();
   await crawl(page, address("staff"));
+  // The ledger links to it, but it is opened directly so the sweep doesn't rest on that.
+  await visit(page, address("staff", `/referral-fees/${feeId}`));
+  await expect(page.getByRole("heading", { name: "Move this fee" })).toBeVisible();
 
-  // Demo Vendors are never listed (D-152), so add a real one to reach a Vendor's page.
+  // Demo Vendors are never listed (D-152); a real one is scanned as staff first see it, just added.
   const suffix = randomBytes(3).toString("hex");
   await visit(page, address("staff", "/vendors/new"));
   await page.getByLabel("Marketplace ID").fill(`MP-SWEEP-${suffix}`);

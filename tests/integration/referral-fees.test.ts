@@ -3,26 +3,19 @@ import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { addCalendarDays } from "@/lib/calendar-date";
-import { editAssociationRecord, launchSite } from "@/server/associations/commands";
 import { listMercuriusActivity } from "@/server/associations/queries";
-import { recordBid, type BidForm } from "@/server/bid-requests/bids";
-import { addCandidate, openBidRequest, rebidContract } from "@/server/bid-requests/commands";
-import { attachSignedContract, recordSelection, undoSelection } from "@/server/bid-requests/selection";
-import { localDate } from "@/server/clock/calendar";
+import { recordBid } from "@/server/bid-requests/bids";
+import { rebidContract } from "@/server/bid-requests/commands";
+import { undoSelection } from "@/server/bid-requests/selection";
 import { FakeClock } from "@/server/clock/clock";
-import { CommandRefused, createCommandRunner, type Actor } from "@/server/commands/command";
+import { CommandRefused, createCommandRunner } from "@/server/commands/command";
 import { correctContract, renewContract } from "@/server/contracts/commands";
 import { getContract } from "@/server/contracts/queries";
 import { createDatabase } from "@/server/db/database";
-import { createFileStore, MERCURIUS_FILES } from "@/server/files/file-store";
+import { createFileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
 import { feeAmountCents, ledgerTotals, referralFeeCents } from "@/server/referrals/fee";
-import { makeReferralRequest } from "@/server/referrals/referral-requests";
-import { MERCURIUS_TIME_ZONE } from "@/server/referrals/terms";
 import { createStaffConsoleDatabase } from "@/server/staff-console/database";
-import { addFictionalStaffMember } from "@/server/staff-console/logins";
-import { recordReferralBid } from "@/server/staff-console/referral-bids";
 import {
   exportReferralFees,
   getReferralFee,
@@ -30,12 +23,9 @@ import {
   moveReferralFee,
   referralFeesOf,
 } from "@/server/staff-console/referral-fees";
-import { makeReferral } from "@/server/staff-console/referrals";
 import { createStaffServices, type SignedInStaff } from "@/server/staff-console/services";
-import { addVendor, publishReferralTerms, recordAcceptance, referableVendors } from "@/server/staff-console/vendors";
-import { MORGAN_REYES, MORGAN_REYES_EMAIL } from "@/seed/heron-reach";
-import { seedDemoReferralSide } from "@/seed/heron-reach-vendors";
-import { createTestAssociation, invitedManager, upload } from "./support";
+import { fictionalStaff, pdf, publishTerms, referralFeeSteps } from "../support/referral-fee";
+import { upload } from "./support";
 
 /**
  * Ticket 38: the Referral Fee ledger (D-029, D-032, D-112, D-113, D-152). When a
@@ -66,34 +56,24 @@ const clock = new FakeClock(new Date(RUN_DAY.getTime() + 15 * 3_600_000));
 const mailer = new MemoryTransport();
 const run = createCommandRunner({ database, clock, mailer, files });
 const services = createStaffServices({ database: staffDatabase, clock, mailer: new MemoryTransport(), files });
-const today = () => localDate(clock.now(), MERCURIUS_TIME_ZONE);
-const day = (days: number) => addCalendarDays(today(), days);
 
 afterAll(async () => {
   await database.close();
   await staffDatabase.close();
 });
 
-const pdf = (text: string) => new TextEncoder().encode(`%PDF-1.4\n% ${text}\n%%EOF\n`);
-
 let morgan: SignedInStaff;
 /** This run's terms in effect, which each real Vendor accepts before its Referral: 7.25% at first. */
 let termsId: string;
+const world = { database, files, mailer, clock, run, services };
+const { today, day, bid, bidding, select, attach, openReferralFee: contracted } = referralFeeSteps(world, {
+  staff: () => morgan,
+  termsId: () => termsId,
+});
 
 beforeAll(async () => {
-  const id = randomUUID();
-  const email = `staff-${id.slice(0, 8)}@example.com`;
-  await database.outsideAssociation((tx) =>
-    sql`select staff.create_fictional_member(${id}::uuid, ${"Morgan Staff"}, ${email}, ${clock.now()})`.execute(tx),
-  );
-  morgan = { id, name: "Morgan Staff", email, twoFactorEnabled: true };
-  ({ termsId } = await publishReferralTerms(services, morgan, {
-    label: `Terms ${randomUUID().slice(0, 8)}`,
-    effectiveOn: today(),
-    rate: "7.25",
-    documentUploadId: await upload(files, MERCURIUS_FILES, pdf("terms"), "application/pdf"),
-    documentFileName: "terms.pdf",
-  }));
+  morgan = await fictionalStaff(world);
+  termsId = await publishTerms(world, morgan);
 });
 
 async function refusal(promise: Promise<unknown>): Promise<string> {
@@ -103,147 +83,6 @@ async function refusal(promise: Promise<unknown>): Promise<string> {
   );
   expect(error).toBeInstanceOf(CommandRefused);
   return (error as CommandRefused).message;
-}
-
-/** A Bid as received: $56,900 a year. */
-async function bid(associationId: string, change: Partial<BidForm> = {}): Promise<BidForm> {
-  return {
-    uploadId: await upload(files, associationId, pdf("Bid"), "application/pdf"),
-    receivedOn: today(),
-    channel: "email",
-    amountCents: 56_900_00,
-    priceBasis: "per_year",
-    termMonths: 12,
-    startOn: day(61),
-    thirtyDayCancellation: "yes",
-    generalLiability: "on_file",
-    generalLiabilityExpiresOn: day(300),
-    workersComp: "on_file",
-    workersCompExpiresOn: day(300),
-    scopeLines: [],
-    ...change,
-  };
-}
-
-/**
- * A launched Association's Open Bid Request, with Caloosa, whom the Manager added,
- * and Palmetto, referred, each with a Bid. On a demo Association, Palmetto is the
- * demo Vendor DEMO-0001.
- */
-async function bidding({ demo = false } = {}) {
-  const { associationId } = await createTestAssociation(run, { demo });
-  const manager = await invitedManager({ run, mailer }, associationId, "Dana Manager");
-  await run(editAssociationRecord, manager, {
-    associationId,
-    changes: { displayName: "Test Lakes", firmName: "Lakeside Management", firmPhone: "(239) 555-0199" },
-  });
-  await run(launchSite, manager, { associationId, authorisingDirector: "Ruth Alvarez" });
-  const { bidRequestId } = await run(openBidRequest, manager, {
-    associationId,
-    title: "Common-area landscape maintenance",
-    scope: "Weekly mowing and annual mulch of all common areas.",
-    bidDueOn: day(14),
-    desiredStartOn: day(60),
-    competitiveBidsRequired: "yes",
-    scopeLines: ["Mowing, edging, blowing"],
-  });
-  const { candidateId: caloosa } = await run(addCandidate, manager, {
-    associationId,
-    bidRequestId,
-    source: "manager",
-    businessName: "Caloosa Turf & Tree Co.",
-    contactName: "Rosa Delgado",
-    email: "estimates@caloosa.example.com",
-    phone: "(239) 555-0186",
-  });
-  await run(recordBid, manager, { associationId, bidRequestId, candidateId: caloosa, ...(await bid(associationId)) });
-  const { referralRequestId } = await run(makeReferralRequest, manager, {
-    associationId,
-    bidRequestId,
-    communityZip: "33913",
-    sharedDocumentIds: [],
-  });
-
-  const vendorId = demo ? await demoVendor() : await realVendor();
-  const { candidateId: palmetto } = await makeReferral(services, morgan, referralRequestId, {
-    vendorId,
-    marketplaceActive: true,
-    checklistCurrent: true,
-    licenceExpiresOn: day(400),
-    insuranceExpiresOn: day(300),
-  });
-  await recordReferralBid(services, morgan, referralRequestId, palmetto, await bid(associationId, { amountCents: 54_200_00 }));
-  return { associationId, manager, bidRequestId, caloosa, palmetto };
-}
-
-/** A real Vendor that has accepted this run's terms. */
-async function realVendor(): Promise<string> {
-  const { vendorId } = await addVendor(services, morgan, {
-    marketplaceId: `MP-${randomUUID().slice(0, 8)}`,
-    businessName: "Palmetto Edge Landscaping",
-    contactName: "Marisol Vega",
-    email: `bids-${randomUUID().slice(0, 8)}@palmetto.example.com`,
-    phone: "(239) 555-0152",
-    website: "",
-    services: "Landscape maintenance",
-  });
-  await recordAcceptance(services, morgan, vendorId, {
-    termsId,
-    acceptedOn: today(),
-    signerName: "Marisol Vega",
-    signerTitle: "President",
-    method: "signed_copy",
-    fileUploadId: await upload(files, MERCURIUS_FILES, pdf("signed"), "application/pdf"),
-    fileName: "signed.pdf",
-  });
-  return vendorId;
-}
-
-/**
- * The demo Vendor DEMO-0001, with the Demonstration terms at 5%. They are shared by
- * every demo Association and made once, so this makes them as the Heron Reach seed
- * does, at the seed test's reset moment, if no seed has run yet.
- */
-async function demoVendor(): Promise<string> {
-  await addFictionalStaffMember(database, { ...MORGAN_REYES, email: MORGAN_REYES_EMAIL }, clock.now());
-  await seedDemoReferralSide({ database, files, resetMoment: new Date("2026-11-16T19:00:00Z"), staffId: MORGAN_REYES.id });
-  const vendors = await referableVendors(services, { demo: true });
-  return vendors.find((vendor) => vendor.marketplaceId === "DEMO-0001")!.id;
-}
-
-async function select(context: { associationId: string; manager: Actor; bidRequestId: string }, candidateId: string, value: number) {
-  return run(recordSelection, context.manager, {
-    associationId: context.associationId,
-    bidRequestId: context.bidRequestId,
-    candidateId,
-    meetingOn: today(),
-    firstYearValueCents: value,
-    closeBidding: { authorisingDirector: "Ruth Alvarez" },
-  });
-}
-
-async function attach(context: { associationId: string; manager: Actor; bidRequestId: string }, party: string, value: number) {
-  return run(attachSignedContract, context.manager, {
-    associationId: context.associationId,
-    bidRequestId: context.bidRequestId,
-    party,
-    subject: "Common-area landscape maintenance",
-    signedOn: today(),
-    startsOn: day(30),
-    endsOn: day(394),
-    firstYearValueCents: value,
-    thirtyDayCancellation: true,
-    signedFile: { uploadId: await upload(files, context.associationId, pdf("signed"), "application/pdf"), fileName: "signed.pdf" },
-  });
-}
-
-/** Palmetto selected and its Contract signed at $54,200: the fee is owed. */
-async function contracted({ demo = false } = {}) {
-  const context = await bidding({ demo });
-  await select(context, context.palmetto, 54_200_00);
-  const { contractId } = await attach(context, "Palmetto Edge Landscaping", 54_200_00);
-  const [fee] = await referralFeesOf(services, context.associationId);
-  return { ...context, contractId, feeId: fee!.id };
 }
 
 async function feeLog(feeId: string) {
@@ -267,13 +106,11 @@ describe("opening a Referral Fee entry", () => {
     // New terms at 9% take effect after the Referral: the fee keeps the rate Palmetto had accepted (D-112).
     // Published a minute later, they are the ones in effect, and later Vendors here accept them.
     clock.advance(60_000);
-    ({ termsId } = await publishReferralTerms(services, morgan, {
+    termsId = await publishTerms(world, morgan, {
       label: `Later terms ${randomUUID().slice(0, 8)}`,
-      effectiveOn: today(),
       rate: "9",
-      documentUploadId: await upload(files, MERCURIUS_FILES, pdf("later terms"), "application/pdf"),
-      documentFileName: "later.pdf",
-    }));
+      fileName: "later.pdf",
+    });
 
     const { contractId } = await attach(context, "Palmetto Edge Landscaping", 54_200_00);
     const fees = await referralFeesOf(services, context.associationId);
