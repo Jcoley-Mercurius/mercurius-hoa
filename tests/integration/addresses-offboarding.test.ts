@@ -139,11 +139,11 @@ describe("an own domain", () => {
     expect(await route({ domain })).toEqual({ kind: "serve", subdomain });
     expect(await route({ subdomain })).toEqual({ kind: "serve", subdomain });
 
-    expect(await checkOwnDomain(services, staff, associationId)).toEqual({ domain, configured: false });
+    expect(await checkOwnDomain(services, staff, associationId)).toEqual({ domain, configured: false, change: null });
     expect(await route({ subdomain })).toEqual({ kind: "serve", subdomain });
 
     hosting.configure(domain);
-    expect(await checkOwnDomain(services, staff, associationId)).toEqual({ domain, configured: true });
+    expect(await checkOwnDomain(services, staff, associationId)).toEqual({ domain, configured: true, change: "configured" });
     expect(await route({ subdomain })).toEqual({ kind: "redirect", host: domain });
     expect(await route({ domain })).toEqual({ kind: "serve", subdomain });
 
@@ -155,6 +155,60 @@ describe("an own domain", () => {
 
     const commands = (await listMercuriusActivity(database, associationId)).map((entry) => entry.command);
     expect(commands.slice(0, 4)).toEqual(["domain.release", "domain.check", "domain.check", "domain.connect"]);
+  });
+
+  it("stops being redirected to when a check finds it broken, until a check finds it working again (D-239)", async () => {
+    const world = await setUp();
+    const { clock, services, staff, hosting, associationId, subdomain } = world;
+    await launch(world);
+    const renamed = uniqueSubdomain("renamed");
+    await changeSubdomain(services, staff, associationId, renamed);
+    const domain = `${uniqueSubdomain("own")}.example`;
+    await connectOwnDomain(services, staff, associationId, domain);
+    hosting.configure(domain);
+    await checkOwnDomain(services, staff, associationId);
+
+    // A check of a domain that still works changes nothing.
+    expect(await checkOwnDomain(services, staff, associationId)).toEqual({ domain, configured: true, change: null });
+    expect(await route({ subdomain: renamed })).toEqual({ kind: "redirect", host: domain });
+    expect(await route({ subdomain })).toEqual({ kind: "redirect", host: domain });
+
+    // Its DNS breaks: the subdomain and the former one serve the site again.
+    hosting.unconfigure(domain);
+    clock.advance(60 * 60 * 1000);
+    expect(await checkOwnDomain(services, staff, associationId)).toEqual({
+      domain,
+      configured: false,
+      change: "unconfigured",
+    });
+    expect(await route({ subdomain: renamed })).toEqual({ kind: "serve", subdomain: renamed });
+    expect(await route({ subdomain })).toEqual({ kind: "redirect", host: `${renamed}.${HOA_DOMAIN}` });
+    expect(await route({ domain })).toEqual({ kind: "serve", subdomain: renamed });
+    const broken = await getAssociationSetup(staffDatabase, associationId, clock.now());
+    expect(broken?.ownDomain).toMatchObject({ domain, configured: false, stoppedWorkingAt: clock.now() });
+
+    // A further failed check changes nothing more.
+    expect(await checkOwnDomain(services, staff, associationId)).toEqual({ domain, configured: false, change: null });
+
+    // Fixed, the redirect comes back.
+    hosting.configure(domain);
+    expect(await checkOwnDomain(services, staff, associationId)).toEqual({ domain, configured: true, change: "configured" });
+    expect(await route({ subdomain: renamed })).toEqual({ kind: "redirect", host: domain });
+    expect(await route({ subdomain })).toEqual({ kind: "redirect", host: domain });
+    const fixed = await getAssociationSetup(staffDatabase, associationId, clock.now());
+    expect(fixed?.ownDomain).toMatchObject({ configured: true, stoppedWorkingAt: null });
+
+    // Each check is Mercurius activity, newest first, saying what it changed.
+    const checks = (await listMercuriusActivity(database, associationId))
+      .filter((entry) => entry.command === "domain.check")
+      .map((entry) => entry.detail);
+    expect(checks).toEqual([
+      { domain, configured: true, change: "configured" },
+      { domain, configured: false, change: null },
+      { domain, configured: false, change: "unconfigured" },
+      { domain, configured: true, change: null },
+      { domain, configured: true, change: "configured" },
+    ]);
   });
 
   it("refuses a Mercurius address, a second domain, or another Association's", async () => {

@@ -70,6 +70,8 @@ export interface SetupOwnDomain {
   domain: string;
   /** Hosting found it configured, so the subdomain redirects to it. */
   configured: boolean;
+  /** When a check found it broken after it was configured, if one did since (D-239). */
+  stoppedWorkingAt: Date | null;
   /** The DNS records hosting asked for when it was connected. */
   dnsRecords: DnsRecord[];
   connectedAt: Date;
@@ -147,6 +149,7 @@ function setupQuery(tx: Tx) {
       "ownDomainConfigured",
       "ownDomainDnsRecords",
       "ownDomainConnectedAt",
+      "ownDomainUnconfiguredAt",
       "leftAt",
       "leftAuthorisingDirector",
       "leftWrittenInstruction",
@@ -177,6 +180,7 @@ function toSetup(row: SetupRow): AssociationSetup {
       ? {
           domain: row.ownDomain,
           configured: row.ownDomainConfigured!,
+          stoppedWorkingAt: row.ownDomainUnconfiguredAt ? new Date(row.ownDomainUnconfiguredAt) : null,
           dnsRecords: row.ownDomainDnsRecords as unknown as DnsRecord[],
           connectedAt: new Date(row.ownDomainConnectedAt!),
         }

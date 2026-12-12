@@ -4,9 +4,13 @@ import { editAssociationRecord, launchSite } from "@/server/associations/command
 import { systemClock } from "@/server/clock/clock";
 import { createCommandRunner } from "@/server/commands/command";
 import { createDatabase } from "@/server/db/database";
+import { FakeDomainHosting } from "@/server/domains/hosting";
 import { MemoryTransport } from "@/server/mail/transport";
 import { inviteManager } from "@/server/people/invitations";
+import { checkOwnDomain } from "@/server/staff-console/addresses";
+import { createStaffConsoleDatabase } from "@/server/staff-console/database";
 import { addStaffLogin } from "@/server/staff-console/logins";
+import { createStaffServices } from "@/server/staff-console/services";
 import { createTestAssociation, invitedManager, PASSWORD, STAFF, uniqueEmail, uniqueSubdomain } from "../integration/support";
 import { address, E2E_PORT } from "./addresses";
 import { firstStaffSignIn } from "./staff";
@@ -16,13 +20,18 @@ import { acceptAndEnrol, expect, expectAxeClean } from "./workspace";
  * Ticket 31: Mercurius Staff rename an Association's subdomain, connect its own
  * domain, and record that it has left (D-065, D-071, D-073, D-119). The test
  * server's hosting is the fake, whose checks find a domain configured; Chromium
- * sends the .example own domain to the test server.
+ * sends the .example own domain to the test server. Ticket 112: a check that
+ * finds the domain broken ends the redirect until one finds it working (D-239).
  */
 
 test.describe.configure({ timeout: 240_000 });
 
 const database = createDatabase();
-test.afterAll(() => database.close());
+const staffDatabase = createStaffConsoleDatabase();
+test.afterAll(async () => {
+  await database.close();
+  await staffDatabase.close();
+});
 
 /** An own domain's address on the test server. */
 const ownDomain = (domain: string, path = "/") => `http://${domain}:${E2E_PORT}${path}`;
@@ -47,7 +56,7 @@ test("staff rename the subdomain, connect an own domain, and record that the Ass
   await acceptAndEnrol(managerPage, mailer.linksTo(managerEmail).find((url) => url.includes("/invitation/"))!, "Lee Limpkin");
 
   const staffEmail = uniqueEmail("e2e-domains-staff", "mercuriusmarketplace.com");
-  await addStaffLogin({ name: "Quinn Staff", email: staffEmail, password: PASSWORD });
+  const staffId = await addStaffLogin({ name: "Quinn Staff", email: staffEmail, password: PASSWORD });
   await firstStaffSignIn(page, staffEmail);
   await page.goto(address("staff", `/associations/${associationId}`));
   await expect(page.getByRole("heading", { level: 2, name: "Addresses" })).toBeVisible();
@@ -99,6 +108,39 @@ test("staff rename the subdomain, connect an own domain, and record that the Ass
   await expect(site).toHaveURL(ownDomain(domain));
   await expect(site.getByRole("heading", { level: 1, name: "Limpkin Point" })).toBeVisible();
 
+  // Working, the check stays on offer and finds nothing changed (D-239).
+  await page.getByRole("button", { name: "Check the DNS records" }).click();
+  await expect(status).toHaveText("The domain still works. The Mercurius address keeps redirecting to it.");
+
+  // Its DNS breaks. The test server's hosting finds every domain configured, so
+  // a check against hosting of this test's own finds it broken.
+  const broken = new FakeDomainHosting();
+  await broken.connect(domain);
+  await checkOwnDomain(
+    createStaffServices({ database: staffDatabase, clock: systemClock, mailer, hosting: broken }),
+    { id: staffId, name: "Quinn Staff", email: staffEmail, twoFactorEnabled: true },
+    associationId,
+  );
+  await page.goto(address("staff", `/associations/${associationId}`));
+  await expect(page.getByText(`${domain} stopped working: a check on`)).toContainText(
+    "the Mercurius address serves the Public Site and Owner Area instead of redirecting to it",
+  );
+  await expect(records.getByRole("row").filter({ hasText: `_vercel.${domain}` })).toHaveCount(1);
+  await expectAxeClean(page);
+
+  // The subdomain serves the site again, and the former one redirects to it.
+  await site.goto(address(renamed, "/notices"));
+  await expect(site).toHaveURL(address(renamed, "/notices"));
+  await expect(site.getByRole("heading", { level: 1, name: "Notices" })).toBeVisible();
+  await site.goto(address(subdomain));
+  await expect(site).toHaveURL(address(renamed));
+
+  // Working again, a check brings the redirect back.
+  await page.getByRole("button", { name: "Check the DNS records" }).click();
+  await expect(status).toHaveText("The domain works. The Mercurius address now redirects to it.");
+  await site.goto(address(renamed));
+  await expect(site).toHaveURL(ownDomain(domain));
+
   // Leaving takes the site offline at every address and releases the domain (D-071, D-073).
   await page.getByRole("button", { name: "Record that the Association has left" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toHaveText(
@@ -132,8 +174,13 @@ test("staff rename the subdomain, connect an own domain, and record that the Ass
   await managerPage.getByRole("link", { name: "Mercurius activity" }).click();
   const entries = managerPage.getByRole("listitem").filter({ hasText: "Quinn Staff, Mercurius Staff" });
   await expect(entries.nth(0)).toContainText("Recorded that the Association has left Mercurius HOA");
-  await expect(entries.nth(1)).toContainText(`Checked ${domain}: it works`);
-  await expect(entries.nth(2)).toContainText(`Connected the Association's own domain, ${domain}`);
-  await expect(entries.nth(3)).toContainText(`Changed the website's Mercurius subdomain from ${subdomain} to ${renamed}`);
+  await expect(entries.nth(1)).toContainText(`Checked ${domain}: it works, and the Mercurius address now redirects to it`);
+  await expect(entries.nth(2)).toContainText(
+    `Checked ${domain}: it has stopped working, so the Mercurius address no longer redirects to it`,
+  );
+  await expect(entries.nth(3)).toContainText(`Checked ${domain}: it still works`);
+  await expect(entries.nth(4)).toContainText(`Checked ${domain}: it works, and the Mercurius address now redirects to it`);
+  await expect(entries.nth(5)).toContainText(`Connected the Association's own domain, ${domain}`);
+  await expect(entries.nth(6)).toContainText(`Changed the website's Mercurius subdomain from ${subdomain} to ${renamed}`);
   await expectAxeClean(managerPage);
 });

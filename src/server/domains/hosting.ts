@@ -165,6 +165,7 @@ export const FAKE_CNAME = "cname.vercel-dns.com";
  * Hosting in memory. A connected domain is not configured until `configure` is
  * called, or, with `configuredOnCheck`, until the first check: the end-to-end
  * server can't be reached from the tests, so its checks always succeed.
+ * `unconfigure` breaks a configured domain again, as a DNS change would.
  */
 export class FakeDomainHosting implements DomainHosting {
   readonly connected = new Set<string>();
@@ -177,6 +178,10 @@ export class FakeDomainHosting implements DomainHosting {
 
   configure(domain: string) {
     this.configured.add(domain);
+  }
+
+  unconfigure(domain: string) {
+    this.configured.delete(domain);
   }
 
   async connect(domain: string): Promise<DomainSetup> {

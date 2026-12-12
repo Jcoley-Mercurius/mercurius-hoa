@@ -143,7 +143,7 @@ The protected part of the website, open only to **Parcel Owners** and those the 
 _Avoid_: Portal, members' area, private site
 
 **Own domain**:
-An **Association**'s own internet address, such as `heronreach.org`, connected by **Mercurius Staff**; the other form, with or without `www.`, redirects to it. While hosting finds it configured, the **Association**'s Mercurius subdomain and **Former subdomains** redirect to it.
+An **Association**'s own internet address, such as `heronreach.org`, connected by **Mercurius Staff**; the other form, with or without `www.`, redirects to it. While the latest check by **Mercurius Staff** found it configured, the **Association**'s Mercurius subdomain and **Former subdomains** redirect to it; once a check finds it broken, they serve the site again.
 _Avoid_: Custom domain, vanity domain
 
 **Former subdomain**:

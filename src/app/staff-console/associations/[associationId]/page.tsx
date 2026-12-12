@@ -7,7 +7,7 @@ import { formatDollars } from "@/lib/money";
 import { feeAmountCents, FEE_STATUS_LABELS } from "@/server/referrals/fee";
 import { referralFeesOf } from "@/server/staff-console/referral-fees";
 import { hoaDomain, siteOrigin } from "@/server/env";
-import { getAssociationSetup, setupName } from "@/server/staff-console/associations";
+import { getAssociationSetup, setupName, type SetupOwnDomain } from "@/server/staff-console/associations";
 import { staffServices } from "@/server/staff-console/runtime";
 import type { AddressDone } from "../../actions";
 import { INVITATION_STATUS_NAMES, setupStatusName, STAFF_TIME_ZONE } from "../../describe";
@@ -43,6 +43,9 @@ const DONE: Record<AddressDone, string> = {
   subdomain: "The subdomain is changed. The old address redirects to the new one.",
   connected: "The domain is connected. Give the Association the DNS records below, then check them.",
   configured: "The domain works. The Mercurius address now redirects to it.",
+  "still-configured": "The domain still works. The Mercurius address keeps redirecting to it.",
+  "stopped-working":
+    "The domain has stopped working: the check found its DNS records no longer set. The Mercurius address no longer redirects to it, and serves the Public Site and Owner Area again until a check finds the records below.",
   "not-configured":
     "The DNS records aren't set yet. Check again once the Association has set them; a DNS change can take a few hours to show.",
   released: "The domain is released. The Mercurius address serves the website again.",
@@ -52,6 +55,15 @@ const DONE: Record<AddressDone, string> = {
   "left-domain-on-hosting":
     "Recorded. The website is offline and its records are read-only. Vercel couldn't remove its own domain just now: it serves nothing, but remove it from the Vercel project by hand.",
 };
+
+/** Whether the own domain works, in a few words (D-239). */
+function ownDomainStatus(ownDomain: SetupOwnDomain): string {
+  if (ownDomain.configured) return "working; the Mercurius address redirects to it";
+  if (ownDomain.stoppedWorkingAt) {
+    return `stopped working on ${formatInstant(ownDomain.stoppedWorkingAt, STAFF_TIME_ZONE)}; the Mercurius address serves the website again`;
+  }
+  return "waiting for its DNS records";
+}
 
 /** One Association's setup facts, Managers and Manager invitations (D-063). */
 export default async function AssociationSetupPage({ params, searchParams }: Props) {
@@ -258,9 +270,7 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
           </dd>
           <dt className="font-semibold">Own domain</dt>
           <dd className="break-all">
-            {ownDomain
-              ? `${ownDomain.domain}: ${ownDomain.configured ? "working; the Mercurius address redirects to it" : "waiting for its DNS records"}`
-              : "None"}
+            {ownDomain ? `${ownDomain.domain}: ${ownDomainStatus(ownDomain)}` : "None"}
           </dd>
         </dl>
 
@@ -276,8 +286,10 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
               <>
                 <p className="mb-4 max-w-prose">
                   {ownDomain.configured
-                    ? `${ownDomain.domain} serves the website, and the Mercurius address redirects to it.`
-                    : `${ownDomain.domain} serves the website once these records are set. The Mercurius address redirects to it once a check finds them.`}
+                    ? `${ownDomain.domain} serves the website, and the Mercurius address redirects to it. Check the DNS records at any time to confirm it still works.`
+                    : ownDomain.stoppedWorkingAt
+                      ? `${ownDomain.domain} stopped working: a check on ${formatInstant(ownDomain.stoppedWorkingAt, STAFF_TIME_ZONE)} found its DNS records no longer set. Until a check finds these records again, the Mercurius address serves the Public Site and Owner Area instead of redirecting to it.`
+                      : `${ownDomain.domain} serves the website once these records are set. The Mercurius address redirects to it once a check finds them.`}
                 </p>
                 <table className="mb-6 w-full max-w-3xl border-collapse text-left">
                   <caption className="mb-2 text-left font-semibold">
@@ -304,7 +316,7 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
                       ))}
                   </tbody>
                 </table>
-                {!ownDomain.configured && <CheckDomainForm associationId={association.id} />}
+                <CheckDomainForm associationId={association.id} />
                 <h4 className="mt-8 mb-3 text-lg font-semibold">Release the domain</h4>
                 <ReleaseDomainForm associationId={association.id} domain={ownDomain.domain} />
               </>
