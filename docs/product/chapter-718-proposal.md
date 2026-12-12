@@ -2,7 +2,7 @@
 
 How Mercurius HOA serves a Florida Chapter 718 condominium **Association** alongside a Chapter 720 homeowners' association. Research for [issue #125](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/125).
 
-**Settled** points cite the approved decisions D-248 to D-272 in `decisions.md`. Everything marked **Proposal** is not a decision until the product owner confirms it. Legal points cite `docs/legal/florida-718-sources.md`. Competitors are compared in `docs/research/condo-competitor-comparison.md`.
+**Settled** points cite the approved decisions D-248 to D-272 in `decisions.md`. Its product proposals are all settled: the implementation split below was accepted when its issues were filed. The proposed counsel questions L-39 to L-44 still await confirmation. Legal points cite `docs/legal/florida-718-sources.md`. Competitors are compared in `docs/research/condo-competitor-comparison.md`.
 
 ## What drives the difference
 
@@ -83,25 +83,24 @@ Heron Reach is the Chapter 720 demo (D-007, D-148). Every condominium implementa
 - The video-conference option offered on the **Notice** form (D-265) but unticked on every seeded **Notice**, and no recording **Reminder**.
 - The Playwright demo-path test passing without edits, and a records export with the same files and rows.
 
-## Proposed implementation issues
+## Implementation issues
 
-**Proposal**, to be split once the release timing is decided (D-248). Each carries the Heron Reach check.
+Filed as sub-issues of #125. Each carries the Heron Reach check. The release timing (D-248) is still open.
 
-| # | Issue | Decisions | Where the code is today |
-| --- | --- | --- | --- |
-| 1 | Governing chapter and timeshare status on the **Association**, staff setup, and the chapter-keyed note | D-258, D-259 | `src/server/associations/parcel-count.ts`, `supabase/migrations/20261201000000_foundation.sql`, `src/server/staff-console/` |
-| 2 | Condominium vocabulary in copy | D-257 | Copy across `src/app/site/` and `src/app/workspace/` |
-| 3 | Condominium document catalog, retention and redaction checklist | D-266, D-268 | `src/lib/association-documents.ts`, `src/server/retention/`, `src/app/workspace/associations/[associationId]/redaction-checklist.tsx` |
-| 4 | Condominium notice duties, affidavits and quarterly **Reminders** | D-264, D-267 | `src/server/notices/duties.ts`, `src/server/notices/deadline.ts`, `src/server/reminders/` |
-| 5 | Video-conference **Notices**, both chapters | D-265 | `src/server/notices/`, `src/app/workspace/associations/[associationId]/notices/forms.tsx` |
-| 6 | **Bid Summaries**, the other-bids slot and the 5% figure | D-261, D-262, D-263 | `src/server/bid-requests/competitive-bids.ts`, `src/server/bid-requests/` |
-| 7 | Condominium launch checklist lines | D-269 | `src/server/associations/launch-checklist.ts` |
-| 8 | Correcting the chapter after launch | D-260 | `src/server/staff-console/`, `src/server/association-documents/` |
+| # | Issue | Decisions | Blocked by | Where the code is today |
+| --- | --- | --- | --- | --- |
+| [#149](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/149) | Governing chapter and timeshare status on the **Association**, staff setup, and the chapter-keyed note | D-258, D-259 | — | `src/server/associations/parcel-count.ts`, `supabase/migrations/20261201000000_foundation.sql`, `src/server/staff-console/` |
+| [#150](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/150) | Condominium vocabulary in copy | D-257 | #149 | Copy across `src/app/site/` and `src/app/workspace/` |
+| [#151](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/151) | Condominium document catalog, retention, redaction checklist and the other-bids slot | D-262, D-266, D-268 | #149 | `src/lib/association-documents.ts`, `src/server/retention/`, `src/app/workspace/associations/[associationId]/redaction-checklist.tsx` |
+| [#152](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/152) | Condominium notice duties, affidavits and quarterly **Reminders** | D-264, D-267 | #149, #151 | `src/server/notices/duties.ts`, `src/server/notices/deadline.ts`, `src/server/reminders/` |
+| [#153](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/153) | Video-conference **Notices**, both chapters | D-265, D-272 | #149, #151 | `src/server/notices/`, `src/app/workspace/associations/[associationId]/notices/forms.tsx` |
+| [#154](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/154) | **Bid Summaries** and the 5% figure | D-261, D-263 | #149, #151 | `src/server/bid-requests/competitive-bids.ts`, `src/server/bid-requests/` |
+| [#155](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/155) | Condominium launch checklist lines | D-269 | #149 | `src/server/associations/launch-checklist.ts` |
+| [#156](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/156) | Correcting the chapter after launch | D-258, D-260 | #149, #151 | `src/server/staff-console/`, `src/server/association-documents/` |
 
-Issue 1 comes first; 2 to 8 depend on it and not on each other. Whether a condominium demo seed is needed is decided with the release timing (D-255).
+#149 comes first. #151 builds the condominium catalog, whose sections #152 (affidavits, item r), #153 (recordings, item f), #154 (**Bid Summaries**, item g) and #156 (re-filing) use, so those four wait on it too. #150 and #155 need only #149. Whether a condominium demo seed is needed is decided with the release timing (D-255).
 
 ## Still open
 
 - The condominium release timing (D-248).
 - Counsel on L-34 to L-38, and confirmation of the proposed L-39 to L-44.
-- The proposed implementation split above.
