@@ -173,28 +173,29 @@ test("a condominium's Manager records timeshare units, and the voluntary note gi
   await expect(page).toHaveURL(address("app", `/associations/${associationId}`));
 
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Association record" }).click();
-  const parcels = page.getByRole("region", { name: "Parcels" });
+  // A condominium's record speaks of Units (D-257).
+  const parcels = page.getByRole("region", { name: "Units" });
   const timeshare = parcels.getByRole("group", { name: "Contains timeshare units" });
   await expect(timeshare.getByLabel("No")).toBeChecked();
   await expectAxeClean(page);
 
   // Under 25 units the website is voluntary (D-259, D-271).
-  await parcels.getByLabel("Declared parcel count").fill("24");
-  await parcels.getByRole("button", { name: "Save parcel count" }).click();
+  await parcels.getByLabel("Declared unit count").fill("24");
+  await parcels.getByRole("button", { name: "Save unit count" }).click();
   await expect(parcels.getByRole("status")).toHaveText("Saved.");
   await expect(parcels).toContainText(
     "With fewer than 25 units, the website is voluntary for this Association (§ 718.111(12)(g)1).",
   );
 
   // At 25 units it is required, unless the condominium contains timeshare units.
-  await parcels.getByLabel("Declared parcel count").fill("25");
-  await parcels.getByRole("button", { name: "Save parcel count" }).click();
+  await parcels.getByLabel("Declared unit count").fill("25");
+  await parcels.getByRole("button", { name: "Save unit count" }).click();
   await expect(parcels.getByRole("status")).toHaveText("Saved.");
   // The timeshare question's hint also mentions a voluntary website, so look for the note's own words.
   await expect(parcels).not.toContainText("the website is voluntary for this Association");
 
   await timeshare.getByLabel("Yes").check();
-  await parcels.getByRole("button", { name: "Save parcel count" }).click();
+  await parcels.getByRole("button", { name: "Save unit count" }).click();
   await expect(parcels.getByRole("status")).toHaveText("Saved.");
   await expect(parcels).toContainText(
     "With timeshare units in the condominium, the website is voluntary for this Association (§ 718.111(12)(g)1).",
