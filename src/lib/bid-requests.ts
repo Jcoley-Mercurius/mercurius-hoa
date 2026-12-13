@@ -84,23 +84,46 @@ export const COMPETITIVE_BIDS_ANSWER_NAMES: Record<CompetitiveBidsAnswer, string
 };
 
 /**
- * The 10% figure as shown beside "competitive Bids required?" (D-042). It is only
- * information: the measure is an open question (L-4), so the Manager answers.
+ * The figure as shown beside "competitive Bids required?" (D-042, D-263): 10% of
+ * the budget for a Chapter 720 Association, 5% for a condominium, whose
+ * § 718.3026(2) exceptions follow as help. It is only information: the measure is
+ * an open question (L-4), so the Manager answers.
  */
 export function describeCompetitiveBidsFigure(figure: CompetitiveBidsFigure): string {
-  if (figure.budgetCents === null || figure.tenPercentCents === null) {
+  const exceptions = figure.governingChapter === "718" ? ` ${CONDOMINIUM_COMPETITIVE_BIDS_EXCEPTIONS}` : "";
+  if (figure.budgetCents === null || figure.thresholdCents === null) {
     return (
-      `No budget is recorded for fiscal year ${figure.fiscalYear}, so the 10% figure can't be shown. ` +
-      "You can record it on the Association record."
+      `No budget is recorded for fiscal year ${figure.fiscalYear}, so the ${figure.percent}% figure can't be shown. ` +
+      "You can record it on the Association record." +
+      exceptions
     );
   }
   return (
-    `10% of the fiscal year ${figure.fiscalYear} budget, including reserves (${formatDollars(figure.budgetCents)}), ` +
-    `is ${formatDollars(figure.tenPercentCents)}. A contract that requires payment above 10% of the budget needs ` +
-    "competitive Bids (§ 720.3055(1)). Whether that is measured per year or over the whole contract is an open " +
-    "legal question, so the answer is yours; the app never checks it."
+    `${competitiveBidsFigureSentence(figure, figure.budgetCents, figure.thresholdCents)} Whether that is measured per ` +
+    "year or over the whole contract is an open legal question, so the answer is yours; the app never checks it." +
+    exceptions
   );
 }
+
+/** "10% of the fiscal year 2026 budget … needs competitive Bids (§ 720.3055(1))." */
+export function competitiveBidsFigureSentence(
+  figure: CompetitiveBidsFigure,
+  budgetCents: number,
+  thresholdCents: number,
+): string {
+  const citation = figure.governingChapter === "718" ? "§ 718.3026(1)" : "§ 720.3055(1)";
+  return (
+    `${figure.percent}% of the fiscal year ${figure.fiscalYear} budget, including reserves (${formatDollars(budgetCents)}), ` +
+    `is ${formatDollars(thresholdCents)}. A contract that requires payment above ${figure.percent}% of the budget needs ` +
+    `competitive Bids (${citation}).`
+  );
+}
+
+/** The § 718.3026(2) exceptions, shown as help beside a condominium's figure (D-263). */
+export const CONDOMINIUM_COMPETITIVE_BIDS_EXCEPTIONS =
+  "Competitive Bids aren't needed for contracts with employees of the Association; for attorney, accountant, " +
+  "architect, community association manager, timeshare management firm, engineering or landscape architect " +
+  "services; in an emergency; or where there is only one source of supply within the county (§ 718.3026(2)).";
 
 // ---------------------------------------------------------------------------
 // The Bid form's choices (D-052)

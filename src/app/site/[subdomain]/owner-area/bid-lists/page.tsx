@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 
-import { describeAmount } from "@/lib/bid-requests";
+import { describeAmount, describeAnnualEquivalent } from "@/lib/bid-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
+import type { BidSummary } from "@/server/bid-requests/bid-summary";
 import { ownerBidLists, type OwnerBidListVersion } from "@/server/owner-area/bid-lists";
 import { ownerAreaServices } from "@/server/people/runtime";
 import { publicSite } from "../../load";
@@ -16,7 +17,9 @@ type Props = { params: Promise<{ subdomain: string }> };
  * The Bid Lists (D-013, D-046; § 720.303(4)(b)1.e): for each Bid Request, the
  * Bids received, with each Vendor, amount and date received, for 12 months after
  * bidding closed. A correction shows as "Corrected <time>" with every earlier
- * version. Never who published or authorised it (D-010).
+ * version. Never who published or authorised it (D-010). A condominium's list
+ * carries a Bid Summary of each Bid over $500 (D-261, D-278), never the Bid
+ * itself or the Vendor's contact details (D-013).
  */
 export default async function BidListsPage({ params }: Props) {
   const { subdomain } = await params;
@@ -49,6 +52,8 @@ export default async function BidListsPage({ params }: Props) {
               {corrected && <p className="mt-2 font-semibold">Corrected {formatInstant(list.publishedAt, site.timeZone)}</p>}
 
               <BidTable version={list} caption={`Bids received for ${list.title}`} />
+
+              {list.bidSummaries && <BidSummaries summaries={list.bidSummaries} headingId={`${headingId}-summaries`} />}
 
               <p className="mt-5 text-muted-foreground">
                 {corrected ? "First published" : "Published"} {formatInstant(list.firstPublishedAt, site.timeZone)}
@@ -114,5 +119,46 @@ function BidTable({ version, caption }: { version: OwnerBidListVersion; caption:
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** A condominium's Bid Summaries, one for each Bid over $500 (D-261, D-278). */
+function BidSummaries({ summaries, headingId }: { summaries: BidSummary[]; headingId: string }) {
+  return (
+    <section aria-labelledby={headingId} className="mt-6">
+      <h3 id={headingId} className="text-lg font-semibold">
+        Bid Summaries
+      </h3>
+      {summaries.length === 0 ? (
+        <p className="mt-2">No Bid is over $500, so there are no Bid Summaries.</p>
+      ) : (
+        <>
+          <p className="mt-2 max-w-prose">A summary of each Bid over $500.</p>
+          <ul className="mt-3 space-y-4">
+            {summaries.map((summary) => (
+              <li key={summary.candidateId} className="rounded-md border-2 border-border p-4">
+                <h4 className="font-semibold">{summary.businessName}</h4>
+                <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-[max-content_1fr]">
+                  <dt className="font-semibold">Amount</dt>
+                  <dd>{describeAmount(summary.amountCents, summary.priceBasis)}</dd>
+                  <dt className="font-semibold">Annual equivalent</dt>
+                  <dd>{describeAnnualEquivalent(summary.annualEquivalentCents)}</dd>
+                  <dt className="font-semibold">Term</dt>
+                  <dd>{summary.termMonths === null ? "Not stated" : `${summary.termMonths} months`}</dd>
+                  <dt className="font-semibold">Start date</dt>
+                  <dd>{summary.startOn === null ? "Not stated" : formatCalendarDate(summary.startOn)}</dd>
+                  <dt className="font-semibold">Received</dt>
+                  <dd>{formatCalendarDate(summary.receivedOn)}</dd>
+                  <dt className="font-semibold">Included</dt>
+                  <dd>{summary.included.length === 0 ? "None stated" : summary.included.join("; ")}</dd>
+                  <dt className="font-semibold">Excluded</dt>
+                  <dd>{summary.excluded.length === 0 ? "None stated" : summary.excluded.join("; ")}</dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }

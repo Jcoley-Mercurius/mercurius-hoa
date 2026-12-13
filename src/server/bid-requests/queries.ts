@@ -13,6 +13,7 @@ import type {
   ScopeLineMark,
   WorkersCompCover,
 } from "@/server/db/schema.generated";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { rebidOf } from "@/server/contracts/queries";
 import { localDate } from "@/server/clock/calendar";
 import { bidListAwaitsPublish } from "./bid-list";
@@ -133,8 +134,11 @@ export interface BidListView {
   cause: BidListCause;
   /** For a version a correction prepared: the Bid version that corrected it. */
   correctedBid: { businessName: string; version: number; reason: string | null } | null;
-  /** Its Publish to the Owner Area (D-010); null while it is not published. */
-  published: { at: Date; by: string; authorisingDirector: string } | null;
+  /**
+   * Its Publish to the Owner Area (D-010); null while it is not published. A
+   * condominium's carries its Bid Summaries (D-261, D-278).
+   */
+  published: { at: Date; by: string; authorisingDirector: string; bidSummaries: boolean } | null;
   /** In the order listed: alphabetical by Vendor. */
   entries: {
     candidateId: string;
@@ -158,7 +162,7 @@ export interface BidRequestDetail extends BidRequestSummary {
   candidates: CandidateView[];
   /** In the order attached. */
   scopeDocuments: ScopeDocumentView[];
-  /** The 10% figure as of now, shown beside the answer (D-042, L-4). */
+  /** The competitive-bid figure as of now, shown beside the answer (D-042, D-263, L-4). */
   competitiveBids: CompetitiveBidsFigure;
   timeZone: string;
   /** Today on the Association's calendar. */
@@ -441,6 +445,7 @@ async function bidListsOf(tx: Tx, bidRequestId: string): Promise<BidListView[]> 
       "bidListPublication.publishedAt",
       "bidListPublication.publisherName",
       "bidListPublication.authorisingDirector",
+      "bidListPublication.bidSummaries",
     ])
     .where("bidListVersion.bidRequestId", "=", bidRequestId)
     .orderBy("bidListVersion.version", "desc")
@@ -476,7 +481,12 @@ async function bidListsOf(tx: Tx, bidRequestId: string): Promise<BidListView[]> 
         : null,
     published:
       version.publishedAt && version.publisherName && version.authorisingDirector
-        ? { at: version.publishedAt, by: version.publisherName, authorisingDirector: version.authorisingDirector }
+        ? {
+            at: version.publishedAt,
+            by: version.publisherName,
+            authorisingDirector: version.authorisingDirector,
+            bidSummaries: version.bidSummaries ?? false,
+          }
         : null,
     entries: entries
       .filter((entry) => entry.bidListVersionId === version.id)
@@ -632,7 +642,7 @@ async function bidVersionsOf(
   return views;
 }
 
-/** The 10% figure as of now, for the form that opens a Bid Request. */
+/** The competitive-bid figure as of now, for the form that opens a Bid Request (D-042, D-263). */
 export async function competitiveBidsFigureNow(
   database: Database,
   associationId: string,
@@ -641,11 +651,11 @@ export async function competitiveBidsFigureNow(
   return database.inAssociation(associationId, async (tx) => (await figureAsOf(tx, associationId, now)).competitiveBids);
 }
 
-/** The current fiscal year's budget, as last recorded, and its 10%. */
+/** The current fiscal year's budget, as last recorded, and its 10% (5% for a condominium). */
 async function figureAsOf(tx: Tx, associationId: string, now: Date) {
-  const { timeZone, fiscalYearStartMonth } = await tx
+  const { timeZone, fiscalYearStartMonth, governingChapter } = await tx
     .selectFrom("association")
-    .select(["timeZone", "fiscalYearStartMonth"])
+    .select(["timeZone", "fiscalYearStartMonth", "governingChapter"])
     .where("id", "=", associationId)
     .executeTakeFirstOrThrow();
   // The latest figure for each year: a corrected figure is a new row.
@@ -659,5 +669,12 @@ async function figureAsOf(tx: Tx, associationId: string, now: Date) {
     .orderBy("sequence", "desc")
     .execute();
   const budgets = rows.map((row) => ({ fiscalYear: row.fiscalYear, amountCents: Number(row.amountCents) }));
-  return { timeZone, competitiveBids: competitiveBidsFigure({ budgets, now, fiscalYearStartMonth, timeZone }) };
+  const competitiveBids = competitiveBidsFigure({
+    budgets,
+    now,
+    fiscalYearStartMonth,
+    timeZone,
+    governingChapter: governingChapter as GoverningChapter,
+  });
+  return { timeZone, competitiveBids };
 }

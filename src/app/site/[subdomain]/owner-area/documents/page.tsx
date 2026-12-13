@@ -84,7 +84,7 @@ function DocumentSection({
           {bidListCount ? (
             <p className="mt-3 max-w-prose">
               <Link href="/owner-area/bid-lists">Bid Lists</Link>: the Bids received for the Association&apos;s contracts,
-              for 12 months after bidding closed.
+              {site.chapter === "718" && " with a Bid Summary of each Bid over $500,"} for 12 months after bidding closed.
             </p>
           ) : null}
           {documents.length > 0 && (

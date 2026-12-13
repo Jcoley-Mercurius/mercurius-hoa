@@ -24,6 +24,7 @@ import { getReferralSide, type ReferralSide } from "@/server/referrals/referral-
 import { NOT_RESPONDED } from "@/server/referrals/response";
 import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { bidDisposal, describeDisposal } from "@/server/retention/disposal-dates";
+import { needsBidSummary } from "@/server/bid-requests/bid-summary";
 import { openRecord } from "@/server/reminders/commands";
 import { chapterOf, requireManagerOf } from "../../../../session";
 import { RecordReminders } from "../../reminders";
@@ -42,7 +43,7 @@ export const metadata: Metadata = { title: "Bid Request" };
  * prompt to close once the due date has passed, and closing, reopening and
  * cancelling; the Bid List once bidding closes; the Board's Selection and the
  * signed Contract (D-045, D-047); its details and the answer to
- * "competitive Bids required?" with the 10% figure; its scope documents and Scope
+ * "competitive Bids required?" with the competitive-bid figure; its scope documents and Scope
  * Lines; and its Candidates with their source, outcome and Bid, and the Bids'
  * earliest disposal date, for information only (D-089). Only an Open Bid
  * Request can be changed.
@@ -100,7 +101,7 @@ export default async function BidRequestPage({ params }: Props) {
 
       <Bidding associationId={associationId} request={request} />
       <MercuriusReferrals associationId={associationId} request={request} referrals={referrals} />
-      {(!open || request.bidLists.length > 0) && <BidList associationId={associationId} request={request} />}
+      {(!open || request.bidLists.length > 0) && <BidList associationId={associationId} request={request} chapter={chapter} />}
       {request.state !== "cancelled" || request.selections.length > 0 ? (
         <Selection associationId={associationId} request={request} chapter={chapter} />
       ) : null}
@@ -616,8 +617,18 @@ function SelectionSummary({
  * The Bid List (D-046): the latest version, flagged until the Manager Publishes
  * it, and every earlier version, each with its Publish if it had one. A Bid
  * corrected after close makes a new version, which is Published in its turn.
+ * A condominium's is Published with a Bid Summary of each Bid over $500 (D-261,
+ * D-278).
  */
-function BidList({ associationId, request }: { associationId: string; request: BidRequestDetail }) {
+function BidList({
+  associationId,
+  request,
+  chapter,
+}: {
+  associationId: string;
+  request: BidRequestDetail;
+  chapter: GoverningChapter;
+}) {
   const [latest, ...earlier] = request.bidLists;
   const inOwnerArea = request.bidLists.find((list) => list.published);
   return (
@@ -656,6 +667,11 @@ function BidList({ associationId, request }: { associationId: string; request: B
               bidListVersionId={latest.id}
               version={latest.version}
               correction={inOwnerArea !== undefined}
+              bidSummaries={
+                chapter === "718"
+                  ? latest.entries.filter((entry) => needsBidSummary(entry)).map((entry) => entry.businessName)
+                  : null
+              }
             />
           )}
           {earlier.length > 0 && (
@@ -691,7 +707,8 @@ function BidListVersion({ list, timeZone }: { list: BidListView; timeZone: strin
         {list.published ? (
           <>
             Published {formatInstant(list.published.at, timeZone)} by {list.published.by}, authorised by{" "}
-            {list.published.authorisingDirector}.
+            {list.published.authorisingDirector}
+            {list.published.bidSummaries && ", with its Bid Summaries"}.
           </>
         ) : (
           "Not published."

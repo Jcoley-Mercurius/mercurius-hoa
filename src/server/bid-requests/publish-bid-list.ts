@@ -1,6 +1,7 @@
 import { siteStatus } from "@/server/associations/site-status";
 import { CommandRefused, defineCommand } from "@/server/commands/command";
 import { requiredText } from "@/server/commands/fields";
+import { needsBidSummary } from "./bid-summary";
 import { bidRequestOf } from "./commands";
 
 /**
@@ -15,6 +16,9 @@ import { bidRequestOf } from "./commands";
  * - While bidding is reopened, the latest version lists the Bids of a close that
  *   no longer stands, so it waits for bidding to close again.
  * - A Bid List is a generated posting: no (5)(g) confirmation (D-088).
+ * - For a condominium, a Bid Summary of each Bid on it over $500 is Published
+ *   with it, in the same step (D-261, D-278). The publication records that it
+ *   carried them; a Chapter 720 Bid List never does.
  * - As with every Publish, nothing is Published while the site isn't live (D-075).
  */
 
@@ -66,7 +70,8 @@ export const publishBidList = defineCommand<
     const vendors = await tx
       .selectFrom("bidListEntry")
       .innerJoin("candidate", "candidate.id", "bidListEntry.candidateId")
-      .select("candidate.businessName")
+      .innerJoin("bidVersion", "bidVersion.id", "bidListEntry.bidVersionId")
+      .select(["candidate.businessName", "bidVersion.amountCents", "bidVersion.priceBasis"])
       .where("bidListEntry.bidListVersionId", "=", latest.id)
       .orderBy("bidListEntry.position")
       .execute();
@@ -76,6 +81,13 @@ export const publishBidList = defineCommand<
     }
 
     const authorisingDirector = requiredText(this.name, "The authorising director", input.authorisingDirector);
+
+    const { governingChapter } = await tx
+      .selectFrom("association")
+      .select("governingChapter")
+      .where("id", "=", associationId)
+      .executeTakeFirstOrThrow();
+    const withBidSummaries = governingChapter === "718";
 
     await tx
       .insertInto("bidListPublication")
@@ -87,6 +99,7 @@ export const publishBidList = defineCommand<
         publisherId: actor.id,
         publisherName: actor.name,
         authorisingDirector,
+        bidSummaries: withBidSummaries,
       })
       .execute();
 
@@ -99,6 +112,16 @@ export const publishBidList = defineCommand<
         authorisingDirector,
         correction: correcting,
         vendors: vendors.map((vendor) => vendor.businessName),
+        ...(withBidSummaries && {
+          bidSummaries: vendors
+            .filter((vendor) =>
+              needsBidSummary({
+                amountCents: vendor.amountCents === null ? null : Number(vendor.amountCents),
+                priceBasis: vendor.priceBasis,
+              }),
+            )
+            .map((vendor) => vendor.businessName),
+        }),
       },
     };
   },

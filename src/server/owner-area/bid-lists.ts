@@ -2,6 +2,7 @@ import { REFERRAL_FEE_LINE } from "@/lib/bid-requests";
 import { localDate } from "@/server/clock/calendar";
 import type { Database } from "@/server/db/database";
 import type { PriceBasis } from "@/server/db/schema.generated";
+import { bidSummaries, type BidSummary } from "@/server/bid-requests/bid-summary";
 import { isShown } from "./visibility";
 
 /**
@@ -10,6 +11,10 @@ import { isShown } from "./visibility";
  * received, for 12 months after the close of bidding it lists. A correction shows
  * as "Corrected <time>", with every earlier Published version. Never who
  * published or authorised it (D-010), nor a version that was never Published.
+ *
+ * A condominium's Bid List carries a Bid Summary of each Bid on it over $500
+ * (D-261, D-278; § 718.111(12)(g)2.g), from its latest Published version, and
+ * they leave with it. Never Vendor contact details or the Bid document (D-013).
  */
 
 export interface OwnerBidListEntry {
@@ -38,6 +43,11 @@ export interface OwnerBidList extends OwnerBidListVersion {
   firstPublishedAt: Date;
   /** Earlier Published versions, newest first; empty unless it was corrected. */
   previousVersions: OwnerBidListVersion[];
+  /**
+   * The Bid Summaries Published with the latest version, in the order listed;
+   * null when it carried none, as a Chapter 720 Bid List never does.
+   */
+  bidSummaries: BidSummary[] | null;
 }
 
 /** The Bid Lists shown in the Owner Area today, most recently closed first. */
@@ -60,6 +70,7 @@ export async function ownerBidLists(database: Database, associationId: string, n
         "bidListVersion.closedOn",
         "bidRequest.title",
         "bidListPublication.publishedAt",
+        "bidListPublication.bidSummaries",
       ])
       .where("bidListPublication.associationId", "=", associationId)
       .orderBy("bidListVersion.bidRequestId")
@@ -84,11 +95,14 @@ export async function ownerBidLists(database: Database, associationId: string, n
       .select([
         "bidListEntry.bidListVersionId",
         "bidListEntry.candidateId",
+        "bidListEntry.bidVersionId",
         "candidate.businessName",
         "candidate.source",
         "bidVersion.amountCents",
         "bidVersion.priceBasis",
         "bidVersion.receivedOn",
+        "bidVersion.termMonths",
+        "bidVersion.startOn",
       ])
       .where(
         "bidListEntry.bidListVersionId",
@@ -112,6 +126,42 @@ export async function ownerBidLists(database: Database, associationId: string, n
         })),
     });
 
+    // Each summarised Bid's marks on the Scope Lines, in order. Scope Lines lock at close.
+    const summarised = shown.filter(({ latest }) => latest.bidSummaries).map(({ latest }) => latest.id);
+    const summarisedBids = entries.filter((entry) => summarised.includes(entry.bidListVersionId));
+    const marks =
+      summarisedBids.length === 0
+        ? []
+        : await tx
+            .selectFrom("bidScopeLineMark")
+            .innerJoin("scopeLine", "scopeLine.id", "bidScopeLineMark.scopeLineId")
+            .select(["bidScopeLineMark.bidVersionId", "bidScopeLineMark.mark", "scopeLine.description"])
+            .where(
+              "bidScopeLineMark.bidVersionId",
+              "in",
+              summarisedBids.map((entry) => entry.bidVersionId),
+            )
+            .where("scopeLine.position", "is not", null)
+            .orderBy("scopeLine.position")
+            .execute();
+    const summariesOf = (row: Row): BidSummary[] | null =>
+      row.bidSummaries
+        ? bidSummaries(
+            entries
+              .filter((entry) => entry.bidListVersionId === row.id)
+              .map((entry) => ({
+                candidateId: entry.candidateId,
+                businessName: entry.businessName,
+                amountCents: entry.amountCents === null ? null : Number(entry.amountCents),
+                priceBasis: entry.priceBasis,
+                termMonths: entry.termMonths,
+                startOn: entry.startOn,
+                receivedOn: entry.receivedOn,
+                marks: marks.filter((mark) => mark.bidVersionId === entry.bidVersionId),
+              })),
+          )
+        : null;
+
     return shown
       .map(({ latest, previous }) => ({
         bidRequestId: latest.bidRequestId,
@@ -119,6 +169,7 @@ export async function ownerBidLists(database: Database, associationId: string, n
         ...version(latest),
         firstPublishedAt: (previous.at(-1) ?? latest).publishedAt,
         previousVersions: previous.map(version),
+        bidSummaries: summariesOf(latest),
       }))
       .sort((a, b) => b.closedOn.localeCompare(a.closedOn) || a.title.localeCompare(b.title));
   });

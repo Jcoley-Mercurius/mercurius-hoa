@@ -151,7 +151,7 @@ describe("publishing the Bid List", () => {
     request = await detail(associationId, bidRequestId);
     expect(request).toMatchObject({
       bidListAwaitsPublish: false,
-      bidLists: [{ version: 1, published: { at: PUBLISHED, by: "Dana Whitfield", authorisingDirector: "Ruth Alvarez" } }],
+      bidLists: [{ version: 1, published: { at: PUBLISHED, by: "Dana Whitfield", authorisingDirector: "Ruth Alvarez", bidSummaries: false } }],
     });
     expect(await listed(associationId, bidRequestId)).toMatchObject({ bidListAwaitsPublish: false });
 
@@ -169,6 +169,8 @@ describe("publishing the Bid List", () => {
           { candidateId: ids.gulfline, businessName: "Gulfline Grounds LLC", amountCents: 58_800_00, priceBasis: "per_year", receivedOn: "2026-11-12", referralFee: null },
         ],
         previousVersions: [],
+        // A Chapter 720 Bid List carries no Bid Summaries (D-261).
+        bidSummaries: null,
       },
     ]);
     expect(JSON.stringify(published)).not.toMatch(/Dana Whitfield|Ruth Alvarez/);
