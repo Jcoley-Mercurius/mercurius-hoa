@@ -3,19 +3,25 @@ import { notFound } from "next/navigation";
 
 import Link from "next/link";
 
+import { CONDOMINIUM_LAUNCH_LINE_INFO, CONDOMINIUM_LAUNCH_LINES } from "@/lib/condominium-launch-lines";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { getPreviousWebsiteLine } from "@/server/associations/launch-checklist";
 import { getAssociationRecord, getDeparture } from "@/server/associations/queries";
 import { localDate } from "@/server/clock/calendar";
 import { siteOrigin } from "@/server/env";
 import { peopleServices } from "@/server/people/runtime";
-import { previousWebsiteDueOn } from "@/server/reminders/documents";
+import { CONDOMINIUM_LAUNCH_LINE_CODES, previousWebsiteDueOn } from "@/server/reminders/documents";
 import { listReminders } from "@/server/reminders/queries";
 import { remindersOn } from "@/server/reminders/reminders";
 import { requireManagerOf } from "../../../session";
 import { HomepageForm, PhotoForm } from "../record-forms";
 import { RecordReminders } from "../reminders";
-import { PreviousWebsiteNotDoneForm, PreviousWebsiteRetiredForm, TakeSiteOfflineForm } from "../site-forms";
+import {
+  PreviousWebsiteNotDoneForm,
+  PreviousWebsiteRetiredForm,
+  TakeSiteOfflineForm,
+  TickCondominiumLaunchLineForm,
+} from "../site-forms";
 
 type Props = { params: Promise<{ associationId: string }> };
 
@@ -25,7 +31,8 @@ export const metadata: Metadata = { title: "Homepage" };
  * The homepage's fixed fields (D-066). Saved changes show on the Public Site at
  * once. While the site is live from a launch that recorded a previous website,
  * its line, "Retire or redirect the previous website" (L2), is here to tick
- * (D-147).
+ * (D-147). So are a condominium's launch lines still unticked after launch (L3,
+ * L4; D-269).
  */
 export default async function HomepagePage({ params }: Props) {
   const { associationId } = await params;
@@ -40,6 +47,10 @@ export default async function HomepagePage({ params }: Props) {
   ]);
   if (!record) notFound();
   const today = localDate(now, record.timeZone);
+  const onSite = remindersOn(reminders, { kind: "site", id: associationId });
+  const openLines = CONDOMINIUM_LAUNCH_LINES.filter((line) =>
+    onSite.some((reminder) => reminder.code === CONDOMINIUM_LAUNCH_LINE_CODES[line]),
+  );
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
@@ -69,11 +80,22 @@ export default async function HomepagePage({ params }: Props) {
           </>
         )}
       </p>
-      <RecordReminders
-        associationId={associationId}
-        reminders={remindersOn(reminders, { kind: "site", id: associationId })}
-        timeZone={record.timeZone}
-      />
+      <RecordReminders associationId={associationId} reminders={onSite} timeZone={record.timeZone} />
+
+      {openLines.length > 0 && !departure && (
+        <section aria-labelledby="launch-lines-heading" className="mt-12 border-t border-border pt-8">
+          <h2 id="launch-lines-heading" className="mb-2 text-2xl font-semibold">
+            Launch checklist lines still open
+          </h2>
+          {openLines.map((line) => (
+            <div key={line} className="mb-6">
+              <h3 className="mb-2 text-xl font-semibold">{CONDOMINIUM_LAUNCH_LINE_INFO[line].label}</h3>
+              <p className="mb-3 max-w-prose text-muted-foreground">{CONDOMINIUM_LAUNCH_LINE_INFO[line].citation}</p>
+              <TickCondominiumLaunchLineForm associationId={associationId} line={line} />
+            </div>
+          ))}
+        </section>
+      )}
 
       {previousWebsite && !departure && (
         <section aria-labelledby="previous-website-heading" className="mt-12 border-t border-border pt-8">

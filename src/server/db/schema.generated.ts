@@ -603,6 +603,14 @@ export interface FormerSubdomain {
   subdomain: string;
 }
 
+export interface LaunchCondominiumLineTicked {
+  associationId: string;
+  line: string;
+  recordedAt: Timestamp;
+  recordedById: string;
+  recordedByName: string;
+}
+
 export interface LaunchContractsTicked {
   associationId: string;
   recordedAt: Timestamp;
@@ -1614,6 +1622,7 @@ export interface DB {
   emailDelivery: EmailDelivery;
   emailMessage: EmailMessage;
   formerSubdomain: FormerSubdomain;
+  launchCondominiumLineTicked: LaunchCondominiumLineTicked;
   launchContractsTicked: LaunchContractsTicked;
   loginEmailChange: LoginEmailChange;
   managementFirmChange: ManagementFirmChange;

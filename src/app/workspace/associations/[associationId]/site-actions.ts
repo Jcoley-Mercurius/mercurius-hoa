@@ -3,11 +3,13 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 
+import type { CondominiumLaunchLine } from "@/lib/condominium-launch-lines";
 import { formatCalendarDate } from "@/lib/format";
 import {
   launchSite,
   markPreviousWebsiteNotDone,
   takeSiteOffline,
+  tickCondominiumLaunchLine,
   tickLaunchContracts,
   tickPreviousWebsiteRetired,
   type PreviousWebsite,
@@ -17,8 +19,8 @@ import { attempt, managerActor, typedValues, type FormState } from "./act";
 
 /**
  * Launching the Public Site and Owner Area, taking them offline, ticking the
- * launch checklist's contracts line, and recording that the previous website
- * was retired (D-071, D-099, D-147).
+ * launch checklist's contracts line and a condominium's own lines, and
+ * recording that the previous website was retired (D-071, D-099, D-147, D-269).
  */
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? "");
@@ -79,6 +81,15 @@ export async function tickLaunchContractsAction(associationId: string): Promise<
   if (refused) return refused;
   // The checklist is on this page: re-render it in place. A redirect to the
   // same page with only a #fragment is a scroll, not a fresh render.
+  refresh();
+  return { problem: null };
+}
+
+/** Ticks one of a condominium's launch lines, on the launch checklist or, after launch, the Homepage page (D-269). */
+export async function tickCondominiumLaunchLineAction(associationId: string, line: CondominiumLaunchLine): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(() => peopleServices().run(tickCondominiumLaunchLine, actor, { associationId, line }));
+  if (refused) return refused;
   refresh();
   return { problem: null };
 }

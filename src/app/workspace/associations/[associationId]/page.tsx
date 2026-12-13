@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { describeNone } from "@/lib/association-documents";
+import { CONDOMINIUM_LAUNCH_LINE_INFO } from "@/lib/condominium-launch-lines";
 import { formatInstant } from "@/lib/format";
 import type { SectionStatus } from "@/server/association-documents/section-status";
 import { getLaunchChecklist, type LaunchChecklist } from "@/server/associations/launch-checklist";
@@ -13,7 +14,7 @@ import { requireManagerOf } from "../../session";
 import type { ReminderDone } from "./reminder-actions";
 import { NeedsAttention } from "./reminders";
 import type { SiteDone } from "./site-actions";
-import { LaunchSiteForm, TickLaunchContractsForm } from "./site-forms";
+import { LaunchSiteForm, TickCondominiumLaunchLineForm, TickLaunchContractsForm } from "./site-forms";
 
 type Props = {
   params: Promise<{ associationId: string }>;
@@ -165,6 +166,23 @@ function LaunchChecklistSection({
             <TickLaunchContractsForm associationId={associationId} />
           </div>
         )}
+
+        {checklist.condominiumLines.map(({ line, ticked }) => (
+          <div key={line}>
+            <h3 className="mb-2 text-xl font-semibold">{CONDOMINIUM_LAUNCH_LINE_INFO[line].label}</h3>
+            <p className="mb-2 max-w-prose text-muted-foreground">{CONDOMINIUM_LAUNCH_LINE_INFO[line].citation}</p>
+            {ticked ? (
+              <p className="mb-6">
+                Ticked by {ticked.recordedByName}, {formatInstant(ticked.recordedAt, timeZone)}.
+              </p>
+            ) : (
+              <div className="mb-6">
+                <p className="mb-3 max-w-prose font-semibold text-problem">Not ticked.</p>
+                <TickCondominiumLaunchLineForm associationId={associationId} line={line} />
+              </div>
+            )}
+          </div>
+        ))}
 
         <h3 className="mb-2 text-xl font-semibold">Previous website</h3>
         <p className="mb-6 max-w-prose">

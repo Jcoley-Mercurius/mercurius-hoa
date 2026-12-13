@@ -131,6 +131,8 @@ describe("the full records export", () => {
       expect(rowsOf(path).length, path).toBeGreaterThan(0);
     }
     expect(rowsOf("bid-requests/bids.csv").some((bid) => bid.version === "2")).toBe(true);
+    // A condominium's launch lines aren't Heron Reach's: its export keeps the files it had (D-255, D-269).
+    expect(entries["association/launch-condominium-lines-checked.csv"]).toBeUndefined();
 
     // Every file, byte for byte, where the index says.
     const index = rowsOf(FILES_TABLE.path);

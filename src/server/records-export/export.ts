@@ -55,6 +55,7 @@ export const exportRecords = defineCommand<{ associationId: string; includeConta
     const tables: { spec: ExportedTable; rows: number; text: string }[] = [];
     for (const spec of EXPORTED_TABLES) {
       const { columns, rows } = await readTable(tx, associationId, spec, includeContacts);
+      if (spec.condominiumOnly && association.governingChapter !== "718" && rows.length === 0) continue;
       tables.push({ spec, rows: rows.length, text: toCsv(columns, rows) });
     }
 
