@@ -5,7 +5,7 @@ import { agendaStatements, type AgendaItemMarks } from "@/lib/agenda";
 import { boardMeetingName, meetingName, meetingTypeName } from "@/lib/meetings";
 import { countParcels, wordsFor } from "@/lib/words";
 import { recordFieldLabel } from "@/app/workspace/associations/[associationId]/record-fields";
-import { flagsProblem, kindProblem, placementProblem, placementRule } from "@/server/notices/document-placement";
+import { documentRequired, flagsProblem, kindProblem, placementProblem, placementRule } from "@/server/notices/document-placement";
 import { bulkInviteTemplate } from "@/server/owner-area/bulk-invite-csv";
 import { accessRequestStatement } from "@/server/owner-area/access-requests";
 import { ownershipStatement } from "@/server/owner-area/statement";
@@ -24,6 +24,7 @@ const CONDO = wordsFor("718");
 describe("wordsFor", () => {
   it("gives a Chapter 720 Association the Parcel words", () => {
     expect(HOA).toEqual({
+      chapter: "720",
       parcel: "Parcel",
       parcels: "Parcels",
       parcelOwner: "Parcel Owner",
@@ -35,6 +36,7 @@ describe("wordsFor", () => {
 
   it("gives a condominium the Unit words", () => {
     expect(CONDO).toEqual({
+      chapter: "718",
       parcel: "Unit",
       parcels: "Units",
       parcelOwner: "Unit Owner",
@@ -80,6 +82,7 @@ describe("agenda statements", () => {
     assessmentNature: null,
     parcelUseRuleChange: true,
     ownerPetition: false,
+    proposedBudget: false,
     conflictDisclosure: null,
   };
 
@@ -101,8 +104,30 @@ describe("agenda refusals", () => {
     expect(kindProblem("board_meeting", "governing_document_amendment", CONDO)).toMatch(/^A governing-document amendment item goes on a Unit Owners' Meeting's agenda/);
   });
 
+  it("cites Chapter 718, never Chapter 720, for a condominium (D-264)", () => {
+    expect(kindProblem("board_meeting", "governing_document_amendment", CONDO)).not.toMatch(/720/);
+    expect(kindProblem("members_meeting", "closed_session", CONDO)).toBe("Only a Board Meeting can hold a closed session.");
+    expect(kindProblem("members_meeting", "closed_session", HOA)).toMatch(/§ 720.303\(2\)\(b\)/);
+    const flags = { assessment: "special" as const, parcelUseRuleChange: false, petitionReceivedOn: null, proposedBudget: false };
+    expect(flagsProblem("members_meeting", flags, CONDO)).toMatch(/\(§ 718.112\(2\)\(c\)1\.\)\.$/);
+    expect(documentRequired("governing_document_amendment", CONDO)).not.toMatch(/720/);
+  });
+
+  it("offers Owner questions on a condominium's Board Meeting only (D-274)", () => {
+    expect(kindProblem("board_meeting", "owner_questions", CONDO)).toBeNull();
+    expect(kindProblem("members_meeting", "owner_questions", CONDO)).toMatch(/goes on a Board Meeting's agenda/);
+    expect(kindProblem("board_meeting", "owner_questions", HOA)).toMatch(/for a condominium's Board Meeting/);
+  });
+
+  it("takes the Proposed annual budget flag at either condominium meeting, and never in Chapter 720 (D-273)", () => {
+    const budget = { assessment: null, parcelUseRuleChange: false, petitionReceivedOn: null, proposedBudget: true };
+    expect(flagsProblem("board_meeting", budget, CONDO)).toBeNull();
+    expect(flagsProblem("members_meeting", budget, CONDO)).toBeNull();
+    expect(flagsProblem("board_meeting", budget, HOA)).toMatch(/for a condominium's meetings/);
+  });
+
   it("names the chapter's use-rule flag", () => {
-    const flags = { assessment: null, parcelUseRuleChange: true, petitionReceivedOn: null };
+    const flags = { assessment: null, parcelUseRuleChange: true, petitionReceivedOn: null, proposedBudget: false };
     expect(flagsProblem("members_meeting", flags, HOA)).toMatch(/Parcel-use rule change/);
     expect(flagsProblem("members_meeting", flags, CONDO)).toMatch(/Unit-use rule change/);
   });

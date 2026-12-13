@@ -1,3 +1,4 @@
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { addDays } from "@/server/clock/calendar";
 
 /**
@@ -27,6 +28,15 @@ import { addDays } from "@/server/clock/calendar";
  * previous website" in place of the late warning, so a late Publish needs no
  * acknowledgement. A posting there after the deadline doesn't stand in for the
  * warning: it stays, and needs acknowledging (D-236).
+ *
+ * A condominium's deadlines follow Chapter 718 (D-264). A Board Meeting is 48
+ * hours, or 14 days for a nonemergency special assessment, a unit-use rule
+ * change or a proposed annual budget (§ 718.112(2)(c)1., (2)(e)1.); a petitioned
+ * item sets no period of its own there. A Unit Owners' Meeting goes on the
+ * website 14 days ahead ((g)2.m). Its notice is delivered and posted 14 days
+ * ahead for an annual meeting, and within the bylaws' timeframe for any other,
+ * 14 days if they are silent (§ 718.112(2)(d)4.). An adjourned one not announced
+ * before adjournment is a meeting "other than an annual meeting" (L-46).
  */
 
 export type NoticeMeetingType = "board_meeting" | "members_meeting";
@@ -45,15 +55,19 @@ export interface AgendaFlags {
   assessment: "regular" | "special" | null;
   /** An amendment to rules regarding parcel use (§ 720.303(2)(c)2). */
   parcelUseRuleChange: boolean;
-  /** When the owners' petition was received (§ 720.303(2)(d)), YYYY-MM-DD, or null. */
+  /** When the owners' petition was received (§ 720.303(2)(d), § 718.112(2)(c)1.), YYYY-MM-DD, or null. */
   petitionReceivedOn: string | null;
+  /** A condominium's proposed annual budget to be considered (§ 718.112(2)(e)1., D-273). */
+  proposedBudget: boolean;
 }
 
 /** Why a Notice needs 14 days, in the order the Workspace names them. */
-export type FourteenDayRule = "special_assessment" | "parcel_use_rule_change" | "owner_petition";
+export type FourteenDayRule = "special_assessment" | "parcel_use_rule_change" | "owner_petition" | "proposed_budget";
 
 /** The Association's notice settings (D-069, D-079). */
 export interface NoticeSettings {
+  /** Chapter 720 or 718: which rules set the deadlines (D-264). */
+  governingChapter: GoverningChapter;
   /** The bylaws' Members' Meeting notice period, in days: the delivery deadline (L-12). */
   membersMeetingNoticeDays: number;
   /**
@@ -144,14 +158,20 @@ export const FLAGGED_NOTICE_DAYS = 14;
 /** A Members' Meeting's notice goes on the website "at least 14 days before the meeting" ((4)(b)1.l). */
 export const MEMBERS_MEETING_NOTICE_DAYS = 14;
 
-/** A petitioned item goes on an agenda "within 60 days of receipt" (§ 720.303(2)(d)). */
+/** An annual Unit Owners' Meeting's notice is delivered and posted "at least 14 days before" (§ 718.112(2)(d)4.). */
+export const ANNUAL_UNIT_OWNERS_MEETING_DAYS = 14;
+
+/**
+ * A petitioned item goes on an agenda "within 60 days of receipt" (§ 720.303(2)(d)),
+ * or "within 60 days after receipt of the petition" (§ 718.112(2)(c)1.).
+ */
 export const PETITION_PLACE_BY_DAYS = 60;
 
 export function noticeDeadline(input: NoticeDeadlineInput): NoticeDeadline {
   if (input.meetingType === "members_meeting") return membersMeetingDeadline(input);
   if (input.meetingKind === "emergency") return noDeadline("emergency");
 
-  const setBy = fourteenDayRules(input.agenda);
+  const setBy = fourteenDayRules(input.agenda, input.settings.governingChapter);
   const hours = setBy.length > 0 ? FLAGGED_NOTICE_DAYS * 24 : BOARD_MEETING_NOTICE_HOURS;
   const websiteDeadline = hoursBefore(input.startsAt, hours, input.timeZone);
   return {
@@ -195,6 +215,7 @@ export function deadlineOf(
 
 function membersMeetingDeadline(input: Extract<NoticeDeadlineInput, { meetingType: "members_meeting" }>): NoticeDeadline {
   const { startsAt, timeZone, publishAt } = input;
+  if (input.settings.governingChapter === "718") return unitOwnersMeetingDeadline(input);
   if (input.meetingKind === "adjourned") {
     if (input.announcedBeforeAdjournment) return noDeadline("announced_before_adjournment");
     const websiteDeadline = hoursBefore(startsAt, BOARD_MEETING_NOTICE_HOURS, timeZone);
@@ -215,6 +236,30 @@ function membersMeetingDeadline(input: Extract<NoticeDeadlineInput, { meetingTyp
     ...lateCheck(input, websiteDeadline),
     setBy: [],
     deliveryDeadline: hoursBefore(startsAt, input.settings.membersMeetingNoticeDays * 24, timeZone),
+    mayNeedFourteenDays: false,
+  };
+}
+
+/**
+ * A condominium's Unit Owners' Meeting: on the website 14 days ahead ((g)2.m),
+ * and delivered and posted 14 days ahead for an annual meeting or by the bylaws'
+ * timeframe for any other (§ 718.112(2)(d)4.). The Association record's notice
+ * period is the bylaws' timeframe, 14 days unless the Manager says otherwise.
+ * An adjourned meeting announced before adjournment needs no Notice (L-46).
+ */
+function unitOwnersMeetingDeadline(input: Extract<NoticeDeadlineInput, { meetingType: "members_meeting" }>): NoticeDeadline {
+  const { startsAt, timeZone } = input;
+  if (input.meetingKind === "adjourned" && input.announcedBeforeAdjournment) {
+    return noDeadline("announced_before_adjournment");
+  }
+  const websiteDeadline = hoursBefore(startsAt, MEMBERS_MEETING_NOTICE_DAYS * 24, timeZone);
+  const deliveryDays = input.meetingKind === "annual" ? ANNUAL_UNIT_OWNERS_MEETING_DAYS : input.settings.membersMeetingNoticeDays;
+  return {
+    period: "14 days",
+    websiteDeadline,
+    ...lateCheck(input, websiteDeadline),
+    setBy: [],
+    deliveryDeadline: hoursBefore(startsAt, deliveryDays * 24, timeZone),
     mayNeedFourteenDays: false,
   };
 }
@@ -265,18 +310,25 @@ function isLate(publishAt: Date, deadline: Date): boolean {
  * A nonemergency special assessment, a parcel-use rule change or a petitioned
  * item needs 14 days. A regular assessment needs only its statement on the
  * Notice (§ 720.303(2)(c)2).
+ *
+ * In a condominium, a special assessment, a unit-use rule change or a proposed
+ * annual budget needs 14 days (§ 718.112(2)(c)1., (2)(e)1.). A petitioned item
+ * goes on the agenda within 60 days but its meeting keeps the 48 hours
+ * (§ 718.112(2)(c)1.).
  */
-function fourteenDayRules(agenda: readonly AgendaFlags[]): FourteenDayRule[] {
+function fourteenDayRules(agenda: readonly AgendaFlags[], chapter: GoverningChapter): FourteenDayRule[] {
   const rules: FourteenDayRule[] = [];
   if (agenda.some((item) => item.assessment === "special")) rules.push("special_assessment");
   if (agenda.some((item) => item.parcelUseRuleChange)) rules.push("parcel_use_rule_change");
-  if (agenda.some((item) => item.petitionReceivedOn !== null)) rules.push("owner_petition");
+  if (chapter === "720" && agenda.some((item) => item.petitionReceivedOn !== null)) rules.push("owner_petition");
+  if (chapter === "718" && agenda.some((item) => item.proposedBudget)) rules.push("proposed_budget");
   return rules;
 }
 
 /**
  * "Documents to be considered and voted on … or listed on the agenda" are posted
- * "at least 7 days before" a Members' Meeting ((4)(b)1.l).
+ * "at least 7 days before" a Members' Meeting ((4)(b)1.l), and a Unit Owners'
+ * Meeting (§ 718.111(12)(g)2.m).
  */
 export const MEMBERS_MEETING_DOCUMENT_DAYS = 7;
 

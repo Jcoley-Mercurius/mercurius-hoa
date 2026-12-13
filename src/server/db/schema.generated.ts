@@ -11,7 +11,7 @@ export type AccessRequestOutcome = "granted" | "held" | "refused";
 
 export type AccessRequestRefusal = "details_dont_match" | "duplicate" | "not_on_roster" | "other" | "tenant_or_resident";
 
-export type AgendaItemKind = "bid_request" | "business" | "closed_session" | "governing_document_amendment" | "manager_conflict";
+export type AgendaItemKind = "bid_request" | "business" | "closed_session" | "governing_document_amendment" | "manager_conflict" | "owner_questions";
 
 export type AssessmentKind = "regular" | "special";
 
@@ -63,7 +63,7 @@ export type MeetingKind = "adjourned" | "annual" | "emergency" | "regular" | "sp
 
 export type MeetingType = "board_meeting" | "members_meeting";
 
-export type NoticeDuty = "actual_notice" | "affidavit" | "board_posting" | "bylaws_rule" | "fourteen_day" | "hyperlinked_email";
+export type NoticeDuty = "actual_notice" | "affidavit" | "board_posting" | "budget_notice" | "bylaws_rule" | "fourteen_day" | "hyperlinked_email";
 
 export type OwnDomainChange = "configured" | "connected" | "released" | "unconfigured";
 
@@ -130,6 +130,7 @@ export interface AgendaItem {
   parcelUseRuleChange: Generated<boolean>;
   petitionReceivedOn: string | null;
   position: number | null;
+  proposedBudget: Generated<boolean>;
   title: string;
 }
 
@@ -848,6 +849,7 @@ export interface Notice {
 }
 
 export interface NoticeAffidavit {
+  associationDocumentId: string | null;
   associationId: string;
   fileId: string;
   id: string;
@@ -922,6 +924,7 @@ export interface NoticeVersionAgendaItem {
   parcelUseRuleChange: Generated<boolean>;
   petitionReceivedOn: string | null;
   position: number;
+  proposedBudget: Generated<boolean>;
   title: string;
 }
 

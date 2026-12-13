@@ -1,3 +1,5 @@
+import { wordsFor, type Words } from "@/lib/words";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { localInstant } from "@/server/clock/calendar";
 import type { Tx } from "@/server/db/database";
 import { publishedVersions, withdrawals, type VersionRow } from "./content";
@@ -22,6 +24,8 @@ export interface DutyChecklist {
   latest: VersionRow;
   withdrawn: boolean;
   timeZone: string;
+  /** Chapter 720 or 718: a condominium's affidavit is Published as it is uploaded (D-275). */
+  governingChapter: GoverningChapter;
 }
 
 /**
@@ -38,23 +42,35 @@ export async function loadDutyChecklist(
 ): Promise<DutyChecklist | null> {
   const latest = ((await publishedVersions(tx, associationId, noticeId)).get(noticeId) ?? []).at(-1);
   if (!latest) return null;
-  const { timeZone, settings } = await dutySettingsOf(tx, associationId);
+  const { timeZone, settings, words } = await dutySettingsOf(tx, associationId);
   const records = await dutyRecords(tx, associationId, noticeId);
   const firstAffidavit = (await firstAffidavits(tx, associationId, noticeId)).get(noticeId) ?? null;
   return {
-    lines: checklistLines(latest, { timeZone, settings, records: records.get(noticeId), affidavitUploadedAt: firstAffidavit, now }),
+    lines: checklistLines(latest, {
+      timeZone,
+      settings,
+      words,
+      records: records.get(noticeId),
+      affidavitUploadedAt: firstAffidavit,
+      now,
+    }),
     latest,
     withdrawn: (await withdrawals(tx, associationId, noticeId)).has(noticeId),
     timeZone,
+    governingChapter: settings.governingChapter,
   };
 }
 
-/** The Association's time zone and notice settings, as the checklist reads them now (D-131). */
-export async function dutySettingsOf(tx: Tx, associationId: string): Promise<{ timeZone: string; settings: DutySettings }> {
+/** The Association's time zone, notice settings and words, as the checklist reads them now (D-131). */
+export async function dutySettingsOf(
+  tx: Tx,
+  associationId: string,
+): Promise<{ timeZone: string; settings: DutySettings; words: Words }> {
   const association = await tx
     .selectFrom("association")
     .select([
       "timeZone",
+      "governingChapter",
       "membersMeetingNoticeDays",
       "membersMeetingBylawsOwnRule",
       "boardMeetingBylawsOwnRule",
@@ -63,9 +79,12 @@ export async function dutySettingsOf(tx: Tx, associationId: string): Promise<{ t
     ])
     .where("id", "=", associationId)
     .executeTakeFirstOrThrow();
+  const governingChapter = association.governingChapter as GoverningChapter;
   return {
     timeZone: association.timeZone,
+    words: wordsFor(governingChapter),
     settings: {
+      governingChapter,
       membersMeetingNoticeDays: association.membersMeetingNoticeDays,
       membersMeetingBylawsOwnRule: association.membersMeetingBylawsOwnRule,
       boardMeetingBylawsRule: association.boardMeetingBylawsOwnRule ? association.boardMeetingBylawsRuleSummary : null,
@@ -113,17 +132,19 @@ export function checklistLines(
   input: {
     timeZone: string;
     settings: DutySettings;
+    words: Words;
     records: ReadonlyMap<NoticeDuty, DutyRecord> | undefined;
     affidavitUploadedAt: Date | null;
     now: Date;
   },
 ): DutyChecklistLine[] {
   const { content } = latest;
-  const { timeZone, settings, records, affidavitUploadedAt, now } = input;
+  const { timeZone, settings, words, records, affidavitUploadedAt, now } = input;
   const lines = noticeDuties(
     { ...content, startsAt: localInstant(content.meetingDate, content.startTime, timeZone) },
     settings,
     timeZone,
+    words,
   );
   return lines.map((line) => ({ ...line, status: dutyStatus(line, records?.get(line.duty), { now, affidavitUploadedAt }) }));
 }

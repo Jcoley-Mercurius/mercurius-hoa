@@ -36,14 +36,14 @@ const EASTERN = "America/New_York";
 // R pinned as in the Heron Reach seed tests: 16 November 2026, 14:00 US Eastern.
 const R = new Date("2026-11-16T19:00:00Z");
 const day = (days: number) => addDays(R, days, EASTERN);
-const PLAIN: AgendaFlags = { assessment: null, parcelUseRuleChange: false, petitionReceivedOn: null };
+const PLAIN: AgendaFlags = { assessment: null, parcelUseRuleChange: false, petitionReceivedOn: null, proposedBudget: false };
 
 function snapshot(parts: Partial<ReminderSnapshot> = {}): ReminderSnapshot {
   return {
     associationId: "assoc",
     words: wordsFor("720"),
     timeZone: EASTERN,
-    noticeSettings: { membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false },
+    noticeSettings: { governingChapter: "720", membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false },
     draftNotices: [],
     notices: [],
     bidRequests: [],
@@ -435,6 +435,77 @@ describe("N6: a Cancelled Bid Request still on an agenda (D-082, D-139)", () => 
 
   it("clears with No action needed recorded since the cancellation", () => {
     expect(raised("N6", { notices: [onAgenda], bidRequests: [cancelled], actions: [answer(day(-1), "N6:notice-1")] })).toEqual([]);
+  });
+});
+
+describe("N7: a quarter with no noticed Board Meeting (§ 718.112(2)(c), D-267)", () => {
+  const LAUNCH = { id: "launch-1", at: new Date("2026-06-01T14:00:00Z"), previousWebsite: "none", previousWebsiteClosed: true };
+  const condominium = (parts: Partial<ReminderSnapshot> = {}, launch: SnapshotDocuments["launch"] = LAUNCH) =>
+    raised("N7", {
+      words: wordsFor("718"),
+      noticeSettings: { governingChapter: "718", membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false },
+      parcelCounts: { declared: 48, onRoster: 48 },
+      documents: documents({ chapter: "718", launch }),
+      ...parts,
+    });
+
+  it("raises the quarter just ended, overdue, and the current one, due on its last day, as statutory duties", () => {
+    expect(condominium()).toMatchObject([
+      {
+        key: "N7:2026-Q3",
+        title: "No Board Meeting was noticed this quarter",
+        record: { kind: "quarter", id: "2026-Q3", name: "July to September 2026" },
+        href: "/associations/assoc/notices",
+        due: { kind: "date", on: "2026-09-30" },
+        group: "overdue",
+        noActionNeeded: false,
+      },
+      {
+        key: "N7:2026-Q4",
+        title: "Notice a Board Meeting this quarter",
+        record: { kind: "quarter", id: "2026-Q4", name: "October to December 2026" },
+        due: { kind: "date", on: "2026-12-31" },
+        group: "later",
+      },
+    ]);
+  });
+
+  it("clears a quarter once a Board Meeting Notice for a day in it is Published", () => {
+    const july = notice({ id: "notice-2" }, { meetingDate: "2026-07-20" });
+    expect(condominium({ notices: [notice(), july] })).toEqual([]);
+  });
+
+  it("doesn't count a draft, or a Unit Owners' Meeting", () => {
+    const draftBoard = notice({ published: false });
+    const owners = notice({ id: "notice-2" }, { meetingType: "members_meeting", meetingKind: "annual" });
+    expect(condominium({ notices: [draftBoard, owners] }).map((reminder) => reminder.record.id)).toEqual([
+      "2026-Q3",
+      "2026-Q4",
+    ]);
+  });
+
+  it("starts with the quarter the site launched in", () => {
+    const october = { ...LAUNCH, at: new Date("2026-10-05T14:00:00Z") };
+    expect(condominium({}, october).map((reminder) => reminder.record.id)).toEqual(["2026-Q4"]);
+    expect(condominium({}, null)).toEqual([]);
+  });
+
+  it.each<[string, number | null, number | null, number]>([
+    ["11 declared Units", 11, null, 2],
+    ["10 declared Units", 10, 40, 0],
+    ["no declared count and 11 on the Roster", null, 11, 2],
+    ["no count at all", null, null, 0],
+  ])("applies above 10 Units only: %s", (_, declared, onRoster, count) => {
+    expect(condominium({ parcelCounts: { declared, onRoster } })).toHaveLength(count);
+  });
+
+  it("never applies to a Chapter 720 Association", () => {
+    expect(
+      raised("N7", {
+        parcelCounts: { declared: 120, onRoster: 120 },
+        documents: documents({ launch: LAUNCH }),
+      }),
+    ).toEqual([]);
   });
 });
 

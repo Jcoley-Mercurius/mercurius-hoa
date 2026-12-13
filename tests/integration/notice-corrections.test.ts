@@ -82,6 +82,7 @@ const PLAIN_ITEM = {
   assessmentNature: null,
   parcelUseRuleChange: false,
   ownerPetition: false,
+  proposedBudget: false,
   conflictDisclosure: null,
   documentsPosted: false,
 };

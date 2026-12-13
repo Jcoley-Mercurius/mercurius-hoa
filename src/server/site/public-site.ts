@@ -222,6 +222,7 @@ function publicVersion({ version, publishedAt, content }: VersionRow, withDocume
       assessmentNature: item.assessmentNature,
       parcelUseRuleChange: item.parcelUseRuleChange,
       ownerPetition: item.petitionReceivedOn !== null,
+      proposedBudget: item.proposedBudget,
       conflictDisclosure: item.conflictDisclosure,
       documentsPosted: withDocuments.has(item.id),
     })),

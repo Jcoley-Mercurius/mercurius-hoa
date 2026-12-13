@@ -27,6 +27,7 @@ const item = (position: number, title: string, extra: Partial<AgendaEntry> = {})
   assessmentNature: null,
   parcelUseRuleChange: false,
   petitionReceivedOn: null,
+  proposedBudget: false,
   conflictDisclosure: null,
   bidRequestId: null,
   ...extra,

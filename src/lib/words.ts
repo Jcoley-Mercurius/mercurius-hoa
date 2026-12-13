@@ -11,8 +11,12 @@ import type { GoverningChapter } from "@/server/associations/governing-chapter";
  * Site, Owner Area, Workspace, Notices, Board Packets, PDFs, e-mails and the
  * Staff Console. Mid-sentence, copy lowercases them where Chapter 720 copy
  * always has ("the declared parcel count").
+ *
+ * They carry the chapter too, so copy that cites the statute cites the right
+ * one (D-264): a condominium's never cites Chapter 720.
  */
 export interface Words {
+  chapter: GoverningChapter;
   parcel: "Parcel" | "Unit";
   parcels: "Parcels" | "Units";
   parcelOwner: "Parcel Owner" | "Unit Owner";
@@ -22,6 +26,7 @@ export interface Words {
 }
 
 const CHAPTER_720: Words = {
+  chapter: "720",
   parcel: "Parcel",
   parcels: "Parcels",
   parcelOwner: "Parcel Owner",
@@ -31,6 +36,7 @@ const CHAPTER_720: Words = {
 };
 
 const CHAPTER_718: Words = {
+  chapter: "718",
   parcel: "Unit",
   parcels: "Units",
   parcelOwner: "Unit Owner",

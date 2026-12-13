@@ -12,6 +12,7 @@ import {
 } from "@/server/association-documents/queries";
 import { ALL_CHECKLIST_SECTIONS, reconfirmsNone, type ChecklistSection } from "@/server/association-documents/section-status";
 import { contractsTicked, liveLaunch } from "@/server/associations/launch-checklist";
+import { rosterParcelCount } from "@/server/associations/roster-count";
 import { bidListAwaitsPublish } from "@/server/bid-requests/bid-list";
 import { localInstant } from "@/server/clock/calendar";
 import type { Database, Tx } from "@/server/db/database";
@@ -123,6 +124,7 @@ export async function loadSnapshot(tx: Tx, associationId: string, now: Date): Pr
     timeZone: association.timeZone,
     words: wordsFor(association.governingChapter as GoverningChapter),
     noticeSettings: {
+      governingChapter: association.governingChapter as GoverningChapter,
       membersMeetingNoticeDays: association.membersMeetingNoticeDays,
       boardMeetingBylawsOwnRule: association.boardMeetingBylawsOwnRule,
     },
@@ -145,7 +147,7 @@ export async function loadSnapshot(tx: Tx, associationId: string, now: Date): Pr
  * since the latest Board Packet version sent (D-082).
  */
 async function loadNotices(tx: Tx, associationId: string, now: Date): Promise<SnapshotNotice[]> {
-  const [ids, versions, withdrawn, { timeZone, settings }, records, affidavits, waiting, sentPackets] = await Promise.all([
+  const [ids, versions, withdrawn, { timeZone, settings, words }, records, affidavits, waiting, sentPackets] = await Promise.all([
     tx.selectFrom("notice").select("id").where("associationId", "=", associationId).execute(),
     publishedVersions(tx, associationId),
     withdrawals(tx, associationId),
@@ -166,6 +168,7 @@ async function loadNotices(tx: Tx, associationId: string, now: Date): Promise<Sn
       ? checklistLines(latest, {
           timeZone,
           settings,
+          words,
           records: records.get(id),
           affidavitUploadedAt: affidavits.get(id) ?? null,
           now,
@@ -538,19 +541,6 @@ async function loadDocuments(tx: Tx, associationId: string, now: Date, timeZone:
       .map((duty) => ({ documentId: duty.documentId, title: duty.title, kind: duty.kind, dueOn: duty.dueOn })),
     contractsTicked: ticked !== undefined,
   };
-}
-
-/** Parcels on the Roster, or null while there is no Roster: none was ever recorded (D-070). */
-async function rosterParcelCount(tx: Tx, associationId: string): Promise<number | null> {
-  const roster = await tx
-    .selectFrom("rosterParcel")
-    .select((eb) => [
-      eb.fn.countAll<string>().as("ever"),
-      eb.fn.count<string>("id").filterWhere("removedAt", "is", null).as("current"),
-    ])
-    .where("associationId", "=", associationId)
-    .executeTakeFirstOrThrow();
-  return Number(roster.ever) === 0 ? null : Number(roster.current);
 }
 
 /**

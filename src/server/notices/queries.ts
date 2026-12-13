@@ -1,3 +1,4 @@
+import { withChapter } from "@/server/associations/governing-chapter";
 import { siteStatus, type SiteStatus } from "@/server/associations/site-status";
 import { clockTime, localInstant } from "@/server/clock/calendar";
 import type { Database } from "@/server/db/database";
@@ -24,6 +25,8 @@ import {
   type NoticeSettings,
 } from "./deadline";
 import { placement, placementRule, type Placement, type PlacementRule } from "./document-placement";
+import { ownerQuestionsWarningFor } from "./owner-questions";
+import type { Quarter } from "./quarterly";
 import { loadDutyChecklist, type DutyChecklist } from "./duty-checklist";
 import { firstPostedOnPreviousWebsite, previousWebsitePostings, type PreviousWebsitePosting } from "./previous-website";
 
@@ -100,7 +103,10 @@ export interface NoticeDetail extends NoticeSummary {
   adjournedFromNoticeId: string | null;
   /** An adjourned meeting's new date, time and place were announced before adjournment (§ 720.306(7)). */
   announcedBeforeAdjournment: boolean;
-  /** A Members' Meeting's signed notice affidavits, oldest first (L-15). Never Published (D-092). */
+  /**
+   * The signed notice affidavits, oldest first: a Members' Meeting's, never Published (L-15, D-092), or any
+   * condominium Notice's, each Published under Affidavits (D-275).
+   */
   affidavits: NoticeAffidavit[];
   /** Every record of an earlier posting on the previous website, oldest first (D-144). Never Published (D-092). */
   previousWebsitePostings: PreviousWebsitePosting[];
@@ -117,6 +123,11 @@ export interface NoticeDetail extends NoticeSummary {
    */
   membersMeetingBylawsOwnRule: boolean;
   siteStatus: SiteStatus;
+  /**
+   * The quarter whose Board Meetings have no Owner questions item if the working
+   * copy were published now (D-267), or null. A warning only.
+   */
+  ownerQuestionsWarning: Quarter | null;
 }
 
 /** One upload of a Members' Meeting's signed notice affidavit (D-079, L-15). */
@@ -126,6 +137,8 @@ export interface NoticeAffidavit {
   fileName: string | null;
   uploadedAt: Date;
   uploader: { id: string; name: string };
+  /** A condominium's affidavit, Published under Affidavits as it was uploaded (D-275); null for Chapter 720. */
+  associationDocumentId: string | null;
 }
 
 /**
@@ -201,9 +214,16 @@ export async function getNotice(
 
     const association = await tx
       .selectFrom("association")
-      .select(["timeZone", "membersMeetingNoticeDays", "boardMeetingBylawsOwnRule", "membersMeetingBylawsOwnRule"])
+      .select([
+        "timeZone",
+        "membersMeetingNoticeDays",
+        "boardMeetingBylawsOwnRule",
+        "membersMeetingBylawsOwnRule",
+        "governingChapter",
+      ])
       .where("id", "=", associationId)
-      .executeTakeFirstOrThrow();
+      .executeTakeFirstOrThrow()
+      .then(withChapter);
     const affidavits = await tx
       .selectFrom("noticeAffidavit")
       .innerJoin("storedFile", "storedFile.id", "noticeAffidavit.fileId")
@@ -214,6 +234,7 @@ export async function getNotice(
         "noticeAffidavit.uploadedAt",
         "noticeAffidavit.uploaderId",
         "noticeAffidavit.uploaderName",
+        "noticeAffidavit.associationDocumentId",
       ])
       .where("noticeAffidavit.noticeId", "=", noticeId)
       .orderBy("noticeAffidavit.version")
@@ -235,6 +256,7 @@ export async function getNotice(
         fileName: row.fileName,
         uploadedAt: row.uploadedAt,
         uploader: { id: row.uploaderId, name: row.uploaderName },
+        associationDocumentId: row.associationDocumentId,
       })),
       previousWebsitePostings: postings,
       agenda: working.agenda.map((item) => {
@@ -256,11 +278,13 @@ export async function getNotice(
       versions: versions.map((row) => ({ ...publicationRecord(row), content: row.content })),
       timeZone: association.timeZone,
       settings: {
+        governingChapter: association.governingChapter,
         membersMeetingNoticeDays: association.membersMeetingNoticeDays,
         boardMeetingBylawsOwnRule: association.boardMeetingBylawsOwnRule,
       },
       membersMeetingBylawsOwnRule: association.membersMeetingBylawsOwnRule,
       siteStatus: await siteStatus(tx, associationId),
+      ownerQuestionsWarning: await ownerQuestionsWarningFor(tx, associationId, working),
     };
   });
 }
