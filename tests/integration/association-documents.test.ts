@@ -260,7 +260,7 @@ describe("the owner page", () => {
         postedOn: "2026-12-03",
         updated: false,
         expiredOn: null,
-        sizeBytes: ARTICLES.length,
+        posted: { kind: "pdf", sizeBytes: ARTICLES.length },
         amendments: [],
         fiscalYear: null,
         proposed: false,
@@ -273,7 +273,7 @@ describe("the owner page", () => {
         postedOn: "2026-12-03",
         updated: false,
         expiredOn: null,
-        sizeBytes: ARTICLES.length,
+        posted: { kind: "pdf", sizeBytes: ARTICLES.length },
         amendments: [],
         fiscalYear: null,
         proposed: false,
@@ -289,7 +289,7 @@ describe("the owner page", () => {
     const unpublished = (await listAssociationDocuments(database, associationId, clock.now())).sections
       .find((section) => section.info.section === "bylaws")!.documents[0]!;
     expect(await ownerDocumentFile(database, files, associationId, unpublished.versionId, clock.now())).toBeNull();
-    expect(await ownerDocumentFile(database, files, associationId, unpublished.postedCopy.id, clock.now())).toBeNull();
+    expect(await ownerDocumentFile(database, files, associationId, unpublished.postedCopy!.id, clock.now())).toBeNull();
     expect(JSON.stringify(await owners(associationId))).not.toMatch(/amendment-signed|Ruth Alvarez|Dana Whitfield/);
   });
 
@@ -419,7 +419,7 @@ describe("keeping documents current (D-087)", () => {
         postedOn: "2026-12-04",
         updated: true,
         expiredOn: null,
-        sizeBytes: RULES_2026.length,
+        posted: { kind: "pdf", sizeBytes: RULES_2026.length },
         amendments: [],
         fiscalYear: null,
         proposed: false,

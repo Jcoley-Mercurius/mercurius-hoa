@@ -147,7 +147,7 @@ export async function loadSnapshot(tx: Tx, associationId: string, now: Date): Pr
  * since the latest Board Packet version sent (D-082).
  */
 async function loadNotices(tx: Tx, associationId: string, now: Date): Promise<SnapshotNotice[]> {
-  const [ids, versions, withdrawn, { timeZone, settings, words }, records, affidavits, waiting, sentPackets] = await Promise.all([
+  const [ids, versions, withdrawn, { timeZone, settings, words }, records, affidavits, waiting, sentPackets, recordings] = await Promise.all([
     tx.selectFrom("notice").select("id").where("associationId", "=", associationId).execute(),
     publishedVersions(tx, associationId),
     withdrawals(tx, associationId),
@@ -156,6 +156,7 @@ async function loadNotices(tx: Tx, associationId: string, now: Date): Promise<Sn
     firstAffidavits(tx, associationId),
     postedDocumentsWaiting(tx, associationId),
     latestSentPackets(tx, associationId),
+    postedRecordings(tx, associationId),
   ]);
   const notices: SnapshotNotice[] = [];
   for (const { id } of ids) {
@@ -184,9 +185,35 @@ async function loadNotices(tx: Tx, associationId: string, now: Date): Promise<Sn
       postedDocumentsWaiting: waiting.get(id) ?? [],
       openDuties,
       agendaChangedSinceSent: agendaChangedSince(published, sentPackets.get(id)),
+      videoConference: latest?.content.videoConference ? { recordingPosted: recordings.has(id) } : null,
     });
   }
   return notices;
+}
+
+/**
+ * The Notices whose recording is in the Owner Area now: the recording Published
+ * from the Notice, its latest version Published and not removed (D-265).
+ */
+async function postedRecordings(tx: Tx, associationId: string): Promise<Set<string>> {
+  const rows = await tx
+    .selectFrom("associationDocument as document")
+    .innerJoin("associationDocumentVersion as version", "version.documentId", "document.id")
+    .leftJoin("associationDocumentPublication as publication", "publication.documentVersionId", "version.id")
+    .leftJoin("associationDocumentRemoval as removal", "removal.documentVersionId", "version.id")
+    .select(["document.noticeId", "version.version", "publication.publishedAt", "removal.removedAt"])
+    .where("document.associationId", "=", associationId)
+    .where("document.noticeId", "is not", null)
+    .orderBy("document.noticeId")
+    .orderBy("version.version", "desc")
+    .execute();
+  const posted = new Set<string>();
+  for (const [noticeId, versions] of Map.groupBy(rows, (row) => row.noticeId!)) {
+    // Owners see the latest Published version, unless it was removed.
+    const shown = versions.find((version) => version.publishedAt !== null);
+    if (shown && shown.removedAt === null) posted.add(noticeId);
+  }
+  return posted;
 }
 
 /**

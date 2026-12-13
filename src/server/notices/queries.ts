@@ -1,7 +1,7 @@
 import { withChapter } from "@/server/associations/governing-chapter";
 import { siteStatus, type SiteStatus } from "@/server/associations/site-status";
 import { clockTime, localInstant } from "@/server/clock/calendar";
-import type { Database } from "@/server/db/database";
+import type { Database, Tx } from "@/server/db/database";
 import type { BidRequestState, MeetingKind, MeetingType } from "@/server/db/schema.generated";
 import { accessibilityWarning } from "@/server/files/pdf-accessibility";
 import {
@@ -90,7 +90,26 @@ export interface NoticeSummary {
   firstPostedOnPreviousWebsite: Date | null;
 }
 
+/**
+ * The recording of a meeting held by video conference, as an Association
+ * document tied to its Notice (D-265): a condominium's under Meeting
+ * recordings, a Chapter 720 Association's under Other documents.
+ */
+export interface NoticeRecording {
+  documentId: string;
+  section: "recordings" | "other_documents";
+  title: string;
+  /** Owners see it: its latest version is Published and wasn't removed. */
+  posted: boolean;
+}
+
 export interface NoticeDetail extends NoticeSummary {
+  /** The working copy held by video conference (D-265), with its meeting link and conference telephone number. */
+  videoConference: boolean;
+  meetingLink: string | null;
+  conferencePhone: string | null;
+  /** The meeting's recording, once one is Published from the Notice; null before. */
+  recording: NoticeRecording | null;
   remoteJoining: string | null;
   otherInformation: string | null;
   authorisingDirector: string | null;
@@ -242,6 +261,10 @@ export async function getNotice(
 
     return {
       ...summary(working, versions, withdrawal, postings),
+      videoConference: working.videoConference,
+      meetingLink: working.meetingLink,
+      conferencePhone: working.conferencePhone,
+      recording: await noticeRecording(tx, noticeId),
       remoteJoining: working.remoteJoining,
       otherInformation: working.otherInformation,
       authorisingDirector: working.authorisingDirector,
@@ -287,6 +310,29 @@ export async function getNotice(
       ownerQuestionsWarning: await ownerQuestionsWarningFor(tx, associationId, working),
     };
   });
+}
+
+/** The recording Published from a Notice, if there is one, and whether owners see it (D-265). */
+async function noticeRecording(tx: Tx, noticeId: string): Promise<NoticeRecording | null> {
+  const versions = await tx
+    .selectFrom("associationDocument as document")
+    .innerJoin("associationDocumentVersion as version", "version.documentId", "document.id")
+    .leftJoin("associationDocumentPublication as publication", "publication.documentVersionId", "version.id")
+    .leftJoin("associationDocumentRemoval as removal", "removal.documentVersionId", "version.id")
+    .select(["document.id", "document.section", "version.title", "publication.publishedAt", "removal.removedAt"])
+    .where("document.noticeId", "=", noticeId)
+    .orderBy("version.version", "desc")
+    .execute();
+  const [latest] = versions;
+  if (!latest) return null;
+  // Owners see the latest Published version, unless it was removed.
+  const shown = versions.find((version) => version.publishedAt !== null);
+  return {
+    documentId: latest.id,
+    section: latest.section === "recordings" ? "recordings" : "other_documents",
+    title: latest.title,
+    posted: shown !== undefined && shown.removedAt === null,
+  };
 }
 
 function summary(

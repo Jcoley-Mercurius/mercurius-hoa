@@ -525,13 +525,21 @@ export function redactionChecklistLaw(chapter: GoverningChapter): { name: string
 /**
  * The day a document's 12 months in the Owner Area count from, for a document
  * owners see for a year only: a list of bids from the previous website, from the
- * day bidding closed (D-145), and a condominium's summary of another bid, from
- * the day it was received, its own date (§ 718.111(12)(g)2.g, D-262). Null for
- * any other document.
+ * day bidding closed (D-145); a condominium's summary of another bid, from the
+ * day it was received, its own date (§ 718.111(12)(g)2.g, D-262); and a
+ * condominium's meeting recording, from the day of the meeting, its own date
+ * (§ 718.111(12)(g)2.f, L-40). Null for any other document.
  */
 export function shownForAYearFrom(document: { section: Section; biddingClosedOn: string | null; documentDate: string }): string | null {
   if (document.biddingClosedOn !== null) return document.biddingClosedOn;
-  return document.section === "other_bid_summaries" ? document.documentDate : null;
+  return document.section === "other_bid_summaries" || document.section === "recordings" ? document.documentDate : null;
+}
+
+/** Why a document owners see for a year only can no longer be Published (D-145, D-262, L-40). */
+export function pastItsYearRefusal(document: { section: Section; title: string }): string {
+  return document.section === "recordings"
+    ? `“${document.title}” is more than 12 months after the meeting, so it is no longer posted (§ 718.111(12)(g)2.f).`
+    : `“${document.title}” is more than 12 months after the bid was received, so it is no longer posted (§ 718.111(12)(g)2.g).`;
 }
 
 /** What a document's own date is, as owners read it beside the date: "Dated" unless the section says more. */

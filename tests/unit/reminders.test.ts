@@ -96,6 +96,7 @@ function notice(parts: Partial<SnapshotNotice> = {}, meeting: Partial<SnapshotNo
     postedDocumentsWaiting: [],
     openDuties: [],
     agendaChangedSinceSent: null,
+    videoConference: null,
     ...parts,
   };
 }
@@ -506,6 +507,52 @@ describe("N7: a quarter with no noticed Board Meeting (§ 718.112(2)(c), D-267)"
         documents: documents({ launch: LAUNCH }),
       }),
     ).toEqual([]);
+  });
+});
+
+describe("N8: a condominium's recording of a video-conference meeting (§ 718.111(12)(g)2.f, D-265)", () => {
+  // Heron Reach's Board Meeting at R+7, held by video conference.
+  const video = (recordingPosted = false, meeting: Partial<SnapshotNotice["meeting"]> = {}) =>
+    notice({ videoConference: { recordingPosted } }, meeting);
+  const n8 = (notices: SnapshotNotice[], now: Date, chapter: "718" | "720" = "718") =>
+    raised(
+      "N8",
+      {
+        words: wordsFor(chapter),
+        noticeSettings: { governingChapter: chapter, membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false },
+        notices,
+      },
+      now,
+    );
+  const AFTER = new Date("2026-11-24T15:00:00Z");
+
+  it("appears once the meeting starts, due 30 days from its day, as a statutory duty", () => {
+    expect(n8([video()], R)).toEqual([]);
+    expect(n8([video()], localInstant("2026-11-23", "18:30", "America/New_York"))).toMatchObject([
+      {
+        key: "N8:notice-1",
+        title: "Publish the recording of this video-conference meeting",
+        record: { kind: "notice", id: "notice-1" },
+        due: date("2026-12-23"),
+        group: "later",
+        noActionNeeded: false,
+      },
+    ]);
+  });
+
+  it("is overdue after 30 days, and goes 12 months after the meeting, when the recording is no longer posted (L-40)", () => {
+    expect(n8([video()], new Date("2026-12-24T15:00:00Z"))).toMatchObject([{ group: "overdue" }]);
+    expect(n8([video()], new Date("2027-11-23T15:00:00Z"))).toHaveLength(1);
+    expect(n8([video()], new Date("2027-11-24T15:00:00Z"))).toEqual([]);
+  });
+
+  it("clears once the recording is in the Owner Area", () => {
+    expect(n8([video(true)], AFTER)).toEqual([]);
+  });
+
+  it("isn't raised for a meeting not held by video conference, or by a Chapter 720 Association", () => {
+    expect(n8([notice()], AFTER)).toEqual([]);
+    expect(n8([video()], AFTER, "720")).toEqual([]);
   });
 });
 

@@ -179,8 +179,21 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
         </h2>
         <ul className="list-disc space-y-2 pl-6">
           <li>
-            <a href={fileLink(document.postedCopy)}>Posted copy</a> (PDF, {formatFileSize(document.postedCopy.sizeBytes)}): what
-            owners download once it is published.
+            {document.postedCopy ? (
+              <>
+                <a href={fileLink(document.postedCopy)}>Posted copy</a> (
+                {document.postedCopy.contentType === "application/pdf" ? "PDF" : (document.postedCopy.fileName ?? "file")},{" "}
+                {formatFileSize(document.postedCopy.sizeBytes)}): what owners download once it is published.
+              </>
+            ) : (
+              <>
+                Posted as a link:{" "}
+                <a href={document.postedLink!} className="break-all" rel="noopener noreferrer">
+                  {document.postedLink}
+                </a>
+                . Owners follow it once it is published.
+              </>
+            )}
           </li>
           <li>
             {document.original ? (
@@ -219,7 +232,7 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
             <p className="mb-6 max-w-prose">
               {ownerArea.kind === "shown"
                 ? `Version ${document.version} isn't published. Owners still see version ${ownerArea.version} until you publish it; then they see only version ${document.version}, marked “Updated” with today's date.`
-                : `Not published. Owners will see it under ${section.heading}, with its title, its date, “Posted” with today's date and a download of the posted copy.`}
+                : `Not published. Owners will see it under ${section.heading}, with its title, its date, “Posted” with today's date and ${document.postedLink ? "the link to the recording" : "a download of the posted copy"}.`}
             </p>
             <PublishDocumentForm associationId={associationId} documentId={document.id} chapter={chapter} />
           </div>
@@ -303,6 +316,7 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
           policy={hasExpiry(document.section)}
           adoption={document.section === "retention_rules"}
           fixed={document.biddingClosedOn !== null}
+          recording={document.section === "recordings" || document.noticeId !== null}
         />
       </section>
 
@@ -376,7 +390,7 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
                     {version.adoptionDirector ? "adopted by the Board" : "dated"} {formatCalendarDate(version.documentDate)}
                     {version.adoptionDirector && `, confirmed by ${version.adoptionDirector}`}
                     {version.expiresOn && `, expires ${formatCalendarDate(version.expiresOn)}`}.{" "}
-                    <a href={fileLink(version.postedCopy)}>Posted copy</a>
+                    {version.postedCopy ? <a href={fileLink(version.postedCopy)}>Posted copy</a> : "Posted as a link"}
                     {version.original && (
                       <>
                         {" "}
@@ -436,7 +450,9 @@ function OwnerAreaSummary({
         <p className="font-semibold">Left the Owner Area after {formatCalendarDate(ownerArea.lastDayShown)}.</p>
         <p className="mt-2 max-w-prose">
           {published}{" "}
-          {document.section === "other_bid_summaries"
+          {document.section === "recordings"
+            ? "A meeting's recording is posted for the 12 months after the meeting (§ 718.111(12)(g)2.f, a working reading, L-40)"
+            : document.section === "other_bid_summaries"
             ? "A summary of a bid is posted for 12 months after the bid was received (§ 718.111(12)(g)2.g)"
             : `A list of bids is posted for 12 months after bidding closed (${sectionInfo("contracts_and_bids", chapter).citation})`}
           , so owners no longer see it. It stays here.

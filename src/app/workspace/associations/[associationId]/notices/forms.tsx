@@ -35,6 +35,7 @@ import {
   beginAffidavitUploadAction,
   beginAgendaDocumentUploadAction,
   beginPreviousWebsiteEvidenceUploadAction,
+  beginRecordingUploadAction,
   createNoticeAction,
   createShareLinkAction,
   discardNoticeChangesAction,
@@ -43,6 +44,7 @@ import {
   publishAgendaDocumentAction,
   produceBoardPacketAction,
   publishNoticeAction,
+  publishNoticeRecordingAction,
   recordPreviousWebsitePostingAction,
   removeAgendaDocumentAction,
   replaceAgendaDocumentAction,
@@ -278,6 +280,9 @@ export function MeetingForm({
     meetingDate: string;
     startTime: string;
     place: string;
+    videoConference: boolean;
+    meetingLink: string | null;
+    conferencePhone: string | null;
     remoteJoining: string | null;
     otherInformation: string | null;
     authorisingDirector: string | null;
@@ -296,14 +301,7 @@ export function MeetingForm({
         words={words}
       />
       <DateAndTime state={state} meetingDate={meeting.meetingDate} startTime={meeting.startTime} />
-      <TextAreaField
-        label="Place"
-        hint={PLACE_HINT}
-        name="place"
-        rows={2}
-        defaultValue={typed(state, "place", meeting.place)}
-        required
-      />
+      <PlaceAndVideoConference key={`place-${state.round}`} state={state} meeting={meeting} words={words} />
       <TextAreaField
         label="Remote-joining details (optional)"
         hint="How to join by video or telephone, if owners can."
@@ -327,6 +325,72 @@ export function MeetingForm({
       <SubmitButton>Save meeting details</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
+  );
+}
+
+/**
+ * The place, and whether the meeting is held by video conference (D-265). Held
+ * that way, the place is the physical address where owners attend in person,
+ * and the meeting link and conference telephone number are asked for too: the
+ * Notice can't be published until all three are given (D-272). A draft saves
+ * without them.
+ */
+function PlaceAndVideoConference({
+  state,
+  meeting,
+  words,
+}: {
+  state: FormState;
+  meeting: { place: string; videoConference: boolean; meetingLink: string | null; conferencePhone: string | null };
+  words: Words;
+}) {
+  const [videoConference, setVideoConference] = useState(
+    state.values ? state.values.videoConference === "on" : meeting.videoConference,
+  );
+  return (
+    <>
+      <CheckboxField
+        label="Held by video conference"
+        hint={
+          words.chapter === "718"
+            ? "The Notice must say so and give the meeting link, a conference telephone number and the physical address where owners can attend in person (§ 718.112(2)(c)1.). The meeting is recorded, and the recording is Published to the Owner Area within 30 days."
+            : "Check your governing documents permit meetings by video conference. The Notice must give the meeting link, a conference telephone number and the physical address where owners can attend in person. Publishing the recording afterwards is optional."
+        }
+        name="videoConference"
+        defaultChecked={videoConference}
+        onChange={(event) => setVideoConference(event.target.checked)}
+      />
+      <TextAreaField
+        label={videoConference ? "Physical address" : "Place"}
+        hint={videoConference ? "Where owners can attend the meeting in person: the room and address." : PLACE_HINT}
+        name="place"
+        rows={2}
+        defaultValue={typed(state, "place", meeting.place)}
+        required
+      />
+      {videoConference && (
+        <>
+          <Field
+            label="Meeting link"
+            hint="The web address owners use to join by video. Needed to publish."
+            name="meetingLink"
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            className="[&_input]:w-xl"
+            defaultValue={typed(state, "meetingLink", meeting.meetingLink)}
+          />
+          <Field
+            label="Conference telephone number"
+            hint="The number owners call to join by telephone, with any meeting ID or passcode. Needed to publish."
+            name="conferencePhone"
+            autoComplete="off"
+            className="[&_input]:w-xl"
+            defaultValue={typed(state, "conferencePhone", meeting.conferencePhone)}
+          />
+        </>
+      )}
+    </>
   );
 }
 
@@ -1515,6 +1579,71 @@ export function AffidavitForm({
             ? "Upload new version"
             : "Upload affidavit"}
       </SubmitButton>
+      <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/**
+ * Publishes the recording of a meeting held by video conference (D-265): a link
+ * to it, or its file, with the chapter's redaction checklist and the
+ * authorising director. A condominium's goes under Meeting recordings; a
+ * Chapter 720 Association's, optional, under Other documents.
+ */
+export function RecordingForm({
+  associationId,
+  noticeId,
+  chapter,
+  authorisingDirector,
+}: {
+  associationId: string;
+  noticeId: string;
+  chapter: GoverningChapter;
+  authorisingDirector: string | null;
+}) {
+  const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
+    withUploadedFile(
+      form,
+      {
+        fileField: "recordingFile",
+        uploadField: "recordingUploadId",
+        what: "The recording",
+        begin: () => beginRecordingUploadAction(associationId),
+      },
+      (prepared) => publishNoticeRecordingAction(associationId, noticeId, previous, prepared),
+    ),
+  );
+  return (
+    <form action={action} aria-label="Publish the recording" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <Field
+          label="Link to the recording"
+          hint="Where owners watch it, such as on a video platform. Or upload its file below instead."
+          name="recordingLink"
+          type="url"
+          inputMode="url"
+          autoComplete="off"
+          className="[&_input]:w-xl"
+          defaultValue={typed(state, "recordingLink", null)}
+        />
+        <Field
+          label="Recording file"
+          hint={`Or the recording itself: any file type, at most ${MAX_FILE_BYTES / (1024 * 1024)} MB. Give a link or a file, not both.`}
+          name="recordingFile"
+          type="file"
+        />
+        <RedactionChecklist state={state} chapter={chapter} />
+        <Field
+          label="Authorising director"
+          hint="The director who authorised posting it, typed as they sign. It is recorded with the Publish and never shown to owners."
+          name="authorisingDirector"
+          autoComplete="off"
+          defaultValue={typed(state, "authorisingDirector", authorisingDirector)}
+          required
+        />
+      </div>
+      <SubmitButton>Publish recording</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
   );

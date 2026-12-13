@@ -83,9 +83,12 @@ export interface WorkspaceDocumentVersion {
   expiresOn: string | null;
   addedAt: Date;
   addedByName: string;
-  postedCopy: WorkspaceDocumentFile;
+  /** Null only for a meeting recording posted as a link (D-265). */
+  postedCopy: WorkspaceDocumentFile | null;
+  /** A meeting recording's link, in place of a posted copy (D-265). */
+  postedLink: string | null;
   original: WorkspaceDocumentFile | null;
-  /** The D-159 warning about the posted copy; null when it has text and tags. Never shown to owners. */
+  /** The D-159 warning about a posted PDF; null when it has text and tags, or isn't a PDF. Never shown to owners. */
   accessibilityWarning: string | null;
   /** Retention rules only: the typed director confirming the Board adopted it, on its document date (D-090). */
   adoptionDirector: string | null;
@@ -142,6 +145,8 @@ export interface WorkspaceDocument extends Omit<WorkspaceDocumentVersion, "id"> 
   certificateKind: CertificateKind | null;
   /** For a list of bids from the previous website, the date bidding closed (D-145). */
   biddingClosedOn: string | null;
+  /** For a meeting recording Published from its Notice, the Notice (D-265). */
+  noticeId: string | null;
   /** The day the document was first added, on the Association's calendar. */
   addedOn: string;
   /** The latest version. */
@@ -253,8 +258,13 @@ export interface PostedDocument {
   title: string;
   documentDate: string;
   expiresOn: string | null;
-  postedFileId: string;
-  sizeBytes: number;
+  /** Null only for a meeting recording posted as a link (D-265). */
+  postedFileId: string | null;
+  /** A meeting recording's link, in place of a posted file (D-265). */
+  postedLink: string | null;
+  /** The posted file's size and type; null for a link. */
+  sizeBytes: number | null;
+  contentType: string | null;
   publishedAt: Date;
   /** An earlier version was Published before this one. */
   updated: boolean;
@@ -272,7 +282,7 @@ export async function postedDocuments(tx: Tx, today: string): Promise<PostedDocu
     .selectFrom("associationDocumentPublication as publication")
     .innerJoin("associationDocumentVersion as version", "version.id", "publication.documentVersionId")
     .innerJoin("associationDocument as document", "document.id", "publication.documentId")
-    .innerJoin("storedFile as posted", "posted.id", "version.postedFileId")
+    .leftJoin("storedFile as posted", "posted.id", "version.postedFileId")
     .leftJoin("associationDocumentRemoval as removal", "removal.documentVersionId", "publication.documentVersionId")
     .leftJoin("directorDeparture as departure", "departure.directorEntryId", "document.directorEntryId")
     .where("departure.directorEntryId", "is", null)
@@ -291,7 +301,9 @@ export async function postedDocuments(tx: Tx, today: string): Promise<PostedDocu
       "version.documentDate",
       "version.expiresOn",
       "version.postedFileId",
+      "version.postedLink",
       "posted.sizeBytes",
+      "posted.contentType",
       "publication.publishedAt",
       "removal.removedAt",
     ])
@@ -319,7 +331,9 @@ export async function postedDocuments(tx: Tx, today: string): Promise<PostedDocu
             documentDate: latest.documentDate,
             expiresOn: latest.expiresOn,
             postedFileId: latest.postedFileId,
-            sizeBytes: Number(latest.sizeBytes),
+            postedLink: latest.postedLink,
+            sizeBytes: latest.sizeBytes === null ? null : Number(latest.sizeBytes),
+            contentType: latest.contentType,
             publishedAt: latest.publishedAt,
             updated: earlier.length > 0,
           },
@@ -843,7 +857,7 @@ async function workspaceDocuments(
   const rows = await tx
     .selectFrom("associationDocumentVersion as version")
     .innerJoin("associationDocument as document", "document.id", "version.documentId")
-    .innerJoin("storedFile as posted", "posted.id", "version.postedFileId")
+    .leftJoin("storedFile as posted", "posted.id", "version.postedFileId")
     .leftJoin("storedFile as original", "original.id", "version.originalFileId")
     .leftJoin("associationDocumentPublication as publication", "publication.documentVersionId", "version.id")
     .leftJoin("associationDocumentRemoval as removal", "removal.documentVersionId", "version.id")
@@ -857,6 +871,7 @@ async function workspaceDocuments(
       "document.directorEntryId",
       "document.certificateKind",
       "document.biddingClosedOn",
+      "document.noticeId",
       "document.createdAt",
       "departure.leftOn as directorLeftOn",
       "version.id as versionId",
@@ -870,6 +885,7 @@ async function workspaceDocuments(
       "version.addedByName",
       "version.postedHasTextLayer",
       "version.postedIsTagged",
+      "version.postedLink",
       "posted.id as postedId",
       "posted.fileName as postedFileName",
       "posted.contentType as postedContentType",
@@ -915,12 +931,16 @@ async function workspaceDocuments(
     expiresOn: row.expiresOn,
     addedAt: row.addedAt,
     addedByName: row.addedByName,
-    postedCopy: {
-      id: row.postedId,
-      fileName: row.postedFileName,
-      contentType: row.postedContentType,
-      sizeBytes: Number(row.postedSizeBytes),
-    },
+    postedCopy:
+      row.postedId === null
+        ? null
+        : {
+            id: row.postedId,
+            fileName: row.postedFileName,
+            contentType: row.postedContentType!,
+            sizeBytes: Number(row.postedSizeBytes),
+          },
+    postedLink: row.postedLink,
     original:
       row.originalId === null
         ? null
@@ -930,7 +950,10 @@ async function workspaceDocuments(
             contentType: row.originalContentType!,
             sizeBytes: Number(row.originalSizeBytes),
           },
-    accessibilityWarning: accessibilityWarning({ hasTextLayer: row.postedHasTextLayer, tagged: row.postedIsTagged }),
+    accessibilityWarning:
+      row.postedHasTextLayer === null
+        ? null
+        : accessibilityWarning({ hasTextLayer: row.postedHasTextLayer, tagged: row.postedIsTagged! }),
     adoptionDirector: row.adoptionDirector,
     madeFromDraft: row.retentionRulesDraftId !== null,
     publication:
@@ -963,6 +986,7 @@ async function workspaceDocuments(
         directorEntryId: first!.directorEntryId,
         certificateKind: first!.certificateKind,
         biddingClosedOn: first!.biddingClosedOn,
+        noticeId: first!.noticeId,
         addedOn: localDate(first!.createdAt, timeZone),
         versionId,
         ownerArea: ownerAreaState(versions, first!.directorLeftOn, first!, today),

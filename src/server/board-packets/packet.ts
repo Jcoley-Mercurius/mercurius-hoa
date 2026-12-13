@@ -258,6 +258,11 @@ export function boardPacket(input: BoardPacketInput): BoardPacket {
       place: content.place,
       remoteJoining: content.remoteJoining,
       facts: [
+        // Held by video conference (D-265): how the directors join too.
+        ...(content.videoConference && content.meetingLink ? [{ label: "Join by video", value: content.meetingLink }] : []),
+        ...(content.videoConference && content.conferencePhone
+          ? [{ label: "Join by telephone", value: content.conferencePhone }]
+          : []),
         { label: "Produced by", value: input.producedBy },
         { label: "Produced", value: at(input.producedAt) },
         { label: "Packet version", value: String(input.version) },

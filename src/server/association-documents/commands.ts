@@ -9,6 +9,7 @@ import {
   isUploadSection,
   noneAnswersFor,
   noneAnswerLabel,
+  pastItsYearRefusal,
   previousWebsiteBidListTitle,
   redactionChecklistFor,
   redactionChecklistLaw,
@@ -25,7 +26,7 @@ import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { siteStatus } from "@/server/associations/site-status";
 import { localDate } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand, type AuditDetail, type CommandContext } from "@/server/commands/command";
-import { isCalendarDate, requiredText, wholeNumber } from "@/server/commands/fields";
+import { isCalendarDate, optionalLink, optionalText, requiredText, wholeNumber } from "@/server/commands/fields";
 import type { Tx } from "@/server/db/database";
 import { ANY_FILE_TYPES, CONTENT_TYPES, detectFileType, MAX_FILE_BYTES } from "@/server/files/file-types";
 import { FileRefused, type StoredFile } from "@/server/files/file-store";
@@ -99,6 +100,11 @@ import { certificateDueOn } from "./section-status";
  *   left is refused. It is not a Bid List; nothing else goes into section e.
  */
 
+/** A condominium's Meeting recordings (item f): posted as a link, or a file of any type (D-265). */
+function isRecordingSection(section: UploadSection): boolean {
+  return section === "recordings";
+}
+
 /** A file for a document: an upload, with the name the browser gave it. */
 export interface DocumentUpload {
   uploadId: string;
@@ -110,8 +116,10 @@ interface VersionInput {
   title: string;
   /** The document's own date, YYYY-MM-DD. */
   documentDate: string;
-  /** What owners will download: a PDF. */
-  postedCopy: DocumentUpload;
+  /** What owners will download: a PDF, or for a meeting recording any file (D-265). */
+  postedCopy?: DocumentUpload | null;
+  /** A meeting recording only: a link to it, in place of a posted copy (D-265, L-37). */
+  postedLink?: string | null;
   /** The original, when the posted copy was redacted from it: any file type, Workspace only. */
   original?: DocumentUpload | null;
 }
@@ -157,6 +165,8 @@ interface Placed {
     directorEntryId?: string;
     certificateKind?: CertificateKind;
     biddingClosedOn?: string;
+    /** A meeting recording's Notice (D-265). */
+    noticeId?: string;
   };
   audit: AuditDetail;
 }
@@ -286,7 +296,7 @@ export const addAssociationDocument = defineCommand<
     /** Budgets only: a proposed budget, not yet adopted. */
     proposed?: boolean;
   } & SectionVersionInput,
-  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility }
+  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility | null }
 >({
   name: "association_document.add",
   actors: ["manager"],
@@ -299,7 +309,7 @@ export const addAssociationDocument = defineCommand<
       proposed: input.proposed,
     });
     const fields = await placedVersionFields(this.name, context, placed, input);
-    const kept = await keepVersionFiles(this.name, context, input);
+    const kept = await keepVersionFiles(this.name, context, input, isRecordingSection(placed.section));
     const { documentId, documentVersionId } = await insertDocument(context, placed, fields, kept);
     return {
       output: { documentId, documentVersionId, accessibility: kept.accessibility },
@@ -324,7 +334,7 @@ export const addPreviousWebsiteBidList = defineCommand<
     postedCopy: DocumentUpload;
     original?: DocumentUpload | null;
   },
-  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility }
+  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility | null }
 >({
   name: "association_document.add_previous_website_bid_list",
   actors: ["manager"],
@@ -386,7 +396,7 @@ async function fiscalYearFields(
 
 export const addAmendment = defineCommand<
   { associationId: string; baseDocumentId: string } & VersionInput,
-  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility }
+  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility | null }
 >({
   name: "association_document.add_amendment",
   actors: ["manager"],
@@ -405,7 +415,7 @@ export const addAmendment = defineCommand<
 
 export const replaceAssociationDocument = defineCommand<
   { associationId: string; documentId: string } & SectionVersionInput,
-  { documentVersionId: string; version: number; accessibility: PdfAccessibility }
+  { documentVersionId: string; version: number; accessibility: PdfAccessibility | null }
 >({
   name: "association_document.replace",
   actors: ["manager"],
@@ -418,6 +428,7 @@ export const replaceAssociationDocument = defineCommand<
       .select([
         "associationDocument.section",
         "associationDocument.biddingClosedOn",
+        "associationDocument.noticeId",
         "associationDocumentVersion.version",
         "associationDocumentVersion.title",
       ])
@@ -426,8 +437,10 @@ export const replaceAssociationDocument = defineCommand<
       .limit(1)
       .executeTakeFirst();
     if (!latest) throw new CommandRefused(this.name, "There is no such document.");
-    const fields = await versionFields(this.name, context, latest.section, input, latest.biddingClosedOn);
-    const kept = await keepVersionFiles(this.name, context, input);
+    // A recording Published from its Notice stays one wherever it is filed (D-265).
+    const recording = isRecordingSection(latest.section) || latest.noticeId !== null;
+    const fields = await versionFields(this.name, context, latest.section, input, latest.biddingClosedOn, recording);
+    const kept = await keepVersionFiles(this.name, context, input, recording);
 
     const version = latest.version + 1;
     const documentVersionId = await insertVersion(context, input.documentId, version, fields, kept);
@@ -553,10 +566,7 @@ async function publishableVersion(command: string, tx: Tx, documentId: string, t
   }
   const yearFrom = latest.biddingClosedOn ? null : shownForAYearFrom(latest);
   if (yearFrom && !isShown({ kind: "bid_list", closedOn: yearFrom }, today)) {
-    throw new CommandRefused(
-      command,
-      `“${latest.title}” is more than 12 months after the bid was received, so it is no longer posted (§ 718.111(12)(g)2.g).`,
-    );
+    throw new CommandRefused(command, pastItsYearRefusal(latest));
   }
   return latest;
 }
@@ -615,7 +625,7 @@ export async function publishNoticeAffidavit(
     adoptionDirector: null,
     retentionRulesDraftId: null,
   };
-  const kept: KeptFiles = { postedFile: affidavit.file, originalFile: null, accessibility: affidavit.accessibility };
+  const kept: KeptFiles = { postedFile: affidavit.file, postedLink: null, originalFile: null, accessibility: affidavit.accessibility };
   const { documentId, documentVersionId } = await insertDocument(context, placed, fields, kept);
   const audit = await insertPublication(
     context,
@@ -625,6 +635,48 @@ export async function publishNoticeAffidavit(
     null,
   );
   return { documentId, documentVersionId, audit };
+}
+
+/**
+ * Files the recording of a meeting held by video conference, tied to its Notice,
+ * and Publishes it at once (D-265): the recording command's second half, after
+ * it has checked the meeting and the Publish conditions. A condominium's goes
+ * under Meeting recordings (§ 718.111(12)(g)2.f); a Chapter 720 Association's,
+ * optional, under Other documents. It is dated the day of the meeting, and posted
+ * as a link or as the file uploaded, of any type.
+ */
+export async function publishMeetingRecording(
+  command: string,
+  context: CommandContext,
+  recording: {
+    noticeId: string;
+    section: "recordings" | "other_documents";
+    title: string;
+    meetingDate: string;
+    postedCopy: DocumentUpload | null;
+    postedLink: string | null;
+  },
+  conditions: { authorisingDirector: string; redactionConfirmed: string[] },
+): Promise<{ documentId: string; documentVersionId: string; audit: AuditDetail }> {
+  const { section, noticeId } = recording;
+  const placed: Placed = { section, columns: { noticeId }, audit: { section, noticeId } };
+  const input: VersionInput = {
+    title: recording.title,
+    documentDate: recording.meetingDate,
+    postedCopy: recording.postedCopy,
+    postedLink: recording.postedLink,
+  };
+  const fields = await versionFields(command, context, section, input, null, true);
+  const kept = await keepVersionFiles(command, context, input, true);
+  const { documentId, documentVersionId } = await insertDocument(context, placed, fields, kept);
+  const published = await insertPublication(
+    context,
+    documentId,
+    { id: documentVersionId, version: 1, section, title: fields.title },
+    conditions,
+    null,
+  );
+  return { documentId, documentVersionId, audit: { ...published, ...versionAudit(fields, kept) } };
 }
 
 export const publishToOwnerArea = defineCommand<
@@ -786,7 +838,7 @@ export const sortUnsortedFile = defineCommand<
     /** A redacted copy to post in the file's place: a PDF. The file then becomes the original. */
     postedCopy?: DocumentUpload | null;
   },
-  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility }
+  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility | null }
 >({
   name: "association_document.sort_unsorted",
   actors: ["manager"],
@@ -800,7 +852,9 @@ export const sortUnsortedFile = defineCommand<
     const placed = await place(this.name, context, input.placement);
     const redacted = input.postedCopy?.uploadId ? input.postedCopy : null;
     const isPdf = unsorted.file.contentType === CONTENT_TYPES.pdf;
-    if (!redacted && !isPdf) {
+    // A meeting recording is posted as whatever file it is (D-265).
+    const recording = isRecordingSection(placed.section);
+    if (!redacted && !isPdf && !recording) {
       throw new CommandRefused(this.name, `${name} isn't a PDF. Choose the posted copy: a PDF of it, for owners to download.`);
     }
     const fields = await placedVersionFields(this.name, context, placed, {
@@ -808,8 +862,11 @@ export const sortUnsortedFile = defineCommand<
       postedCopy: redacted ?? { uploadId: unsorted.file.id },
     });
     const kept: KeptFiles = redacted
-      ? { ...(await keepVersionFiles(this.name, context, { ...input, postedCopy: redacted })), originalFile: unsorted.file }
-      : { postedFile: unsorted.file, originalFile: null, accessibility: unsorted.accessibility! };
+      ? {
+          ...(await keepVersionFiles(this.name, context, { ...input, postedCopy: redacted }, recording)),
+          originalFile: unsorted.file,
+        }
+      : { postedFile: unsorted.file, postedLink: null, originalFile: null, accessibility: isPdf ? unsorted.accessibility! : null };
     const { documentId, documentVersionId } = await insertDocument(context, placed, fields, kept, unsorted.id);
     return {
       output: { documentId, documentVersionId, accessibility: kept.accessibility },
@@ -1036,7 +1093,7 @@ export const addDirectorEntry = defineCommand<
 
 export const addDirectorCertificate = defineCommand<
   { associationId: string; directorEntryId: string; certificateKind: CertificateKind } & VersionInput,
-  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility }
+  { documentId: string; documentVersionId: string; accessibility: PdfAccessibility | null }
 >({
   name: "association_document.add_certificate",
   actors: ["manager"],
@@ -1302,7 +1359,7 @@ export const adoptRetentionRulesDraft = defineCommand<
       producer: "Mercurius HOA",
     });
     const postedFile = await keepMade({ bytes, type: "pdf", fileName: `Records retention rules ${input.adoptedOn}.pdf` });
-    const kept: KeptFiles = { postedFile, originalFile: null, accessibility: checkPdfAccessibility(bytes) };
+    const kept: KeptFiles = { postedFile, postedLink: null, originalFile: null, accessibility: checkPdfAccessibility(bytes) };
     const fields: VersionFields = {
       title: RETENTION_RULES_TITLE,
       documentDate: input.adoptedOn,
@@ -1367,6 +1424,8 @@ async function versionFields(
   given: SectionVersionInput,
   /** A list of bids from the previous website: the date bidding closed sets its title and date (D-145). */
   biddingClosedOn?: string | null,
+  /** A meeting recording: posted as a link, or a file of any type (D-265). */
+  recording = isRecordingSection(section),
 ): Promise<VersionFields> {
   const input = biddingClosedOn
     ? { ...given, title: previousWebsiteBidListTitle(biddingClosedOn), documentDate: biddingClosedOn }
@@ -1384,7 +1443,14 @@ async function versionFields(
   } else if (expiresOn < input.documentDate) {
     throw new CommandRefused(command, "The policy can't expire before its document date.");
   }
-  if (!input.postedCopy.uploadId) throw new CommandRefused(command, "Choose the posted copy: a PDF.");
+  if (recording) {
+    if (!input.postedCopy?.uploadId === !optionalText(input.postedLink)) {
+      throw new CommandRefused(command, "Give the recording: a link to it, or its file, but not both.");
+    }
+  } else {
+    if (optionalText(input.postedLink)) throw new CommandRefused(command, "Only a meeting recording is posted as a link.");
+    if (!input.postedCopy?.uploadId) throw new CommandRefused(command, "Choose the posted copy: a PDF.");
+  }
   return { title, documentDate: input.documentDate, expiresOn, adoptionDirector, retentionRulesDraftId: null };
 }
 
@@ -1421,22 +1487,41 @@ async function retentionRulesDocument(tx: Tx) {
 }
 
 interface KeptFiles {
-  postedFile: StoredFile;
+  /** Null only for a meeting recording posted as a link. */
+  postedFile: StoredFile | null;
+  /** A meeting recording's link, in place of a posted file (D-265). */
+  postedLink: string | null;
   originalFile: StoredFile | null;
-  accessibility: PdfAccessibility;
+  /** The D-159 check: null unless the posted copy is a PDF. */
+  accessibility: PdfAccessibility | null;
 }
 
-/** Keeps the posted copy, checked for a text layer and tags (D-159), and the original if there is one. */
-async function keepVersionFiles(command: string, context: CommandContext, input: VersionInput): Promise<KeptFiles> {
-  let accessibility: PdfAccessibility = { hasTextLayer: false, tagged: false };
-  const postedFile = await keepFile(command, context, "The posted copy", input.postedCopy, {
-    types: ["pdf"],
-    inspect: (bytes) => (accessibility = checkPdfAccessibility(bytes)),
-  });
+/**
+ * Keeps the posted copy, checked for a text layer and tags (D-159), and the
+ * original if there is one. A meeting recording's posted copy is a link, or a
+ * file of any type, such as the video itself; only a PDF is checked (D-265).
+ */
+async function keepVersionFiles(
+  command: string,
+  context: CommandContext,
+  input: VersionInput,
+  recording = false,
+): Promise<KeptFiles> {
+  let accessibility: PdfAccessibility | null = null;
+  const inspect = (bytes: Uint8Array) => {
+    if (detectFileType(bytes) === "pdf") accessibility = checkPdfAccessibility(bytes);
+  };
+  const postedLink = recording ? optionalLink(command, "The recording's link", input.postedLink) : null;
+  const postedFile = postedLink
+    ? null
+    : await keepFile(command, context, recording ? "The recording" : "The posted copy", input.postedCopy!, {
+        types: recording ? ANY_FILE_TYPES : ["pdf"],
+        inspect,
+      });
   const originalFile = input.original?.uploadId
     ? await keepFile(command, context, "The original", input.original, { types: ANY_FILE_TYPES })
     : null;
-  return { postedFile, originalFile, accessibility };
+  return { postedFile, postedLink, originalFile, accessibility };
 }
 
 async function insertVersion(
@@ -1444,7 +1529,7 @@ async function insertVersion(
   documentId: string,
   version: number,
   fields: VersionFields,
-  { postedFile, originalFile, accessibility }: KeptFiles,
+  { postedFile, postedLink, originalFile, accessibility }: KeptFiles,
   unsortedFileId: string | null = null,
 ): Promise<string> {
   const id = randomUUID();
@@ -1460,10 +1545,11 @@ async function insertVersion(
       expiresOn: fields.expiresOn,
       adoptionDirector: fields.adoptionDirector,
       retentionRulesDraftId: fields.retentionRulesDraftId,
-      postedFileId: postedFile.id,
+      postedFileId: postedFile?.id ?? null,
+      postedLink,
       originalFileId: originalFile?.id ?? null,
-      postedHasTextLayer: accessibility.hasTextLayer,
-      postedIsTagged: accessibility.tagged,
+      postedHasTextLayer: accessibility?.hasTextLayer ?? null,
+      postedIsTagged: accessibility?.tagged ?? null,
       unsortedFileId,
       addedAt: now,
       addedById: actor.id,
@@ -1473,17 +1559,18 @@ async function insertVersion(
   return id;
 }
 
-function versionAudit(fields: VersionFields, { postedFile, originalFile, accessibility }: KeptFiles) {
+function versionAudit(fields: VersionFields, { postedFile, postedLink, originalFile, accessibility }: KeptFiles) {
   return {
     title: fields.title,
     documentDate: fields.documentDate,
     expiresOn: fields.expiresOn ?? undefined,
     adoptionDirector: fields.adoptionDirector ?? undefined,
     retentionRulesDraftId: fields.retentionRulesDraftId ?? undefined,
-    postedCopy: fileAudit(postedFile),
+    postedCopy: postedFile ? fileAudit(postedFile) : undefined,
+    postedLink: postedLink ?? undefined,
     original: originalFile ? fileAudit(originalFile) : undefined,
-    postedHasTextLayer: accessibility.hasTextLayer,
-    postedIsTagged: accessibility.tagged,
+    postedHasTextLayer: accessibility?.hasTextLayer,
+    postedIsTagged: accessibility?.tagged,
   };
 }
 

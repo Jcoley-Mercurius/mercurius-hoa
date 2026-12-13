@@ -365,7 +365,13 @@ function describeOwnerArea(document: WorkspaceDocument, timeZone: string): strin
       case "director_left":
         return `Left the Owner Area: no longer serving from ${formatCalendarDate(ownerArea.leftOn)}`;
       case "past_year":
-        return `Left the Owner Area after ${formatCalendarDate(ownerArea.lastDayShown)}: 12 months after bidding closed`;
+        return `Left the Owner Area after ${formatCalendarDate(ownerArea.lastDayShown)}: 12 months after ${
+          document.section === "recordings"
+            ? "the meeting"
+            : document.section === "other_bid_summaries"
+              ? "the bid was received"
+              : "bidding closed"
+        }`;
     }
   })();
   return waiting ? `${shown}. Version ${document.version} not published.` : shown;

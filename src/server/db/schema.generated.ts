@@ -226,6 +226,7 @@ export interface AssociationDocument {
   directorEntryId: string | null;
   fiscalYear: number | null;
   id: string;
+  noticeId: string | null;
   proposed: Generated<boolean>;
   section: AssociationDocumentSection;
 }
@@ -275,9 +276,10 @@ export interface AssociationDocumentVersion {
   expiresOn: string | null;
   id: string;
   originalFileId: string | null;
-  postedFileId: string;
-  postedHasTextLayer: boolean;
-  postedIsTagged: boolean;
+  postedFileId: string | null;
+  postedHasTextLayer: boolean | null;
+  postedIsTagged: boolean | null;
+  postedLink: string | null;
   retentionRulesDraftId: string | null;
   title: string;
   unsortedFileId: string | null;
@@ -834,11 +836,13 @@ export interface Notice {
   announcedBeforeAdjournment: Generated<boolean>;
   associationId: string;
   authorisingDirector: string | null;
+  conferencePhone: string | null;
   createdAt: Timestamp;
   emergencyReason: string | null;
   id: string;
   meetingDate: string;
   meetingKind: MeetingKind;
+  meetingLink: string | null;
   meetingType: MeetingType;
   otherInformation: string | null;
   place: string;
@@ -846,6 +850,7 @@ export interface Notice {
   relatedNoticeId: string | null;
   remoteJoining: string | null;
   startTime: string;
+  videoConference: Generated<boolean>;
 }
 
 export interface NoticeAffidavit {
@@ -889,11 +894,13 @@ export interface NoticeVersion {
   announcedBeforeAdjournment: Generated<boolean>;
   associationId: string;
   authorisingDirector: string;
+  conferencePhone: string | null;
   emergencyReason: string | null;
   id: string;
   late: boolean;
   meetingDate: string;
   meetingKind: MeetingKind;
+  meetingLink: string | null;
   meetingType: MeetingType;
   noticeId: string;
   otherInformation: string | null;
@@ -907,6 +914,7 @@ export interface NoticeVersion {
   startTime: string;
   timeZone: string;
   version: number;
+  videoConference: Generated<boolean>;
   websiteDeadline: Timestamp | null;
 }
 

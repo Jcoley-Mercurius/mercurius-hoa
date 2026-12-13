@@ -5,18 +5,23 @@ import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
 import { formatInstant } from "@/lib/format";
 import { meetingName, meetingWhen } from "@/lib/meetings";
 import type { Words } from "@/lib/words";
-import { publishConditions, publishNoticeAffidavit } from "@/server/association-documents/commands";
+import {
+  publishConditions,
+  publishMeetingRecording,
+  publishNoticeAffidavit,
+} from "@/server/association-documents/commands";
 import { withChapter } from "@/server/associations/governing-chapter";
 import { siteStatus } from "@/server/associations/site-status";
 import { associationWords } from "@/server/associations/words";
 import { localDate, localInstant } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
-import { isCalendarDate, isClockTime, optionalText, requiredText } from "@/server/commands/fields";
+import { isCalendarDate, isClockTime, optionalLink, optionalText, requiredText } from "@/server/commands/fields";
 import type { Tx } from "@/server/db/database";
 import type { AgendaItemKind, ClosedSessionSubject, Json, MeetingType } from "@/server/db/schema.generated";
 import { FileRefused, MAX_FILE_BYTES, type StoredFile } from "@/server/files/file-store";
 import { checkPdfAccessibility, type PdfAccessibility } from "@/server/files/pdf-accessibility";
 import { neverPublishedRefusal } from "@/server/owner-area/never-published";
+import { isShown } from "@/server/owner-area/visibility";
 import { ownerQuestionsWarningFor } from "./owner-questions";
 import { firstPostedOnPreviousWebsite, previousWebsitePostings } from "./previous-website";
 import {
@@ -85,8 +90,14 @@ export interface MeetingDetails {
   meetingDate: string;
   /** The start time, HH:MM on the 24-hour clock, in the Association's time zone. */
   startTime: string;
-  /** Free text: the room and address. */
+  /** Free text: the room and address. Held by video conference, the physical address where owners attend (D-265). */
   place: string;
+  /** Held by video conference (D-265): Publish then needs the meeting link and conference telephone number (D-272). */
+  videoConference?: boolean;
+  /** The video conference's web link; kept only while held by video conference. */
+  meetingLink?: string | null;
+  /** The conference telephone number; kept only while held by video conference. */
+  conferencePhone?: string | null;
   remoteJoining?: string | null;
   otherInformation?: string | null;
   /** Typed, not a director login (D-010). Publish requires it. */
@@ -192,6 +203,12 @@ async function meetingDetails(
   }
   const adjournedFromNoticeId = meetingKind === "adjourned" ? optionalText(details.adjournedFromNoticeId) : null;
   if (adjournedFromNoticeId) await checkAdjournedFrom(command, tx, notice.id, adjournedFromNoticeId, words);
+  // Not held by video conference, a Notice keeps no link or telephone number (D-265).
+  const videoConference = details.videoConference ?? false;
+  const conferencePhone = videoConference ? optionalText(details.conferencePhone) : null;
+  if (conferencePhone && conferencePhone.length > MAX_PHONE_LENGTH) {
+    throw new CommandRefused(command, `The conference telephone number is too long: at most ${MAX_PHONE_LENGTH} characters.`);
+  }
   return {
     meetingKind: meetingKind!,
     emergencyReason,
@@ -200,7 +217,10 @@ async function meetingDetails(
     announcedBeforeAdjournment: meetingKind === "adjourned" && (details.announcedBeforeAdjournment ?? false),
     meetingDate,
     startTime,
-    place: requiredText(command, "The place", details.place),
+    place: requiredText(command, videoConference ? "The physical address" : "The place", details.place),
+    videoConference,
+    meetingLink: videoConference ? optionalLink(command, "The meeting link", details.meetingLink) : null,
+    conferencePhone,
     remoteJoining: optionalText(details.remoteJoining),
     otherInformation: optionalText(details.otherInformation),
     authorisingDirector: optionalText(details.authorisingDirector),
@@ -208,6 +228,9 @@ async function meetingDetails(
 }
 
 const MEMBERS_MEETING_KINDS: readonly MembersMeetingKind[] = ["annual", "special", "adjourned"];
+
+/** The longest conference telephone number kept, as the database checks it. */
+const MAX_PHONE_LENGTH = 100;
 
 /** An adjourned meeting continues another Members' Meeting of the same Association (D-077). */
 async function checkAdjournedFrom(command: string, tx: Tx, noticeId: string, adjournedFromNoticeId: string, words: Words) {
@@ -1076,6 +1099,107 @@ export const uploadNoticeAffidavit = defineCommand<
 });
 
 // ---------------------------------------------------------------------------
+// The recording of a meeting held by video conference (D-265, L-40)
+// ---------------------------------------------------------------------------
+
+/**
+ * Publishes the recording of a meeting held by video conference, as an
+ * Association document tied to its Notice: a link to it, or its file, of any
+ * type. It needs what any Owner Area Publish needs, the chapter's redaction
+ * checklist and the authorising director.
+ *
+ * - A condominium's goes under Meeting recordings, dated the day of the meeting,
+ *   and stays in the Owner Area 12 months from then (§ 718.111(12)(g)2.f, L-40).
+ *   Reminder N8 asks for it within 30 days of the meeting.
+ * - A Chapter 720 Association's is optional, a product choice, and goes under
+ *   Other documents with no Reminder (D-265).
+ *
+ * The Notice's latest version must be held by video conference, not withdrawn,
+ * and its meeting must have started. A Notice has one recording: a new version
+ * of it goes through Replace on its document page.
+ */
+export const publishNoticeRecording = defineCommand<
+  {
+    associationId: string;
+    noticeId: string;
+    /** A link to the recording, such as on a video platform; or give its file. */
+    link?: string | null;
+    /** The recording's file: any type, at most 50 MB (D-123); or give its link. */
+    uploadId?: string | null;
+    fileName?: string | null;
+    authorisingDirector: string;
+    /** The chapter's redaction checklist items the Manager ticked, in the words shown. */
+    redactionConfirmed: readonly string[];
+  },
+  { documentId: string; documentVersionId: string }
+>({
+  name: "notice.publish_recording",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute(context, input) {
+    const { tx, now, associationId } = context;
+    const notice = isId(input.noticeId)
+      ? await tx.selectFrom("notice").select("id").where("id", "=", input.noticeId).executeTakeFirst()
+      : undefined;
+    if (!notice) throw new CommandRefused(this.name, "There is no such Notice.");
+    const published = (await publishedVersions(tx, associationId, notice.id)).get(notice.id)?.at(-1);
+    if (!published?.content.videoConference) {
+      throw new CommandRefused(this.name, "Only a published Notice of a meeting held by video conference has a recording.");
+    }
+    if ((await withdrawals(tx, associationId, notice.id)).has(notice.id)) {
+      throw new CommandRefused(this.name, "This Notice was withdrawn, so its meeting has no recording.");
+    }
+    const { content } = published;
+    const { timeZone } = await tx
+      .selectFrom("association")
+      .select("timeZone")
+      .where("id", "=", associationId)
+      .executeTakeFirstOrThrow();
+    if (localInstant(content.meetingDate, content.startTime, timeZone) > now) {
+      throw new CommandRefused(this.name, "The meeting hasn't started yet, so there is no recording to publish.");
+    }
+    const existing = await tx
+      .selectFrom("associationDocument")
+      .select("id")
+      .where("noticeId", "=", notice.id)
+      .executeTakeFirst();
+    if (existing) {
+      throw new CommandRefused(
+        this.name,
+        "This meeting's recording is already filed. To post another version, open it and use Replace.",
+      );
+    }
+    const words = await associationWords(tx, associationId);
+    const condominium = words.chapter === "718";
+    // § 718.111(12)(g)2.f covers the preceding 12 months only (L-40).
+    if (condominium && !isShown({ kind: "bid_list", closedOn: content.meetingDate }, localDate(now, timeZone))) {
+      throw new CommandRefused(
+        this.name,
+        "The meeting was more than 12 months ago, so its recording is no longer posted (§ 718.111(12)(g)2.f).",
+      );
+    }
+    const link = optionalText(input.link);
+    const uploadId = optionalText(input.uploadId);
+    if (!link === !uploadId) throw new CommandRefused(this.name, "Give the recording: a link to it, or its file, but not both.");
+
+    const conditions = await publishConditions(this.name, tx, associationId, {
+      authorisingDirector: input.authorisingDirector,
+      redactionConfirmed: input.redactionConfirmed,
+    });
+    const recording = {
+      noticeId: notice.id,
+      section: condominium ? ("recordings" as const) : ("other_documents" as const),
+      title: `Recording: ${meetingName(content, words)}, ${meetingWhen(content)}`,
+      meetingDate: content.meetingDate,
+      postedCopy: uploadId ? { uploadId, fileName: optionalText(input.fileName) } : null,
+      postedLink: link,
+    };
+    const { documentId, documentVersionId, audit } = await publishMeetingRecording(this.name, context, recording, conditions);
+    return { output: { documentId, documentVersionId }, audit: { noticeId: notice.id, published: audit } };
+  },
+});
+
+// ---------------------------------------------------------------------------
 // Noticed earlier on the previous website (D-144)
 // ---------------------------------------------------------------------------
 
@@ -1239,6 +1363,15 @@ export const publishNotice = defineCommand<
     if (notice.meetingKind === "adjourned" && !notice.adjournedFromNoticeId) {
       throw new CommandRefused(this.name, "Choose the Notice of the meeting that was adjourned before publishing.");
     }
+    // The one hard stop in the condominium work, for both chapters (D-272): the
+    // three are part of what "held by video conference" means.
+    const missing = videoConferenceMissing(notice);
+    if (missing.length > 0) {
+      throw new CommandRefused(
+        this.name,
+        `This meeting is held by video conference, so its Notice must give the meeting link, a conference telephone number and the physical address. Add the ${listOf(missing)} before publishing.`,
+      );
+    }
     if (notice.agenda.length === 0) {
       throw new CommandRefused(this.name, "Add at least one Agenda Item before publishing.");
     }
@@ -1306,6 +1439,9 @@ export const publishNotice = defineCommand<
         startTime: notice.startTime,
         timeZone: association.timeZone,
         place: notice.place,
+        videoConference: notice.videoConference,
+        meetingLink: notice.meetingLink,
+        conferencePhone: notice.conferencePhone,
         remoteJoining: notice.remoteJoining,
         otherInformation: notice.otherInformation,
         relatedNoticeId: notice.relatedNoticeId,
@@ -1347,6 +1483,30 @@ export const publishNotice = defineCommand<
   },
 });
 
+/**
+ * What a Notice held by video conference still lacks of the meeting link, the
+ * conference telephone number and the physical address (D-272); nothing for one
+ * that isn't. The place is always given, so in practice it is the first two.
+ */
+export function videoConferenceMissing(notice: {
+  videoConference: boolean;
+  meetingLink: string | null;
+  conferencePhone: string | null;
+  place: string;
+}): string[] {
+  if (!notice.videoConference) return [];
+  return [
+    ...(notice.meetingLink ? [] : ["meeting link"]),
+    ...(notice.conferencePhone ? [] : ["conference telephone number"]),
+    ...(notice.place.trim() ? [] : ["physical address"]),
+  ];
+}
+
+/** "meeting link and conference telephone number" */
+function listOf(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
 /** Puts a published Notice's working copy back to its latest version, dropping unpublished changes. */
 export const discardNoticeChanges = defineCommand<{ associationId: string; noticeId: string }, void>({
   name: "notice.discard_changes",
@@ -1375,6 +1535,9 @@ export const discardNoticeChanges = defineCommand<{ associationId: string; notic
         meetingDate: content.meetingDate,
         startTime: content.startTime,
         place: content.place,
+        videoConference: content.videoConference,
+        meetingLink: content.meetingLink,
+        conferencePhone: content.conferencePhone,
         remoteJoining: content.remoteJoining,
         otherInformation: content.otherInformation,
         relatedNoticeId: content.relatedNoticeId,

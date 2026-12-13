@@ -49,9 +49,22 @@ function NoticeBody({ associationName, words, timeZone, content, version, firstP
       <p className="kicker">{associationName}</p>
       <h1>Notice of {meetingName(content, words)}</h1>
       <p className="meeting">{meetingWhen(content)}</p>
+      {content.videoConference && <p>This meeting will be held by video conference.</p>}
       <dl className="facts">
-        <dt>Place</dt>
+        <dt>{content.videoConference ? "Attend in person at" : "Place"}</dt>
         <dd>{content.place}</dd>
+        {content.videoConference && content.meetingLink && (
+          <>
+            <dt>Join by video</dt>
+            <dd>{content.meetingLink}</dd>
+          </>
+        )}
+        {content.videoConference && content.conferencePhone && (
+          <>
+            <dt>Join by telephone</dt>
+            <dd>{content.conferencePhone}</dd>
+          </>
+        )}
         {content.remoteJoining && (
           <>
             <dt>Joining remotely</dt>

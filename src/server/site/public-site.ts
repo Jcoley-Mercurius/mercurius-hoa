@@ -133,6 +133,10 @@ export interface PublicNoticeVersion {
   meetingDate: string;
   startTime: string;
   place: string;
+  /** Held by video conference (D-265): the place is then the physical address, and the link and number are given. */
+  videoConference: boolean;
+  meetingLink: string | null;
+  conferencePhone: string | null;
   remoteJoining: string | null;
   otherInformation: string | null;
   /** A special Members' Meeting's purposes (§ 720.306(4)). */
@@ -206,6 +210,9 @@ function publicVersion({ version, publishedAt, content }: VersionRow, withDocume
     meetingDate: content.meetingDate,
     startTime: content.startTime,
     place: content.place,
+    videoConference: content.videoConference,
+    meetingLink: content.meetingLink,
+    conferencePhone: content.conferencePhone,
     remoteJoining: content.remoteJoining,
     otherInformation: content.otherInformation,
     purposes: content.purposes,

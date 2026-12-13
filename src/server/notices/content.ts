@@ -64,6 +64,14 @@ export interface NoticeContent {
   meetingDate: string;
   startTime: string;
   place: string;
+  /**
+   * Held by video conference (D-265): the place is then the physical address
+   * where owners attend in person, and a published version carries the meeting
+   * link and conference telephone number too (D-272).
+   */
+  videoConference: boolean;
+  meetingLink: string | null;
+  conferencePhone: string | null;
   remoteJoining: string | null;
   otherInformation: string | null;
   relatedNoticeId: string | null;
@@ -85,6 +93,9 @@ export type NoticePart =
   | "meetingDate"
   | "startTime"
   | "place"
+  | "videoConference"
+  | "meetingLink"
+  | "conferencePhone"
   | "remoteJoining"
   | "otherInformation"
   | "agenda"
@@ -98,6 +109,9 @@ const FIELDS = [
   ["meetingDate", "meetingDate"],
   ["startTime", "startTime"],
   ["place", "place"],
+  ["videoConference", "videoConference"],
+  ["meetingLink", "meetingLink"],
+  ["conferencePhone", "conferencePhone"],
   ["remoteJoining", "remoteJoining"],
   ["otherInformation", "otherInformation"],
 ] as const satisfies readonly (readonly [NoticePart, keyof NoticeContent])[];
@@ -130,6 +144,9 @@ export async function workingContent(
       "meetingDate",
       "startTime",
       "place",
+      "videoConference",
+      "meetingLink",
+      "conferencePhone",
       "remoteJoining",
       "otherInformation",
       "authorisingDirector",
@@ -199,6 +216,9 @@ export async function publishedVersions(
       "meetingDate",
       "startTime",
       "place",
+      "videoConference",
+      "meetingLink",
+      "conferencePhone",
       "remoteJoining",
       "otherInformation",
       "relatedNoticeId",
@@ -232,6 +252,9 @@ export async function publishedVersions(
       meetingDate,
       startTime,
       place,
+      videoConference,
+      meetingLink,
+      conferencePhone,
       remoteJoining,
       otherInformation,
       relatedNoticeId,
@@ -256,6 +279,9 @@ export async function publishedVersions(
         meetingDate,
         startTime: clockTime(startTime),
         place,
+        videoConference,
+        meetingLink,
+        conferencePhone,
         remoteJoining,
         otherInformation,
         relatedNoticeId,

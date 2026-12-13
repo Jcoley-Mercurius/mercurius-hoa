@@ -101,9 +101,26 @@ function VersionBody({
   const headingClass = level === 4 ? "mt-5 text-lg font-semibold" : "mt-4 font-semibold";
   return (
     <>
+      {version.videoConference && <p className="mt-3 font-semibold">This meeting will be held by video conference.</p>}
       <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-        <dt className="font-semibold">Place</dt>
+        <dt className="font-semibold">{version.videoConference ? "Attend in person at" : "Place"}</dt>
         <dd className="whitespace-pre-line">{version.place}</dd>
+        {version.videoConference && version.meetingLink && (
+          <>
+            <dt className="font-semibold">Join by video</dt>
+            <dd className="break-all">
+              <a href={version.meetingLink} className="underline" rel="noopener noreferrer">
+                {version.meetingLink}
+              </a>
+            </dd>
+          </>
+        )}
+        {version.videoConference && version.conferencePhone && (
+          <>
+            <dt className="font-semibold">Join by telephone</dt>
+            <dd>{version.conferencePhone}</dd>
+          </>
+        )}
         {version.remoteJoining && (
           <>
             <dt className="font-semibold">Joining remotely</dt>

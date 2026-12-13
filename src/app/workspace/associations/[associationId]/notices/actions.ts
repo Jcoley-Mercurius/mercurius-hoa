@@ -24,6 +24,7 @@ import {
   setAgendaDocumentPlacement,
   setRelatedNotice,
   uploadNoticeAffidavit,
+  publishNoticeRecording,
   recordPreviousWebsitePosting,
   withdrawNotice,
   type AgendaItemDetails,
@@ -127,6 +128,9 @@ export async function saveMeetingAction(
           meetingDate: text(form, "meetingDate"),
           startTime: text(form, "startTime"),
           place: text(form, "place"),
+          videoConference: form.get("videoConference") === "on",
+          meetingLink: text(form, "meetingLink"),
+          conferencePhone: text(form, "conferencePhone"),
           remoteJoining: text(form, "remoteJoining"),
           otherInformation: text(form, "otherInformation"),
           authorisingDirector: text(form, "authorisingDirector"),
@@ -373,6 +377,40 @@ export async function uploadNoticeAffidavitAction(
   refresh();
   const kept = version > 1 ? `Affidavit version ${version} kept. Every earlier version is kept too.` : "Affidavit kept.";
   return { problem: null, saved: documentId ? `${kept} Published to the Owner Area under Affidavits.` : kept };
+}
+
+/** A one-time address for the browser to upload a meeting's recording to, before a command keeps it. */
+export async function beginRecordingUploadAction(associationId: string): Promise<{ uploadId: string; url: string }> {
+  await requireManagerOf(associationId);
+  return getFileStore().beginUpload(associationId);
+}
+
+/** Publishes the recording of a meeting held by video conference, as a link or its file (D-265). */
+export async function publishNoticeRecordingAction(
+  associationId: string,
+  noticeId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const ticked = form.getAll("redactionConfirmed").map(String);
+  const refused = await attempt(
+    () =>
+      peopleServices().run(publishNoticeRecording, actor, {
+        associationId,
+        noticeId,
+        link: text(form, "recordingLink"),
+        uploadId: text(form, "recordingUploadId"),
+        fileName: text(form, "recordingUploadIdName"),
+        authorisingDirector: text(form, "authorisingDirector"),
+        redactionConfirmed: ticked,
+      }),
+    // Every ticked item, one per line, to tick again after a problem.
+    { ...typedValues(form), redactionConfirmed: ticked.join("\n") },
+  );
+  if (refused) return refused;
+  refresh();
+  return { problem: null, saved: "Recording published to the Owner Area." };
 }
 
 /** A one-time address for the browser to upload evidence of posting on the previous website to. */
