@@ -1,4 +1,5 @@
 import { formatInstant } from "@/lib/format";
+import { describeChapterChange } from "@/lib/mercurius-activity";
 import { formatDollars } from "@/lib/money";
 import type { AuditEntry } from "@/server/associations/queries";
 import type { Words } from "@/lib/words";
@@ -12,6 +13,8 @@ function describe(entry: AuditEntry, words: Words): string {
   switch (entry.command) {
     case "association.create":
       return "Set up the Association";
+    case "association.change_chapter":
+      return describeChapterChange(detail);
     case "association.edit_record": {
       const fields = Object.keys((detail.changes ?? {}) as Detail).map((field) => recordFieldLabel(field, words));
       return `Changed: ${[...new Set(fields)].join("; ")}`;

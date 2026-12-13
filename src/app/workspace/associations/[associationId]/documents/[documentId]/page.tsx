@@ -2,7 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { certificateKindLabel, hasExpiry, sectionInfo, takesAmendments } from "@/lib/association-documents";
+import {
+  certificateKindLabel,
+  hasExpiry,
+  refileSectionsFor,
+  sectionInfo,
+  takesAmendments,
+} from "@/lib/association-documents";
 import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
 import {
   getAssociationDocumentDetail,
@@ -25,6 +31,7 @@ import {
   AddAmendmentForm,
   DutyNotDoneForm,
   PublishDocumentForm,
+  RefileDocumentForm,
   RemoveFromOwnerAreaForm,
   ReplaceDocumentForm,
   TickDutyForm,
@@ -32,7 +39,7 @@ import {
 
 type Props = {
   params: Promise<{ associationId: string; documentId: string }>;
-  searchParams: Promise<{ added?: string; replaced?: string; sorted?: string }>;
+  searchParams: Promise<{ added?: string; replaced?: string; sorted?: string; refiled?: string }>;
 };
 
 export const metadata: Metadata = { title: "Association document" };
@@ -52,7 +59,7 @@ export const metadata: Metadata = { title: "Association document" };
  */
 export default async function AssociationDocumentPage({ params, searchParams }: Props) {
   const { associationId, documentId } = await params;
-  const { added, replaced, sorted } = await searchParams;
+  const { added, replaced, sorted, refiled } = await searchParams;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
   const now = clock.now();
@@ -67,6 +74,8 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
   const today = localDate(now, timeZone);
   const chapter = record?.governingChapter ?? "720";
   const section = sectionInfo(document.section, chapter);
+  // Filed under the other chapter's catalog, before staff corrected the chapter (D-260).
+  const refileSections = refileSectionsFor(document, chapter);
   const documentLink = (id: string) => `/associations/${associationId}/documents/${id}`;
   const fileLink = (file: WorkspaceDocumentFile) => `/associations/${associationId}/files/${file.id}`;
   const { ownerArea } = document;
@@ -94,6 +103,31 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
         <p role="status" className="mt-4 font-semibold text-success">
           Sorted from Unsorted. It isn&apos;t in the Owner Area until you publish it below.
         </p>
+      )}
+      {refiled && (
+        <p role="status" className="mt-4 font-semibold text-success">
+          Re-filed under {section.heading}. Its versions and publish records are unchanged.
+        </p>
+      )}
+      {refileSections.length > 0 && (
+        <section aria-labelledby="refile-heading" className="mt-8 rounded-md border-2 border-problem p-4">
+          <h2 id="refile-heading" className="text-xl font-semibold">
+            Re-file this document
+          </h2>
+          <p className="mt-2 mb-4 max-w-prose">
+            It is filed under {section.heading}, which the{" "}
+            {chapter === "718" ? "condominium" : "Chapter 720"} document catalog doesn&apos;t have: Mercurius Staff
+            corrected the Association&apos;s governing chapter after it was filed.{" "}
+            {ownerArea.kind === "shown"
+              ? "Owners still see it under that heading, after the catalog's sections, until you choose the section it belongs in now."
+              : "Choose the section it belongs in now."}
+          </p>
+          <RefileDocumentForm
+            associationId={associationId}
+            documentId={document.id}
+            sections={refileSections.map((info) => ({ value: info.section, label: info.heading }))}
+          />
+        </section>
       )}
       {replaced && latestUnpublished && (
         <p role="status" className="mt-4 font-semibold text-success">

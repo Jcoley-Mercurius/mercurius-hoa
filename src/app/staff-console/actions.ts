@@ -30,6 +30,8 @@ import {
 import { getDatabase } from "@/server/db/database";
 import { checkNewDemo, resetDemoFromConsole, setUpDemoFromConsole, type NewDemo } from "@/server/demo/reset";
 import {
+  changeGoverningChapter,
+  checkChapterCorrection,
   checkNewAssociation,
   createAssociationWithManager,
   resendManagerInvitationFromConsole,
@@ -315,7 +317,8 @@ export type AddressDone =
   | "left"
   | "left-domain-on-hosting"
   | "reset"
-  | "invitation-resent";
+  | "invitation-resent"
+  | "chapter-changed";
 
 /**
  * What the page adds about the own domain's other form, keyed by the
@@ -353,6 +356,18 @@ export async function changeSubdomainAction(associationId: string, _previous: Fo
   return addressAction(associationId, { subdomain }, async (staff) => {
     await changeSubdomain(staffServices(), staff, associationId, subdomain);
     return "subdomain";
+  });
+}
+
+export async function changeChapterAction(associationId: string, _previous: FormState, form: FormData): Promise<FormState> {
+  const input = { governingChapter: text(form, "governingChapter"), reason: text(form, "reason") };
+  const fieldProblems = checkChapterCorrection(input);
+  if (Object.keys(fieldProblems).length > 0) {
+    return { problem: "Check the details below.", fieldProblems: fieldProblems as Record<string, string>, values: input };
+  }
+  return addressAction(associationId, input, async (staff) => {
+    await changeGoverningChapter(staffServices(), staff, associationId, input);
+    return "chapter-changed";
   });
 }
 

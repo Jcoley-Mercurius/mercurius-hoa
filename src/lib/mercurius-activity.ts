@@ -1,3 +1,4 @@
+import { governingChapterName, isGoverningChapter } from "@/server/associations/governing-chapter";
 import type { AuditEntry } from "@/server/associations/queries";
 
 /**
@@ -28,6 +29,18 @@ function released(detail: Detail): string {
   return `, ${String(detail.releasedDomain)} and ${String(detail.releasedOtherForm)} are released`;
 }
 
+/** A correction of the governing chapter (D-258), with its reason. */
+export function describeChapterChange(detail: Detail): string {
+  const name = (chapter: unknown) => (isGoverningChapter(chapter) ? governingChapterName(chapter) : `Chapter ${String(chapter)}`);
+  const reason = String(detail.reason);
+  return [
+    `Corrected the governing chapter from ${name(detail.from)} to ${name(detail.to)}: ${/[.!?]$/.test(reason) ? reason : `${reason}.`}`,
+    detail.timeshareCleared ? "“Contains timeshare units” is cleared, as it applies only to a condominium." : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** What a Mercurius Staff action did, in a few words, as the Workspace's Mercurius activity lists it (D-114). */
 export function describeMercuriusActivity(entry: Pick<AuditEntry, "command" | "detail">): string {
   const detail = (entry.detail ?? {}) as Detail;
@@ -42,6 +55,8 @@ export function describeMercuriusActivity(entry: Pick<AuditEntry, "command" | "d
       return `Added ${String(detail.name)} as the demonstration's fictional Manager`;
     case "association.change_subdomain":
       return `Changed the Association's Mercurius subdomain from ${String(detail.from)} to ${String(detail.to)}; the old address redirects`;
+    case "association.change_chapter":
+      return describeChapterChange(detail);
     case "domain.connect": {
       const connected = detail.configured
         ? `Connected the Association's own domain, ${String(detail.domain)}`

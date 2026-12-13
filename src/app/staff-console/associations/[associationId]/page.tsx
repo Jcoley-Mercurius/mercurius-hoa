@@ -20,6 +20,7 @@ import type { AddressDone, OtherFormNote } from "../../actions";
 import { INVITATION_STATUS_NAMES, setupStatusName, STAFF_TIME_ZONE } from "../../describe";
 import {
   ChangeFirmForm,
+  ChangeChapterForm,
   ChangeSubdomainForm,
   CheckDomainForm,
   ConnectDomainForm,
@@ -62,6 +63,8 @@ const DONE: Record<AddressDone, string> = {
     "The demo is reset. This is the fresh copy, at the same address and with the same Managers; the old copy is archived.",
   "invitation-resent":
     "A new link has been sent, and the old one no longer works. It is logged as Mercurius activity.",
+  "chapter-changed":
+    "The governing chapter is corrected, and logged as Mercurius activity. Every published document stays published; the Managers are asked to re-file any document in a section the new chapter doesn't have.",
   "left-domain-on-hosting":
     "Recorded. The Public Site and Owner Area are offline and its records are read-only. Vercel couldn't remove its own domain just now: it serves nothing, but remove it from the Vercel project by hand, with its www. or bare form if that was added.",
 };
@@ -199,6 +202,20 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
           <dt className="font-semibold">Set up</dt>
           <dd>{formatInstant(association.createdAt, STAFF_TIME_ZONE)}</dd>
         </dl>
+
+        {!readOnly && (
+          <>
+            <h3 className="mt-8 mb-3 text-xl font-semibold">Correct the governing chapter</h3>
+            <p className="mb-4 max-w-prose">
+              Only when the chapter was set wrongly, such as a condominium set up as Chapter 720. Nothing is unpublished
+              or deleted. Every deadline, Reminder, retention date, the website-voluntary note, the competitive-bid figure
+              and the wording follow the new chapter at once, and the Managers are asked to re-file any document in a
+              section the new chapter&apos;s catalog doesn&apos;t have. Correcting a condominium to Chapter 720 clears
+              &ldquo;Contains timeshare units&rdquo;.
+            </p>
+            <ChangeChapterForm associationId={association.id} current={association.governingChapter} />
+          </>
+        )}
       </section>
 
       <section aria-labelledby="managers-heading" className="mt-12 border-t border-border pt-8">

@@ -429,6 +429,81 @@ export async function createAssociationWithManager(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Correct the governing chapter
+// ---------------------------------------------------------------------------
+
+export const CHANGE_CHAPTER = "association.change_chapter";
+
+/** The longest reason staff give for correcting the chapter. */
+export const MAX_CHAPTER_REASON_LENGTH = 500;
+
+export interface ChapterCorrection {
+  /** The chapter that really governs the Association: "720" or "718". */
+  governingChapter: string;
+  /** Why it is corrected, as the Mercurius activity entry records it. */
+  reason: string;
+}
+
+/** What is wrong with a chapter correction, field by field; empty when nothing is. */
+export function checkChapterCorrection(input: ChapterCorrection): Partial<Record<keyof ChapterCorrection, string>> {
+  const problems: Partial<Record<keyof ChapterCorrection, string>> = {};
+  if (!isGoverningChapter(input.governingChapter)) {
+    problems.governingChapter = "Choose the chapter that governs the Association.";
+  }
+  const reason = input.reason.trim();
+  if (!reason) problems.reason = "Say why the chapter is being corrected.";
+  else if (reason.length > MAX_CHAPTER_REASON_LENGTH) {
+    problems.reason = `Keep the reason to ${MAX_CHAPTER_REASON_LENGTH} characters.`;
+  }
+  return problems;
+}
+
+/**
+ * Corrects the chapter governing an Association, before or after launch, with a
+ * reason, logged as Mercurius activity (D-258). Nothing is unpublished or
+ * deleted (D-089, D-260): documents filed in a section the new catalog doesn't
+ * have stay where they are until a Manager re-files them, and everything else
+ * that follows the chapter reads it afresh. Correcting a condominium to Chapter
+ * 720 clears "Contains timeshare units".
+ */
+export async function changeGoverningChapter(
+  services: StaffServices,
+  staff: SignedInStaff,
+  associationId: string,
+  input: ChapterCorrection,
+): Promise<{ from: GoverningChapter; to: GoverningChapter }> {
+  const problems = Object.values(checkChapterCorrection(input));
+  if (problems.length > 0) throw new CommandRefused(CHANGE_CHAPTER, problems.join(" "));
+  const to = input.governingChapter as GoverningChapter;
+
+  try {
+    return await services.database.transaction(async (tx) => {
+      const row = await tx
+        .selectFrom("staffConsole.associationSetup")
+        .select(["governingChapter", "leftAt", "archivedAt"])
+        .where("id", "=", associationId)
+        .executeTakeFirst();
+      if (!row) throw new CommandRefused(CHANGE_CHAPTER, "There is no such Association.");
+      if (row.archivedAt) throw new CommandRefused(CHANGE_CHAPTER, ARCHIVED_DEMO);
+      if (row.leftAt) throw new CommandRefused(CHANGE_CHAPTER, READ_ONLY);
+      const from = row.governingChapter as GoverningChapter;
+      if (from === to) throw new CommandRefused(CHANGE_CHAPTER, `Chapter ${to} already governs the Association.`);
+      await sql`
+        select staff_console.change_governing_chapter(
+          ${staff.id}::uuid, ${services.clock.now()}, ${associationId}::uuid, ${to}, ${input.reason.trim()}
+        )
+      `.execute(tx);
+      return { from, to };
+    });
+  } catch (error) {
+    if (isPostgresError(error, "23514")) {
+      throw new CommandRefused(CHANGE_CHAPTER, "Someone else has just changed this Association. Reload the page and try again.");
+    }
+    throw error;
+  }
+}
+
 /** Whether any Association holds a subdomain now or held it before (D-065). */
 export async function subdomainHeld(tx: Tx, subdomain: string): Promise<boolean> {
   const current = await tx

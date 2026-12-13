@@ -409,12 +409,21 @@ export interface StandingNone {
 /**
  * Each section's standing "None as of" confirmation: its latest, if made after
  * anything was last Published there. A later Publish ends it, and so does a
- * later Publish of a Contract's document flagged for j or k (D-096).
+ * later Publish of a Contract's document flagged for j or k (D-096). Only an
+ * answer the governing chapter gives counts (D-266): one given under the other
+ * chapter, before staff corrected it, doesn't (D-260).
  */
 export async function standingNoneConfirmations(tx: Tx): Promise<Map<UploadSection, StandingNone>> {
   const confirmations = await tx
     .selectFrom("associationDocumentNone")
+    .innerJoin("association", "association.id", "associationDocumentNone.associationId")
     .select(["section", "noneAsOf", "answer", "reason", "confirmedAt"])
+    .where((eb) =>
+      eb.or([
+        eb.and([eb("association.governingChapter", "=", "720"), eb("answer", "=", "none_as_of")]),
+        eb.and([eb("association.governingChapter", "=", "718"), eb("answer", "<>", "none_as_of")]),
+      ]),
+    )
     .orderBy("confirmedAt", "desc")
     .execute();
   const lastPublished = await tx

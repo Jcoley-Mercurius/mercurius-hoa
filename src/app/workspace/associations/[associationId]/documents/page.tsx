@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { certificateKindLabel, describeNone, isDirectorCertifications } from "@/lib/association-documents";
+import { certificateKindLabel, describeNone, inCatalog, isDirectorCertifications } from "@/lib/association-documents";
 import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
 import { MAX_UNSORTED_FILES } from "@/server/association-documents/commands";
 import {
@@ -66,6 +66,10 @@ export default async function AssociationDocumentsPage({ params }: Props) {
   const startMonth = record?.fiscalYearStartMonth ?? 1;
   const today = localDate(now, timeZone);
   const currentFiscalYear = fiscalYearOf(now, startMonth, timeZone);
+  // Filed under the other chapter's catalog, before staff corrected the chapter (D-260).
+  const toRefile = sections
+    .filter(({ info }) => !inCatalog(info.section, chapter))
+    .flatMap(({ info, documents }) => documents.map((document) => ({ document, heading: info.heading })));
   const fiscalYears = Array.from({ length: 10 }, (_, index) => currentFiscalYear + 1 - index).map((year) => ({
     value: String(year),
     label: `${year} (${fiscalYearMonths(year, startMonth)})`,
@@ -85,6 +89,30 @@ export default async function AssociationDocumentsPage({ params }: Props) {
         timeZone={timeZone}
         named
       />
+
+      {toRefile.length > 0 && (
+        <section aria-labelledby="refile-list-heading" className="mt-8 rounded-md border-2 border-problem p-4">
+          <h2 id="refile-list-heading" className="text-xl font-semibold">
+            Documents to re-file
+          </h2>
+          <p className="mt-2 mb-4 max-w-prose">
+            Mercurius Staff corrected the Association&apos;s governing chapter, and{" "}
+            {toRefile.length === 1 ? "this document is" : `these ${toRefile.length} documents are`} filed in a section the{" "}
+            {chapter === "718" ? "condominium" : "Chapter 720"} document catalog doesn&apos;t have. Nothing was unpublished:
+            owners see each published one under its old heading until you re-file it from its page.
+          </p>
+          <ul className="list-disc space-y-1 pl-6">
+            {toRefile.map(({ document, heading }) => (
+              <li key={document.id}>
+                <Link href={`/associations/${associationId}/documents/${document.id}`} prefetch={false}>
+                  {document.title}
+                </Link>
+                , filed under {heading}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section aria-labelledby="checklist-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="checklist-heading" className="mb-2 text-2xl font-semibold">

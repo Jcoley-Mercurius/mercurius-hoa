@@ -14,8 +14,9 @@ import {
   SavedStatus,
   SelectField,
   SubmitButton,
+  TextAreaField,
 } from "@/components/form";
-import { GOVERNING_CHAPTERS, governingChapterName } from "@/server/associations/governing-chapter";
+import { GOVERNING_CHAPTERS, governingChapterName, type GoverningChapter } from "@/server/associations/governing-chapter";
 import { MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
 import type { Enrolment } from "@/server/people/sign-in";
 import {
@@ -23,6 +24,7 @@ import {
   beginEnrolmentAction,
   beginInstructionUploadAction,
   changeFirmAction,
+  changeChapterAction,
   changeSubdomainAction,
   checkDomainAction,
   completeEnrolmentAction,
@@ -361,6 +363,31 @@ export function ChangeSubdomainForm({ associationId, hoaDomain }: { associationI
         problem={state.fieldProblems?.subdomain}
       />
       <SubmitButton>Change the subdomain</SubmitButton>
+    </form>
+  );
+}
+
+/**
+ * Corrects the governing chapter to the other one, with a reason (D-258, D-260).
+ * There are two chapters, so the correction is always to the one not set now.
+ */
+export function ChangeChapterForm({ associationId, current }: { associationId: string; current: GoverningChapter }) {
+  const [state, action] = useActionState(changeChapterAction.bind(null, associationId), EMPTY);
+  const to: GoverningChapter = current === "718" ? "720" : "718";
+  return (
+    <form action={action} noValidate>
+      <FormProblem message={state.problem} />
+      <input type="hidden" name="governingChapter" value={to} />
+      <TextAreaField
+        label="Reason"
+        hint="Why the chapter is wrong, such as what the declaration shows. It is logged as Mercurius activity, which the Managers see."
+        name="reason"
+        maxLength={500}
+        defaultValue={state.values?.reason}
+        required
+        problem={state.fieldProblems?.reason ?? state.fieldProblems?.governingChapter}
+      />
+      <SubmitButton>Correct it to {governingChapterName(to)}</SubmitButton>
     </form>
   );
 }

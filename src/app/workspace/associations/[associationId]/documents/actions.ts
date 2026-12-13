@@ -17,6 +17,7 @@ import {
   publishBatchToOwnerArea,
   publishToOwnerArea,
   recordDirectorLeft,
+  refileAssociationDocument,
   removeFromOwnerArea,
   replaceAssociationDocument,
   saveRetentionRulesDraft,
@@ -159,6 +160,22 @@ export async function removeDocumentAction(
   if (refused) return refused;
   refresh();
   return { problem: null, saved: "Removed from the Owner Area. It stays here, with every version." };
+}
+
+/** Re-files a document filed outside the catalog, before staff corrected the chapter, into a section of it (D-260). */
+export async function refileDocumentAction(
+  associationId: string,
+  documentId: string,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const actor = await managerActor(associationId);
+  const refused = await attempt(
+    () => peopleServices().run(refileAssociationDocument, actor, { associationId, documentId, section: text(form, "section") }),
+    typedValues(form),
+  );
+  if (refused) return refused;
+  redirect(`/associations/${associationId}/documents/${documentId}?refiled=1`);
 }
 
 /** Publishes a document to the Owner Area after the (5)(g) confirmation, with the authorising director. */
