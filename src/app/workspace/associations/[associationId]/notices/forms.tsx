@@ -13,7 +13,7 @@ import {
   SubmitButton,
   TextAreaField,
 } from "@/components/form";
-import { bidRequestItemTitle } from "@/lib/agenda";
+import { bidRequestItemTitle, OWNER_QUESTIONS_TITLE } from "@/lib/agenda";
 import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import type { Words } from "@/lib/words";
@@ -169,7 +169,11 @@ function MeetingKindFields({
       {kind === "special" && (
         <TextAreaField
           label="Purposes of the special meeting"
-          hint="The notice of a special meeting must state the purpose or purposes for which it is called (§ 720.306(4)). Printed on the Notice. Needed to publish it."
+          hint={
+            words.chapter === "718"
+              ? "Why the meeting is called. Printed on the Notice with its agenda. Needed to publish it."
+              : "The notice of a special meeting must state the purpose or purposes for which it is called (§ 720.306(4)). Printed on the Notice. Needed to publish it."
+          }
           name="purposes"
           rows={3}
           defaultValue={typed(state, "purposes", values.purposes)}
@@ -195,7 +199,11 @@ function MeetingKindFields({
           )}
           <CheckboxField
             label="The new date, time and place were announced before the meeting adjourned"
-            hint="Then no further notice is needed (§ 720.306(7)): you can still publish this Notice, and it has no deadline."
+            hint={
+              words.chapter === "718"
+                ? "Then no further notice is needed (a working reading, L-46): you can still publish this Notice, and it has no deadline."
+                : "Then no further notice is needed (§ 720.306(7)): you can still publish this Notice, and it has no deadline."
+            }
             name="announcedBeforeAdjournment"
             defaultChecked={announced}
           />
@@ -443,6 +451,15 @@ const KIND_OPTIONS = {
   ],
 } as const satisfies Record<MeetingType, readonly { value: string; label: string }[]>;
 
+/** The kinds an item may be: a condominium Board Meeting also offers Owner questions (D-274). */
+function kindOptions(meetingType: MeetingType, chapter: GoverningChapter): { value: string; label: string }[] {
+  const options: { value: string; label: string }[] = [...KIND_OPTIONS[meetingType]];
+  if (chapter === "718" && meetingType === "board_meeting") {
+    options.push({ value: "owner_questions", label: "Owner questions: Unit Owners ask questions of the Board" });
+  }
+  return options;
+}
+
 /**
  * An item's title, description, kind and flags (D-076). Fields for another kind,
  * or a flag that isn't ticked, aren't shown, so they aren't sent. Its form keys
@@ -484,7 +501,7 @@ function ItemFields({
           setKind(event.target.value);
           onKind?.(event.target.value);
         }}
-        options={[...KIND_OPTIONS[context.meetingType]]}
+        options={kindOptions(context.meetingType, context.chapter)}
       />
       {kind === "bid_request" &&
         (bidRequestChoices.length === 0 ? (
@@ -512,11 +529,17 @@ function ItemFields({
         // A new choice of Bid Request mounts the title again with its default.
         key={suggestTitle ? chosen.id : "title"}
         label="Title"
-        hint={kind === "bid_request" ? `${ITEM_TITLE_HINT} Left blank, it is “Consider Bids for … and make a Selection”.` : ITEM_TITLE_HINT}
+        hint={
+          kind === "bid_request"
+            ? `${ITEM_TITLE_HINT} Left blank, it is “Consider Bids for … and make a Selection”.`
+            : kind === "owner_questions"
+              ? `${ITEM_TITLE_HINT} Left blank, it is “${OWNER_QUESTIONS_TITLE}”. At least four Board Meetings a year must give Unit Owners this opportunity (§ 718.112(2)(c)).`
+              : ITEM_TITLE_HINT
+        }
         name="title"
         autoComplete="off"
         defaultValue={suggestTitle ? bidRequestItemTitle(chosen.title) : typed(state, "title", item?.title)}
-        required={kind !== "bid_request"}
+        required={kind !== "bid_request" && kind !== "owner_questions"}
       />
       <TextAreaField
         label={kind === "manager_conflict" ? "Description of the proposed activity" : "Description (optional)"}
@@ -535,7 +558,11 @@ function ItemFields({
       {kind === "closed_session" && (
         <SelectField
           label="Closed session for"
-          hint="The Board may meet without members other than directors for these (§ 720.303(2)(b)). The session is still noticed, with its subject named, and its documents are never posted."
+          hint={
+            context.chapter === "718"
+              ? "The session is still noticed, with its subject named, and its documents are never posted."
+              : "The Board may meet without members other than directors for these (§ 720.303(2)(b)). The session is still noticed, with its subject named, and its documents are never posted."
+          }
           name="closedSessionSubject"
           className="[&_select]:w-xl"
           defaultValue={typed(state, "closedSessionSubject", item?.closedSessionSubject ?? "attorney_litigation")}
@@ -555,7 +582,18 @@ function ItemFields({
           required
         />
       )}
-      {context.meetingType === "board_meeting" && (
+      {context.chapter === "718" ? (
+        <CondominiumFlags
+          context={context}
+          item={item}
+          state={state}
+          assessment={assessment}
+          setAssessment={setAssessment}
+          petition={petition}
+          setPetition={setPetition}
+        />
+      ) : (
+        context.meetingType === "board_meeting" && (
       <fieldset className="mb-5 max-w-2xl rounded-md border-2 border-border p-4">
         <legend className="px-1 font-semibold">Flags</legend>
         <p className="mb-4 text-muted-foreground">
@@ -609,8 +647,107 @@ function ItemFields({
           />
         )}
       </fieldset>
+        )
       )}
     </>
+  );
+}
+
+/**
+ * A condominium's flags (D-264, D-273). On a Board Meeting: the Assessment,
+ * Unit-use rule change and Owner petition flags of § 718.112(2)(c)1., and the
+ * Proposed annual budget. On a Unit Owners' Meeting: the Proposed annual budget
+ * only.
+ */
+function CondominiumFlags({
+  context,
+  item,
+  state,
+  assessment,
+  setAssessment,
+  petition,
+  setPetition,
+}: {
+  context: AgendaContext;
+  item?: AgendaItemView;
+  state: FormState;
+  assessment: string;
+  setAssessment: (value: string) => void;
+  petition: boolean;
+  setPetition: (value: boolean) => void;
+}) {
+  const saved = state.values;
+  const checked = (name: string, current: boolean | undefined) => (saved ? saved[name] === "on" : (current ?? false));
+  const board = context.meetingType === "board_meeting";
+  return (
+    <fieldset className="mb-5 max-w-2xl rounded-md border-2 border-border p-4">
+      <legend className="px-1 font-semibold">Flags</legend>
+      <p className="mb-4 text-muted-foreground">
+        {board
+          ? "A special assessment, a unit-use rule change or a proposed annual budget makes the notice period 14 days, with an affidavit. The app works the deadline and the notice duties out from the flags."
+          : "A proposed annual budget adds the 14-day budget mailing to the notice duties."}
+      </p>
+      {board && (
+        <>
+          <SelectField
+            label="Assessment"
+            name="assessment"
+            className="[&_select]:w-80"
+            defaultValue={assessment}
+            onChange={(event) => setAssessment(event.target.value)}
+            options={[
+              { value: "", label: "None" },
+              { value: "regular", label: "Regular assessment" },
+              { value: "special", label: "Special assessment (14 days)" },
+            ]}
+          />
+          {assessment !== "" && (
+            <TextAreaField
+              label="Estimated cost and purposes"
+              hint="Printed on the Notice with a statement that assessments will be considered (§ 718.112(2)(c)3.), such as “$1,250 per unit to repair the parking garage”."
+              name="assessmentNature"
+              rows={2}
+              defaultValue={typed(state, "assessmentNature", item?.assessmentNature)}
+              required
+            />
+          )}
+          <CheckboxField
+            label="Unit-use rule change (14 days)"
+            hint="An amendment to rules regarding unit use (§ 718.112(2)(c)1.)."
+            name="parcelUseRuleChange"
+            defaultChecked={checked("parcelUseRuleChange", item?.parcelUseRuleChange)}
+          />
+        </>
+      )}
+      <CheckboxField
+        label="Proposed annual budget (14 days)"
+        hint="The proposed annual budget will be considered. Deliver the notice and a copy of the proposed budget to every Unit Owner 14 days ahead, with an affidavit (§ 718.112(2)(e)1.)."
+        name="proposedBudget"
+        defaultChecked={checked("proposedBudget", item?.proposedBudget)}
+      />
+      {board && (
+        <>
+          <CheckboxField
+            label="Owner petition"
+            hint="Placed on the agenda because 20 percent of the voting interests petitioned the Board (§ 718.112(2)(c)1.). The meeting keeps its 48-hour notice."
+            name="ownerPetition"
+            defaultChecked={petition}
+            onChange={(event) => setPetition(event.target.checked)}
+          />
+          {petition && (
+            <Field
+              label="Date the petition was received"
+              hint="The item must be placed on an agenda within 60 days of it."
+              name="petitionReceivedOn"
+              type="date"
+              className="mb-0 [&_input]:w-56"
+              defaultValue={typed(state, "petitionReceivedOn", item?.petitionReceivedOn)}
+              required
+            />
+          )}
+        </>
+      )}
+    </fieldset>
   );
 }
 
@@ -626,6 +763,9 @@ const FIRST_DOCUMENT = {
   },
 } as const;
 
+/** A condominium's amendment hint names no Chapter 720 rule. */
+const CONDOMINIUM_AMENDMENT_HINT = "The full text of the proposed amendment. It is always posted to the Owner Area.";
+
 function AddItemForm({ context, labelledBy }: { context: AgendaContext; labelledBy: string }) {
   const { associationId, noticeId } = context;
   const [kind, setKind] = useState("business");
@@ -637,7 +777,11 @@ function AddItemForm({ context, labelledBy }: { context: AgendaContext; labelled
     if (!result.problem) setKind("business");
     return result;
   });
-  const first = kind in FIRST_DOCUMENT ? FIRST_DOCUMENT[kind as keyof typeof FIRST_DOCUMENT] : null;
+  const listed = kind in FIRST_DOCUMENT ? FIRST_DOCUMENT[kind as keyof typeof FIRST_DOCUMENT] : null;
+  const first =
+    listed && kind === "governing_document_amendment" && context.chapter === "718"
+      ? { ...listed, hint: CONDOMINIUM_AMENDMENT_HINT }
+      : listed;
   return (
     <form action={action} aria-labelledby={labelledBy} noValidate>
       <FormProblem message={state.problem} />
@@ -697,7 +841,8 @@ function AgendaItemRow({
       {placeBy && (
         <p className={meetingDate > placeBy ? "mt-2 max-w-prose rounded-md bg-notice p-3 text-notice-foreground" : "mt-2 max-w-prose"}>
           Petition received {formatCalendarDate(item.petitionReceivedOn!)}. Place it on an agenda by{" "}
-          <strong>{formatCalendarDate(placeBy)}</strong>, 60 days after receipt (§ 720.303(2)(d)).
+          <strong>{formatCalendarDate(placeBy)}</strong>, 60 days after receipt (
+          {context.chapter === "718" ? "§ 718.112(2)(c)1." : "§ 720.303(2)(d)"}).
           {meetingDate > placeBy && " This meeting is after that date."}
         </p>
       )}
@@ -760,8 +905,12 @@ function PlacementFields({
       : rules.posted === "never"
         ? "Never posted: a closed session's documents go in the Board Packet only (L-24)."
         : meetingType === "members_meeting"
-          ? `Documents for a ${words.membersMeeting} are posted at least 7 days before it (§ 720.303(4)(b)1.l).`
-          : "Posted documents are listed under this meeting in the Owner Area, and the Notices Page says so. You post each one after the (5)(g) checklist.";
+          ? `Documents for a ${words.membersMeeting} are posted at least 7 days before it (${
+              words.chapter === "718" ? "§ 718.111(12)(g)2.m" : "§ 720.303(4)(b)1.l"
+            }).`
+          : `Posted documents are listed under this meeting in the Owner Area, and the Notices Page says so. You post each one after the ${
+              words.chapter === "718" ? "(c)5." : "(5)(g)"
+            } checklist.`;
   return (
     <>
       <CheckboxField
@@ -1292,7 +1441,20 @@ export function WithdrawForm({ associationId, noticeId }: { associationId: strin
  * Uploads the signed notice affidavit (§ 720.306(5), L-15): an Official Record
  * kept here, never Published (D-092). Another upload becomes the next version.
  */
-export function AffidavitForm({ associationId, noticeId, replacing }: { associationId: string; noticeId: string; replacing: boolean }) {
+export function AffidavitForm({
+  associationId,
+  noticeId,
+  replacing,
+  condominium,
+  today,
+}: {
+  associationId: string;
+  noticeId: string;
+  replacing: boolean;
+  /** A condominium's affidavit is Published under Affidavits as it is uploaded (D-275). */
+  condominium: { chapter: GoverningChapter; authorisingDirector: string | null } | null;
+  today: string;
+}) {
   const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
     withUploadedFile(
       form,
@@ -1311,14 +1473,48 @@ export function AffidavitForm({ associationId, noticeId, replacing }: { associat
       <div key={state.round}>
         <Field
           label={replacing ? "Signed affidavit: a new version" : "Signed affidavit"}
-          hint={`${DOCUMENT_HINT} Kept here in the Workspace only. It is never posted to the Owner Area or the Notices Page.`}
+          hint={
+            condominium
+              ? `${DOCUMENT_HINT} Published to the Owner Area under Affidavits as soon as it is uploaded (§ 718.111(12)(g)2.r).`
+              : `${DOCUMENT_HINT} Kept here in the Workspace only. It is never posted to the Owner Area or the Notices Page.`
+          }
           name="affidavitFile"
           type="file"
           accept="application/pdf"
           required
         />
+        {condominium && (
+          <>
+            <Field
+              label="Date signed"
+              hint="The day the affidavit was signed. Owners see it as the document's date."
+              name="signedOn"
+              type="date"
+              max={today}
+              defaultValue={typed(state, "signedOn", "")}
+              required
+            />
+            <RedactionChecklist state={state} chapter={condominium.chapter} />
+            <Field
+              label="Authorising director"
+              hint="The director who authorised posting it, typed as they sign. It is recorded with the Publish and never shown to owners."
+              name="authorisingDirector"
+              autoComplete="off"
+              defaultValue={typed(state, "authorisingDirector", condominium.authorisingDirector)}
+              required
+            />
+          </>
+        )}
       </div>
-      <SubmitButton>{replacing ? "Upload new version" : "Upload affidavit"}</SubmitButton>
+      <SubmitButton>
+        {condominium
+          ? replacing
+            ? "Upload and publish new version"
+            : "Upload and publish affidavit"
+          : replacing
+            ? "Upload new version"
+            : "Upload affidavit"}
+      </SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
   );

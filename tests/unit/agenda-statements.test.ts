@@ -17,6 +17,7 @@ const PLAIN: AgendaItemMarks = {
   assessmentNature: null,
   parcelUseRuleChange: false,
   ownerPetition: false,
+  proposedBudget: false,
   conflictDisclosure: null,
 };
 
@@ -74,5 +75,26 @@ describe("the statements an Agenda Item prints", () => {
 
   it("states the 3-minute speaking right", () => {
     expect(PETITION_SPEAKING_RIGHT).toContain("at least 3 minutes");
+  });
+});
+
+describe("a condominium's statements (§ 718.112(2)(c)1., 3., (2)(e)1.)", () => {
+  const CONDO = wordsFor("718");
+
+  it("states an assessment's estimated cost and purposes", () => {
+    const item = { ...PLAIN, assessment: "special" as const, assessmentNature: "$1,250 per unit to repair the garage" };
+    expect(agendaStatements(item, CONDO)).toEqual([
+      {
+        label: "Assessment",
+        text: "A special assessment will be considered. Estimated cost and purposes: $1,250 per unit to repair the garage",
+      },
+    ]);
+  });
+
+  it("states a proposed annual budget, and a petitioned item without Chapter 720's speaking right", () => {
+    expect(agendaStatements({ ...PLAIN, proposedBudget: true, ownerPetition: true }, CONDO)).toEqual([
+      { label: "Proposed annual budget", text: "The proposed annual budget will be considered." },
+      { label: "Owner petition", text: "Placed on the agenda by petition of at least 20 percent of the voting interests." },
+    ]);
   });
 });

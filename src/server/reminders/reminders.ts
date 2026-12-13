@@ -5,6 +5,7 @@ import { countParcels, type Words } from "@/lib/words";
 import { addBusinessDays, addDays, localDate, localInstant } from "@/server/clock/calendar";
 import type { BidRequestState, MeetingKind, MeetingType, NoticeDuty } from "@/server/db/schema.generated";
 import { deadlineOf, meetingDocumentDeadline, type AgendaFlags, type NoticeSettings } from "@/server/notices/deadline";
+import { boardMeetingNoticedIn, previousQuarter, quarterlyMeetingsApply, quarterOf, type Quarter } from "@/server/notices/quarterly";
 import { mercuriusResponse } from "@/server/referrals/response";
 import { DOCUMENTS_CATALOGUE, type SnapshotDocuments } from "./documents";
 
@@ -20,11 +21,11 @@ import { DOCUMENTS_CATALOGUE, type SnapshotDocuments } from "./documents";
  */
 
 /**
- * The D-139 catalogue lines, with S11 and L2 from D-147 and S12 from D-266. The documents,
+ * The D-139 catalogue lines, with S11 and L2 from D-147, S12 from D-266 and N7 from D-267. The documents,
  * copy-or-notice and launch lines are in documents.ts.
  */
 export type ReminderCode =
-  | "N1" | "N2" | "N3" | "N4" | "N5" | "N6"
+  | "N1" | "N2" | "N3" | "N4" | "N5" | "N6" | "N7"
   | "B1" | "B2" | "B3" | "B4" | "B5" | "X1"
   | "A1" | "X2"
   | "S1" | "S2" | "S3" | "S4" | "S5" | "S6" | "S7" | "S8" | "S9" | "S10" | "S11" | "S12"
@@ -69,7 +70,9 @@ export type ReminderRecordKind =
   | "director"
   | "unsorted"
   | "contracts"
-  | "site";
+  | "site"
+  /** A calendar quarter, named by its id such as "2027-Q1" (D-267). */
+  | "quarter";
 
 /** The record a Reminder is about, which its line links to. */
 export interface ReminderRecord {
@@ -272,6 +275,8 @@ export function recordHref(associationId: string, record: Pick<ReminderRecord, "
       return `${base}/contracts`;
     case "site":
       return `${base}/homepage`;
+    case "quarter":
+      return `${base}/notices`;
   }
 }
 
@@ -377,8 +382,9 @@ const N3: CatalogueLine = {
 
 /**
  * N4: the signed affidavit of notice not uploaded for a published Members'
- * Meeting Notice whose bylaws set no notice rule of their own (L-15). Due by the
- * meeting's start; it clears once uploaded, or closed as Not done after it.
+ * Meeting Notice whose bylaws set no notice rule of their own (L-15), or for a
+ * condominium Notice whose notice needs one (D-264). Due by the meeting's start;
+ * it clears once uploaded, or closed as Not done after it.
  */
 const N4: CatalogueLine = {
   code: "N4",
@@ -456,6 +462,43 @@ const N6: CatalogueLine = {
     });
   },
 };
+
+/**
+ * N7: a quarter with no noticed Board Meeting, in a condominium of more than 10
+ * units (§ 718.112(2)(c), D-267). The current quarter's is due on its last day;
+ * the quarter just ended raises one too if it had none, so the Manager sees it
+ * was missed, until that quarter is no longer the last one. A quarter counts
+ * from the launch the site is live from. It clears once a Board Meeting Notice
+ * for a day in the quarter is Published. A statutory duty, so No action needed
+ * never applies (D-135).
+ */
+const N7: CatalogueLine = {
+  code: "N7",
+  kind: "condition",
+  noActionNeeded: false,
+  raise({ noticeSettings, parcelCounts, notices, documents, timeZone }, now) {
+    const launch = documents.launch;
+    if (!launch || !quarterlyMeetingsApply(noticeSettings.governingChapter, parcelCounts)) return [];
+    const noticed = notices.filter((notice) => notice.published).map((notice) => notice.meeting);
+    const current = quarterOf(localDate(now, timeZone));
+    const launchedOn = localDate(launch.at, timeZone);
+    return [previousQuarter(current), current]
+      .filter((quarter) => quarter.lastDay >= launchedOn && !boardMeetingNoticedIn(quarter, noticed))
+      .map((quarter) => ({
+        record: quarterRecord(quarter),
+        title:
+          quarter === current
+            ? "Notice a Board Meeting this quarter"
+            : "No Board Meeting was noticed this quarter",
+        due: { kind: "date" as const, on: quarter.lastDay },
+        raisedAt: null,
+      }));
+  },
+};
+
+function quarterRecord(quarter: Quarter): ReminderRecord {
+  return { kind: "quarter", id: quarter.id, name: quarter.name };
+}
 
 /**
  * B1: bidding still Open once the bid due date has passed (D-044). It is due on
@@ -677,7 +720,7 @@ const X2: CatalogueLine = {
 
 /** The whole catalogue, in the order D-139 lists it, with S11 and L2 (D-147) among their own. */
 export const CATALOGUE: readonly CatalogueLine[] = [
-  N1, N2, N3, N4, N5, N6, B1, B2, B3, B4, B5, X1, A1, X2,
+  N1, N2, N3, N4, N5, N6, N7, B1, B2, B3, B4, B5, X1, A1, X2,
   ...DOCUMENTS_CATALOGUE,
 ];
 

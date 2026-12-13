@@ -61,6 +61,7 @@ export default async function NoticePage({ params }: Props) {
   const { associationId, noticeId } = await params;
   await requireManagerOf(associationId);
   const words = await wordsOf(associationId);
+  const condominium = words.chapter === "718";
   const { database, clock } = peopleServices();
   const [notice, notices, bidRequests, packets, checklist, reminders] = await Promise.all([
     getNotice(database, associationId, noticeId),
@@ -150,7 +151,8 @@ export default async function NoticePage({ params }: Props) {
           <>
             <p className="text-xl font-semibold">No deadline: emergency meeting</p>
             <p className="mt-2 max-w-prose">
-              Notice periods apply “except in an emergency” (§ 720.303(2)(c)1), so there is no calculated deadline and
+              Notice periods apply “except in an emergency” ({condominium ? "§ 718.112(2)(c)1." : "§ 720.303(2)(c)1"}),
+              so there is no calculated deadline and
               no late warning. The reason is kept here and never shown on the Notices Page.
               {correcting && " A correction is checked against the meeting as corrected, at the time it is published."}
             </p>
@@ -166,8 +168,8 @@ export default async function NoticePage({ params }: Props) {
             <p className="text-xl font-semibold">No deadline: announced before adjournment</p>
             <p className="mt-2 max-w-prose">
               The new date, time and place were announced before the meeting adjourned, so no further notice is needed
-              (§ 720.306(7)). Publishing this Notice is optional, and it has no deadline or late warning. Confirm this
-              against your bylaws.
+              ({condominium ? "a working reading, L-46" : "§ 720.306(7)"}). Publishing this Notice is optional, and it has
+              no deadline or late warning. Confirm this against your bylaws.
             </p>
           </>
         ) : members ? (
@@ -177,9 +179,11 @@ export default async function NoticePage({ params }: Props) {
               <dd>
                 {shownDeadline && <span className="text-xl font-semibold">{at(shownDeadline)}</span>}
                 <span className="mt-1 block max-w-prose">
-                  {notice.meetingKind === "adjourned"
-                    ? "48 hours before the adjourned meeting starts: § 720.306(7) points an adjourned meeting's notice to the Board Meeting rules (§ 720.303(2))."
-                    : "14 days before the meeting starts (§ 720.303(4)(b)1.l)."}
+                  {condominium
+                    ? "14 days before the meeting starts (§ 718.111(12)(g)2.m)."
+                    : notice.meetingKind === "adjourned"
+                      ? "48 hours before the adjourned meeting starts: § 720.306(7) points an adjourned meeting's notice to the Board Meeting rules (§ 720.303(2))."
+                      : "14 days before the meeting starts (§ 720.303(4)(b)1.l)."}
                 </span>
               </dd>
               {deadline.deliveryDeadline && (
@@ -188,9 +192,21 @@ export default async function NoticePage({ params }: Props) {
                   <dd>
                     <span className="text-xl font-semibold">{at(deadline.deliveryDeadline)}</span>
                     <span className="mt-1 block max-w-prose">
-                      {notice.settings.membersMeetingNoticeDays} days before the meeting starts, the notice period on
-                      the Association record (§ 720.306(5), L-12). Give actual notice by mail, delivery or e-mail to
-                      owners who consented in writing. Publishing here doesn&apos;t do that (L-14).
+                      {condominium ? (
+                        <>
+                          {notice.meetingKind === "annual"
+                            ? "14 days before the meeting starts (§ 718.112(2)(d)4.)."
+                            : `${notice.settings.membersMeetingNoticeDays} days before the meeting starts: the bylaws' timeframe on the Association record, 14 days if they are silent (§ 718.112(2)(d)4.).`}{" "}
+                          Mail, hand deliver or e-mail the notice, with its agenda, to every Unit Owner, and post it on
+                          the condominium property. Publishing here doesn&apos;t do that.
+                        </>
+                      ) : (
+                        <>
+                          {notice.settings.membersMeetingNoticeDays} days before the meeting starts, the notice period on
+                          the Association record (§ 720.306(5), L-12). Give actual notice by mail, delivery or e-mail to
+                          owners who consented in writing. Publishing here doesn&apos;t do that (L-14).
+                        </>
+                      )}
                     </span>
                   </dd>
                 </>
@@ -213,10 +229,14 @@ export default async function NoticePage({ params }: Props) {
             {shownDeadline && <p className="text-xl font-semibold">{at(shownDeadline)}</p>}
             <p className="mt-2 max-w-prose">
               {period} before the meeting starts, counted by clock time in the Association&apos;s time zone.
-              {setBy.length > 0 && ` 14 days because the agenda has ${listRules(setBy, words)} (§ 720.303(2)(c)2, (2)(d)).`}{" "}
+              {setBy.length > 0 &&
+                ` 14 days because the agenda has ${listRules(setBy, words)} (${
+                  condominium ? "§ 718.112(2)(c)1., (2)(e)1." : "§ 720.303(2)(c)2, (2)(d)"
+                }).`}{" "}
               The app works this out as a working reading; confirm it against your bylaws&apos; notice period.
               {correcting && " A correction is checked against the meeting as corrected, at the time it is published."}
-              {notice.settings.boardMeetingBylawsOwnRule &&
+              {!condominium &&
+                notice.settings.boardMeetingBylawsOwnRule &&
                 " The Association record says the bylaws set their own Board Meeting notice rule."}
             </p>
           </>
@@ -255,6 +275,14 @@ export default async function NoticePage({ params }: Props) {
             The Notices Page shows only the publish time here.
           </p>
         )}
+        {(!published || correcting) && notice.ownerQuestionsWarning && (
+          <p className="mt-4 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
+            <strong>No Owner questions item this quarter.</strong> No Board Meeting noticed for{" "}
+            {notice.ownerQuestionsWarning.name} gives Unit Owners an opportunity to ask questions of the Board. At least
+            four times each year the agenda must include one (§ 718.112(2)(c)). Add an Owner questions item, or publish
+            as it is: this is a warning only.
+          </p>
+        )}
       </Section>
 
       {notice.meetingKind === "annual" && (
@@ -269,22 +297,32 @@ export default async function NoticePage({ params }: Props) {
           noticeId={noticeId}
           checklist={checklist}
           noticeKind={notice.meetingKind}
+          words={words}
           today={localDate(now, timeZone)}
           at={at}
         />
       )}
 
-      {members && (
+      {(members || condominium) && (
         <Section id="affidavit" title="Notice affidavit">
+          {condominium ? (
+            <p className="max-w-prose">
+              When the notice must be mailed or delivered, Chapter 718 requires an affidavit, signed by the person who gave
+              it, among the official records (§ 718.112(2)(c)1., (2)(d)4., (2)(e)1.). The notice duties above say whether
+              this meeting needs one. Each affidavit uploaded here is Published to the Owner Area under Affidavits
+              straight away (§ 718.111(12)(g)2.r).
+            </p>
+          ) : (
           <p className="max-w-prose">
             {notice.membersMeetingBylawsOwnRule
               ? `The Association record says the bylaws set their own ${words.membersMeeting} notice rule, so § 720.306(5)'s affidavit may not apply (L-15). You can keep one here if it does.`
               : `The bylaws don't set their own ${words.membersMeeting} notice rule, so evidence of the 14-day notice is an affidavit signed by the person who gave it, filed among the official records (§ 720.306(5), L-15). Upload it once it is signed.`}{" "}
             It is an Official Record kept here in the Workspace, and it is never published.
           </p>
+          )}
           {notice.affidavits.length === 0 ? (
             <p className="mt-4 max-w-prose font-semibold">
-              {notice.membersMeetingBylawsOwnRule ? "No affidavit kept." : "No affidavit uploaded yet."}
+              {notice.membersMeetingBylawsOwnRule && !condominium ? "No affidavit kept." : "No affidavit uploaded yet."}
             </p>
           ) : (
             <ul aria-label="Affidavits" className="mt-4 space-y-2">
@@ -295,12 +333,30 @@ export default async function NoticePage({ params }: Props) {
                   </a>{" "}
                   (version {affidavit.version}
                   {index === 0 ? ", current" : ""}): uploaded {at(affidavit.uploadedAt)} by {affidavit.uploader.name}
+                  {affidavit.associationDocumentId && (
+                    <>
+                      {", "}
+                      <Link href={`/associations/${associationId}/documents/${affidavit.associationDocumentId}`} prefetch={false}>
+                        Published under Affidavits
+                      </Link>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
           )}
           <div className="mt-6">
-            <AffidavitForm associationId={associationId} noticeId={noticeId} replacing={notice.affidavits.length > 0} />
+            {condominium && !published ? (
+              <p className="max-w-prose">Publish the Notice first. Its affidavit is evidence of the notice given.</p>
+            ) : (
+              <AffidavitForm
+                associationId={associationId}
+                noticeId={noticeId}
+                replacing={notice.affidavits.length > 0}
+                condominium={condominium ? { chapter: words.chapter, authorisingDirector: notice.authorisingDirector } : null}
+                today={localDate(now, timeZone)}
+              />
+            )}
           </div>
         </Section>
       )}
@@ -640,6 +696,8 @@ function ruleName(rule: FourteenDayRule, words: Words): string {
       return `a ${words.parcel.toLowerCase()}-use rule change`;
     case "owner_petition":
       return "an owner petition";
+    case "proposed_budget":
+      return "a proposed annual budget";
   }
 }
 
@@ -757,8 +815,19 @@ const DUTY_NAMES = {
   fourteen_day: "Mail and post the notice 14 days ahead",
   bylaws_rule: "Follow your bylaws' notice rule",
   actual_notice: "Give actual notice to owners",
+  budget_notice: "Deliver the notice and proposed budget",
   affidavit: "Upload the notice affidavit",
 } as const satisfies Record<NoticeDuty, string>;
+
+/** A condominium's own names where its lines differ (D-264). */
+const CONDOMINIUM_DUTY_NAMES: Partial<Record<NoticeDuty, string>> = {
+  board_posting: "Post the notice on the condominium property",
+  actual_notice: "Mail and post the notice",
+};
+
+function dutyName(duty: NoticeDuty, words: Words): string {
+  return (words.chapter === "718" ? CONDOMINIUM_DUTY_NAMES[duty] : undefined) ?? DUTY_NAMES[duty];
+}
 
 /**
  * The notice duties outside the app (D-079, D-135): one line each, set by the
@@ -770,6 +839,7 @@ function NoticeDuties({
   noticeId,
   checklist,
   noticeKind,
+  words,
   today,
   at,
 }: {
@@ -777,6 +847,7 @@ function NoticeDuties({
   noticeId: string;
   checklist: DutyChecklist;
   noticeKind: string;
+  words: Words;
   today: string;
   at: (instant: Date) => string;
 }) {
@@ -785,7 +856,7 @@ function NoticeDuties({
     <Section id="duties" title="Notice duties outside the app">
       <p className="max-w-prose">
         Publishing puts the Notice on the Notices Page. These are the notice duties still done outside the app, set by
-        the notice settings on the Association record. Tick each one when it is done: a tick is a record, not evidence,
+        {words.chapter === "718" ? " Chapter 718 and the agenda's flags." : " the notice settings on the Association record."} Tick each one when it is done: a tick is a record, not evidence,
         and never blocks anything. Once a line&apos;s due time has passed, you can close it as Not done with the reason.
         Due times are the same working reading as the deadline above.
       </p>
@@ -795,14 +866,14 @@ function NoticeDuties({
       {lines.length === 0 ? (
         <p className="mt-4 max-w-prose font-semibold">
           {noticeKind === "emergency"
-            ? "No notice duties: the notice periods apply “except in an emergency” (§ 720.303(2)(c)1)."
-            : "No notice duties: the new date, time and place were announced before adjournment (§ 720.306(7))."}
+            ? `No notice duties: the notice periods apply “except in an emergency” (${words.chapter === "718" ? "§ 718.112(2)(c)1." : "§ 720.303(2)(c)1"}).`
+            : `No notice duties: the new date, time and place were announced before adjournment (${words.chapter === "718" ? "L-46" : "§ 720.306(7)"}).`}
         </p>
       ) : (
         <ul aria-label="Notice duties" className="mt-6 space-y-6">
           {lines.map((line) => {
             const { status } = line;
-            const name = DUTY_NAMES[line.duty];
+            const name = dutyName(line.duty, words);
             return (
               <li key={line.duty} className="rounded-md border-2 border-border p-4">
                 <h3 className="text-xl font-semibold">{name}</h3>

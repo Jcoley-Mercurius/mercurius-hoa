@@ -53,7 +53,7 @@ function snapshot(parts: Partial<SnapshotDocuments> = {}, actions: ReminderActio
     associationId: "assoc",
     words: wordsFor("720"),
     timeZone: EASTERN,
-    noticeSettings: { membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false },
+    noticeSettings: { governingChapter: "720", membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false },
     draftNotices: [],
     notices: [],
     bidRequests: [],

@@ -46,6 +46,7 @@ export const AGENDA_ITEM_FIELDS = [
   "assessmentNature",
   "parcelUseRuleChange",
   "petitionReceivedOn",
+  "proposedBudget",
   "conflictDisclosure",
   "bidRequestId",
 ] as const satisfies readonly (keyof AgendaEntry)[];

@@ -596,6 +596,37 @@ async function insertPublication(
   };
 }
 
+/**
+ * Files a condominium's signed notice affidavit under Affidavits and Publishes
+ * it at once (§ 718.111(12)(g)2.r, D-264, D-275): the notice affidavit command's
+ * second half, after it has kept the file and checked the Publish conditions.
+ * The posted copy is the affidavit as signed, dated the day it was signed.
+ */
+export async function publishNoticeAffidavit(
+  context: CommandContext,
+  affidavit: { title: string; signedOn: string; file: StoredFile; accessibility: PdfAccessibility },
+  conditions: { authorisingDirector: string; redactionConfirmed: string[] },
+): Promise<{ documentId: string; documentVersionId: string; audit: AuditDetail }> {
+  const placed: Placed = { section: "affidavits", columns: {}, audit: { section: "affidavits" } };
+  const fields: VersionFields = {
+    title: affidavit.title,
+    documentDate: affidavit.signedOn,
+    expiresOn: null,
+    adoptionDirector: null,
+    retentionRulesDraftId: null,
+  };
+  const kept: KeptFiles = { postedFile: affidavit.file, originalFile: null, accessibility: affidavit.accessibility };
+  const { documentId, documentVersionId } = await insertDocument(context, placed, fields, kept);
+  const audit = await insertPublication(
+    context,
+    documentId,
+    { id: documentVersionId, version: 1, section: "affidavits", title: affidavit.title },
+    conditions,
+    null,
+  );
+  return { documentId, documentVersionId, audit };
+}
+
 export const publishToOwnerArea = defineCommand<
   {
     associationId: string;

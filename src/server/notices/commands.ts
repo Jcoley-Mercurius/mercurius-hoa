@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 
-import { bidRequestItemTitle } from "@/lib/agenda";
+import { bidRequestItemTitle, OWNER_QUESTIONS_TITLE } from "@/lib/agenda";
 import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
 import { formatInstant } from "@/lib/format";
+import { meetingName, meetingWhen } from "@/lib/meetings";
 import type { Words } from "@/lib/words";
-import { publishConditions } from "@/server/association-documents/commands";
+import { publishConditions, publishNoticeAffidavit } from "@/server/association-documents/commands";
+import { withChapter } from "@/server/associations/governing-chapter";
 import { siteStatus } from "@/server/associations/site-status";
 import { associationWords } from "@/server/associations/words";
-import { localInstant } from "@/server/clock/calendar";
+import { localDate, localInstant } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
 import { isCalendarDate, isClockTime, optionalText, requiredText } from "@/server/commands/fields";
 import type { Tx } from "@/server/db/database";
@@ -15,6 +17,7 @@ import type { AgendaItemKind, ClosedSessionSubject, Json, MeetingType } from "@/
 import { FileRefused, MAX_FILE_BYTES, type StoredFile } from "@/server/files/file-store";
 import { checkPdfAccessibility, type PdfAccessibility } from "@/server/files/pdf-accessibility";
 import { neverPublishedRefusal } from "@/server/owner-area/never-published";
+import { ownerQuestionsWarningFor } from "./owner-questions";
 import { firstPostedOnPreviousWebsite, previousWebsitePostings } from "./previous-website";
 import {
   AGENDA_ITEM_FIELDS,
@@ -236,14 +239,16 @@ export interface AgendaItemDetails {
   kind?: AgendaItemKind;
   /** Required for a closed session (§ 720.303(2)(b), L-24). */
   closedSessionSubject?: ClosedSessionSubject | null;
-  /** The Assessment flag (§ 720.303(2)(c)2): a regular or special assessment. */
+  /** The Assessment flag (§ 720.303(2)(c)2, § 718.112(2)(c)1.): a regular or special assessment. */
   assessment?: "regular" | "special" | null;
-  /** Required with the Assessment flag: "the nature of the assessments". */
+  /** Required with the Assessment flag: "the nature of the assessments", or a condominium's estimated cost and purposes. */
   assessmentNature?: string | null;
-  /** The Parcel-use rule change flag (§ 720.303(2)(c)2). */
+  /** The Parcel-use rule change flag (§ 720.303(2)(c)2), unit use in a condominium (§ 718.112(2)(c)1.). */
   parcelUseRuleChange?: boolean;
-  /** The Owner petition flag (§ 720.303(2)(d)): the date the petition was received, YYYY-MM-DD. */
+  /** The Owner petition flag (§ 720.303(2)(d), § 718.112(2)(c)1.): the date the petition was received, YYYY-MM-DD. */
   petitionReceivedOn?: string | null;
+  /** The Proposed annual budget flag, a condominium's only (§ 718.112(2)(e)1., D-273). */
+  proposedBudget?: boolean;
   /** Required on a Manager conflict item (§ 468.4335(3)), with the description. */
   conflictDisclosure?: string | null;
   /** Required on a Bid Request item: an Open or Bidding closed Bid Request (D-076). */
@@ -281,9 +286,10 @@ export const addAgendaItem = defineCommand<
   async execute(context, input) {
     const { tx, now, associationId } = context;
     const notice = await workingNotice(tx, this.name, input.noticeId);
-    const fields = await itemFields(this.name, tx, notice, input, null, await associationWords(tx, associationId));
+    const words = await associationWords(tx, associationId);
+    const fields = await itemFields(this.name, tx, notice, input, null, words);
     const uploads = input.documents ?? [];
-    const required = documentRequired(fields.kind);
+    const required = documentRequired(fields.kind, words);
     if (required && uploads.length === 0) throw new CommandRefused(this.name, required);
     const position = notice.agenda.length + 1;
     const agendaItemId = randomUUID();
@@ -318,7 +324,8 @@ export const editAgendaItem = defineCommand<
   associationId: (input) => input.associationId,
   async execute({ tx, associationId }, input) {
     const { notice, item } = await workingItem(tx, this.name, input.noticeId, input.agendaItemId);
-    const fields = await itemFields(this.name, tx, notice, input, item, await associationWords(tx, associationId));
+    const words = await associationWords(tx, associationId);
+    const fields = await itemFields(this.name, tx, notice, input, item, words);
     const changed: Record<string, Json> = {};
     for (const field of AGENDA_ITEM_FIELDS) {
       if (fields[field] !== item[field]) changed[field] = { from: item[field], to: fields[field] };
@@ -326,7 +333,7 @@ export const editAgendaItem = defineCommand<
     if (Object.keys(changed).length === 0) throw new CommandRefused(this.name, "Nothing would change.");
 
     const documents = (await agendaDocuments(tx, input.noticeId)).get(item.id) ?? [];
-    const required = documentRequired(fields.kind);
+    const required = documentRequired(fields.kind, words);
     if (required && documents.length === 0) throw new CommandRefused(this.name, required);
     // A closed session's documents are never posted (L-24), so none may already be.
     if (fields.kind === "closed_session" && documents.some((document) => latestPublished(document))) {
@@ -384,8 +391,14 @@ async function itemFields(
     if (already) throw new CommandRefused(command, `“${found.title}” is already on this agenda, as “${already.title}”.`);
     bidRequest = found;
   }
-  const title = bidRequest && !input.title.trim() ? bidRequestItemTitle(bidRequest.title) : input.title;
-  const fields = agendaItemDetails(command, { ...input, title }, bidRequest?.id ?? null);
+  const defaultTitle = input.title.trim()
+    ? null
+    : bidRequest
+      ? bidRequestItemTitle(bidRequest.title)
+      : input.kind === "owner_questions"
+        ? OWNER_QUESTIONS_TITLE
+        : null;
+  const fields = agendaItemDetails(command, { ...input, title: defaultTitle ?? input.title }, bidRequest?.id ?? null, words);
   const problem = kindProblem(notice.meetingType, fields.kind, words) ?? flagsProblem(notice.meetingType, fields, words);
   if (problem) throw new CommandRefused(command, problem);
   return fields;
@@ -397,10 +410,16 @@ const ITEM_KINDS: readonly AgendaItemKind[] = [
   "manager_conflict",
   "closed_session",
   "governing_document_amendment",
+  "owner_questions",
 ];
 
 /** The item as the Manager gave it, checked against D-076's rules for its kind and flags. */
-function agendaItemDetails(command: string, input: AgendaItemDetails, bidRequestId: string | null): AgendaItemFields {
+function agendaItemDetails(
+  command: string,
+  input: AgendaItemDetails,
+  bidRequestId: string | null,
+  words: Words,
+): AgendaItemFields {
   const title = requiredText(command, "The item's title", input.title);
   const description = optionalText(input.description);
 
@@ -408,7 +427,9 @@ function agendaItemDetails(command: string, input: AgendaItemDetails, bidRequest
   if (!ITEM_KINDS.includes(kind)) {
     throw new CommandRefused(
       command,
-      "An item is business, a Bid Request item, a Manager conflict item, a closed session or a governing-document amendment.",
+      words.chapter === "718"
+        ? "An item is business, a Bid Request item, a Manager conflict item, a closed session, a governing-document amendment or Owner questions."
+        : "An item is business, a Bid Request item, a Manager conflict item, a closed session or a governing-document amendment.",
     );
   }
 
@@ -440,7 +461,12 @@ function agendaItemDetails(command: string, input: AgendaItemDetails, bidRequest
   }
   const assessmentNature = assessment ? optionalText(input.assessmentNature) : null;
   if (assessment && !assessmentNature) {
-    throw new CommandRefused(command, "State the nature of the assessment. The Notice must include it (§ 720.303(2)(c)2).");
+    throw new CommandRefused(
+      command,
+      words.chapter === "718"
+        ? "State the estimated cost and purposes of the assessment. The Notice must include them (§ 718.112(2)(c)3.)."
+        : "State the nature of the assessment. The Notice must include it (§ 720.303(2)(c)2).",
+    );
   }
 
   let petitionReceivedOn: string | null = null;
@@ -461,6 +487,7 @@ function agendaItemDetails(command: string, input: AgendaItemDetails, bidRequest
     assessmentNature,
     parcelUseRuleChange: input.parcelUseRuleChange ?? false,
     petitionReceivedOn,
+    proposedBudget: input.proposedBudget ?? false,
     conflictDisclosure,
     bidRequestId: kind === "bid_request" ? bidRequestId : null,
   };
@@ -643,9 +670,10 @@ export const publishAgendaDocument = defineCommand<
 
     const association = await tx
       .selectFrom("association")
-      .select(["timeZone", "membersMeetingNoticeDays", "boardMeetingBylawsOwnRule"])
+      .select(["timeZone", "membersMeetingNoticeDays", "boardMeetingBylawsOwnRule", "governingChapter"])
       .where("id", "=", associationId)
-      .executeTakeFirstOrThrow();
+      .executeTakeFirstOrThrow()
+      .then(withChapter);
     const { content } = published;
     const { websiteDeadline, late } = meetingDocumentDeadline(
       { ...content, startsAt: localInstant(content.meetingDate, content.startTime, association.timeZone) },
@@ -710,9 +738,9 @@ export const removeAgendaDocument = defineCommand<
   name: "notice.remove_agenda_document",
   actors: ["manager"],
   associationId: (input) => input.associationId,
-  async execute({ tx, now }, input) {
+  async execute({ tx, now, associationId }, input) {
     const { item, document, documents } = await workingDocument(tx, this.name, input);
-    if (documentRequired(item.kind) && documents.length === 1) {
+    if (documentRequired(item.kind, await associationWords(tx, associationId)) && documents.length === 1) {
       throw new CommandRefused(
         this.name,
         item.kind === "manager_conflict"
@@ -904,48 +932,109 @@ export const setRelatedNotice = defineCommand<
 });
 
 // ---------------------------------------------------------------------------
-// The notice affidavit (D-079, D-092, L-15)
+// The notice affidavit (D-079, D-092, D-264, D-275, L-15)
 // ---------------------------------------------------------------------------
 
 /** The signed affidavit is kept as a PDF, like a scanned signature page. */
 const AFFIDAVIT_TYPES = ["pdf"] as const;
 
 /**
- * Keeps the signed affidavit of a Members' Meeting's notice (§ 720.306(5)): an
- * Official Record in the Workspace, never Published (D-092). Uploading another
- * makes it the next version; every earlier one is kept. It is evidence of the
- * notice given, not part of what the Notice says, so it never versions the
- * Notice, and a withdrawn Notice's affidavit can still be kept.
+ * Keeps the signed affidavit of a Notice's notice. Uploading another makes it
+ * the next version; every earlier one is kept. It is evidence of the notice
+ * given, not part of what the Notice says, so it never versions the Notice, and
+ * a withdrawn Notice's affidavit can still be kept.
+ *
+ * - Chapter 720: a Members' Meeting's (§ 720.306(5)), an Official Record in the
+ *   Workspace, never Published (D-092).
+ * - A condominium: any published Notice's, Board Meetings included
+ *   (§ 718.112(2)(c)1., (2)(d)4., (2)(e)1.). Each upload is Published at once
+ *   under Affidavits, dated the day it was signed, with the (c)5 confirmation
+ *   and the authorising director (§ 718.111(12)(g)2.r, D-264, D-275).
  */
 export const uploadNoticeAffidavit = defineCommand<
-  { associationId: string; noticeId: string; uploadId: string; fileName?: string | null },
-  { affidavitId: string; version: number; fileId: string }
+  {
+    associationId: string;
+    noticeId: string;
+    uploadId: string;
+    fileName?: string | null;
+    /** A condominium's only, and required for it: the day the affidavit was signed, YYYY-MM-DD. */
+    signedOn?: string | null;
+    /** A condominium's only, and required for it: the director authorising the Publish (D-010). */
+    authorisingDirector?: string | null;
+    /** A condominium's only, and required for it: the (c)5 checklist items the Manager ticked, in the words shown. */
+    redactionConfirmed?: readonly string[];
+  },
+  { affidavitId: string; version: number; fileId: string; documentId: string | null }
 >({
   name: "notice.upload_affidavit",
   actors: ["manager"],
   associationId: (input) => input.associationId,
-  async execute({ tx, now, actor, associationId, keepUpload }, input) {
+  async execute(context, input) {
+    const { tx, now, actor, associationId, keepUpload } = context;
     const notice = isId(input.noticeId)
       ? await tx.selectFrom("notice").select(["id", "meetingType"]).where("id", "=", input.noticeId).executeTakeFirst()
       : undefined;
     if (!notice) throw new CommandRefused(this.name, "There is no such Notice.");
-    if (notice.meetingType !== "members_meeting") {
-      const words = await associationWords(tx, associationId);
+    const words = await associationWords(tx, associationId);
+    const condominium = words.chapter === "718";
+    if (!condominium && notice.meetingType !== "members_meeting") {
       throw new CommandRefused(this.name, `Only a ${words.membersMeeting} Notice has an affidavit (§ 720.306(5)).`);
     }
+
+    // A condominium's affidavit is Published under Affidavits, so it needs what a Publish needs (D-275).
+    let publishing: { title: string; signedOn: string; conditions: { authorisingDirector: string; redactionConfirmed: string[] } } | null =
+      null;
+    if (condominium) {
+      const published = (await publishedVersions(tx, associationId, notice.id)).get(notice.id)?.at(-1);
+      if (!published) {
+        throw new CommandRefused(this.name, "Publish the Notice first. Its affidavit is evidence of the notice given.");
+      }
+      const { timeZone } = await tx
+        .selectFrom("association")
+        .select("timeZone")
+        .where("id", "=", associationId)
+        .executeTakeFirstOrThrow();
+      const signedOn = input.signedOn?.trim() ?? "";
+      if (!isCalendarDate(signedOn)) throw new CommandRefused(this.name, "Enter the date the affidavit was signed.");
+      if (signedOn > localDate(now, timeZone)) {
+        throw new CommandRefused(this.name, "The date the affidavit was signed can't be after today.");
+      }
+      const conditions = await publishConditions(this.name, tx, associationId, {
+        authorisingDirector: input.authorisingDirector ?? "",
+        redactionConfirmed: input.redactionConfirmed ?? [],
+      });
+      const { content } = published;
+      publishing = {
+        title: `Affidavit of notice: ${meetingName(content, words)}, ${meetingWhen(content)}`,
+        signedOn,
+        conditions,
+      };
+    }
+
     if (!input.uploadId.trim()) throw new CommandRefused(this.name, "Choose the signed affidavit's PDF to upload.");
     let file: StoredFile;
+    let accessibility: PdfAccessibility = { hasTextLayer: false, tagged: false };
     try {
       file = await keepUpload({
         uploadId: input.uploadId,
         types: AFFIDAVIT_TYPES,
         maxBytes: MAX_FILE_BYTES,
         fileName: optionalText(input.fileName),
+        inspect: condominium ? (bytes) => (accessibility = checkPdfAccessibility(bytes)) : undefined,
       });
     } catch (error) {
       if (error instanceof FileRefused) throw new CommandRefused(this.name, `The affidavit: ${error.message}`);
       throw error;
     }
+
+    const document = publishing
+      ? await publishNoticeAffidavit(
+          context,
+          { title: publishing.title, signedOn: publishing.signedOn, file, accessibility },
+          publishing.conditions,
+        )
+      : null;
+
     const latest = await tx
       .selectFrom("noticeAffidavit")
       .select("version")
@@ -965,10 +1054,11 @@ export const uploadNoticeAffidavit = defineCommand<
         uploadedAt: now,
         uploaderId: actor.id,
         uploaderName: actor.name,
+        associationDocumentId: document?.documentId ?? null,
       })
       .execute();
     return {
-      output: { affidavitId, version, fileId: file.id },
+      output: { affidavitId, version, fileId: file.id, documentId: document?.documentId ?? null },
       audit: {
         noticeId: notice.id,
         affidavitId,
@@ -978,6 +1068,8 @@ export const uploadNoticeAffidavit = defineCommand<
         contentType: file.contentType,
         sizeBytes: file.sizeBytes,
         sha256: file.sha256,
+        signedOn: publishing?.signedOn,
+        published: document?.audit,
       },
     };
   },
@@ -1135,10 +1227,13 @@ export const publishNotice = defineCommand<
     if (!notice.authorisingDirector) {
       throw new CommandRefused(this.name, "Type the authorising director's name before publishing.");
     }
+    const words = await associationWords(tx, associationId);
     if (notice.meetingKind === "special" && !notice.purposes) {
       throw new CommandRefused(
         this.name,
-        "State the purposes of the special meeting before publishing. The notice must include them (§ 720.306(4)).",
+        words.chapter === "718"
+          ? "State the purposes of the special meeting before publishing."
+          : "State the purposes of the special meeting before publishing. The notice must include them (§ 720.306(4)).",
       );
     }
     if (notice.meetingKind === "adjourned" && !notice.adjournedFromNoticeId) {
@@ -1149,8 +1244,8 @@ export const publishNotice = defineCommand<
     }
     // A conflict or amendment item keeps its documents, but discarding changes can bring one back without them.
     const documents = await agendaDocuments(tx, notice.id);
-    const bare = notice.agenda.find((item) => documentRequired(item.kind) && !documents.has(item.id));
-    if (bare) throw new CommandRefused(this.name, `"${bare.title}": ${documentRequired(bare.kind)}`);
+    const bare = notice.agenda.find((item) => documentRequired(item.kind, words) && !documents.has(item.id));
+    if (bare) throw new CommandRefused(this.name, `"${bare.title}": ${documentRequired(bare.kind, words)}`);
 
     // A correction changes what the Notice says, not only its publication record.
     const latest = (await publishedVersions(tx, associationId, notice.id)).get(notice.id)?.at(-1);
@@ -1164,9 +1259,10 @@ export const publishNotice = defineCommand<
 
     const association = await tx
       .selectFrom("association")
-      .select(["timeZone", "membersMeetingNoticeDays", "boardMeetingBylawsOwnRule"])
+      .select(["timeZone", "membersMeetingNoticeDays", "boardMeetingBylawsOwnRule", "governingChapter"])
       .where("id", "=", associationId)
-      .executeTakeFirstOrThrow();
+      .executeTakeFirstOrThrow()
+      .then(withChapter);
     const firstPosted = firstPostedOnPreviousWebsite(
       (await previousWebsitePostings(tx, associationId, notice.id)).get(notice.id),
     );
@@ -1186,6 +1282,9 @@ export const publishNotice = defineCommand<
           "Acknowledge the late warning to publish it.",
       );
     }
+
+    // A warning, never a refusal (D-267): the audit records that it was shown.
+    const ownerQuestions = await ownerQuestionsWarningFor(tx, associationId, notice);
 
     const versionId = randomUUID();
     const version = (latest?.version ?? 0) + 1;
@@ -1242,6 +1341,7 @@ export const publishNotice = defineCommand<
         late,
         lateWarningAcknowledged: lateWarning ? true : undefined,
         noticedEarlierOnPreviousWebsite: noticedEarlier ? firstPosted!.toISOString() : undefined,
+        ownerQuestionsWarning: ownerQuestions?.id,
       },
     };
   },

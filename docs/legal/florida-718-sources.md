@@ -87,12 +87,14 @@ As in `florida-720-sources.md`:
 
 - **Statutory requirement**: "In a residential condominium association of more than 10 units, the board of administration shall meet at least once each quarter. At least four times each year, the meeting agenda must include an opportunity for members to ask questions of the board." (2)(c). See D-267.
 - **Statutory requirement**: Board meeting notice, "which must specifically identify all agenda items, must be posted conspicuously on the condominium property at least 48 continuous hours before the meeting except in an emergency." (2)(c)1.
+- **Statutory requirement**: If 20 percent of the voting interests petition the board to address an item of business, the board must place it on the agenda of its next regular board meeting, or a special meeting called for it, within 60 days of receiving the petition. The 14-day notice rule does not apply to it. (2)(c)1. Unlike Chapter 720, a petitioned item carries no 14-day rule (#152).
 - **Statutory requirement**: Notice of a meeting considering a nonemergency special assessment or an amendment to rules regarding unit use must be "mailed, delivered, or electronically transmitted to the unit owners and posted conspicuously … at least 14 days before the meeting," with an affidavit of compliance filed among the official records. (2)(c)1.
 - **Statutory requirement**: A board meeting "may be conducted in person or by video conference." (2)(b)5. If so, "the notice must state that such meeting will be via video conference and must include a hyperlink and a conference telephone number for unit owners to attend the meeting via video conference, as well as the address of the physical location where the unit owners can attend the meeting in person. If the meeting is conducted via video conference, it must be recorded and such recording must be maintained as an official record." (2)(c)1. Added by ch. 2025-175. See D-265.
 - **Statutory requirement**: The board "shall, by duly adopted rule, designate a specific location on the condominium property at which all notices of board meetings must be posted." It may also adopt, by rule, website or app posting of notices "in addition to" the authorized means. (2)(c)2. Website posting never replaces physical posting (D-264); the rule is a launch checklist line (D-269).
 - **Statutory requirement**: A notice of a meeting at which assessments will be considered "must specifically state that assessments will be considered and provide the estimated cost and description of the purposes." Where an agenda item approves a contract, a copy must accompany the notice or be available on request or on the website. (2)(c)3.
-- **Statutory requirement**: Budget meeting: at least 14 days before, notice and a copy of the proposed annual budget are hand delivered, mailed or e-mailed to each unit owner, with an affidavit. (2)(e)1.
+- **Statutory requirement**: Budget meeting: at least 14 days before, notice and a copy of the proposed annual budget are hand delivered, mailed or e-mailed to each unit owner, with an affidavit. The budget may be considered at a meeting of the board or of the unit owners. (2)(e)1. See D-273.
 - **Statutory requirement**: Annual meeting notice "must include an agenda; be mailed, hand delivered, or electronically transmitted to each unit owner at least 14 days before the annual meeting; and be posted in a conspicuous place on the condominium property … at least 14 continuous days before." An affidavit or USPS certificate of mailing is required. (2)(d)4. Unit owner meetings may be held by video conference; an annual meeting so held needs a board quorum physically present, and is recorded and kept as an official record. (2)(d)2.
+- **Statutory requirement**: Notice of a unit owner meeting other than the annual meeting is mailed, hand delivered or e-mailed and posted conspicuously on the condominium property within the time the bylaws set, or at least 14 continuous days before if the bylaws are silent, with an affidavit or USPS certificate of mailing. (2)(d)4. The product uses the **Association**'s bylaws setting for the delivery period and 14 days for the website (#152).
 
 ## § 718.3026 — Competitive bids
 
@@ -107,7 +109,7 @@ As in `florida-720-sources.md`:
 
 ## Interpretations – needs legal review
 
-L-34 to L-38 were approved for counsel in D-270. L-39 to L-44 are proposed by this research and are not yet confirmed. Existing questions in `florida-720-sources.md` that also reach condominiums: L-1 (public versus protected postings), L-4 (bid threshold measurement), L-6 (a firm's **Manager** as an "employee of the association"), L-7 (in-state storage), L-8 (written request) and L-23 (counting notice periods).
+L-34 to L-38 were approved for counsel in D-270. L-39 to L-46 are proposed by this research and are not yet confirmed. Existing questions in `florida-720-sources.md` that also reach condominiums: L-1 (public versus protected postings), L-4 (bid threshold measurement), L-6 (a firm's **Manager** as an "employee of the association"), L-7 (in-state storage), L-8 (written request) and L-23 (counting notice periods).
 
 | # | Question | Our working reading | Text |
 | --- | --- | --- | --- |
@@ -122,6 +124,8 @@ L-34 to L-38 were approved for counsel in D-270. L-39 to L-44 are proposed by th
 | L-42 (proposed) | Is the 7-day rule for documents "to be considered and voted on" limited to **Unit Owners' Meetings**, or does it also cover **Board Meetings**? | Unit owner meetings only: it sits in item m, which is about unit owner meetings; board meeting documents follow item n's deadline. | § 718.111(12)(g)2.m.–n. |
 | L-43 (proposed) | Does one timeshare unit take the whole condominium out of the website duty? | Yes on the text: the duty applies to a condominium "which does not contain timeshare units." Such a condominium is accepted as voluntary (D-250). | § 718.111(12)(g)1.; § 718.103(30) |
 | L-44 (proposed) | In a phased condominium, which units count toward 25: units declared so far, or units planned for later phases? | Units in the condominium as declared and amended so far; planned phases count once added. The declared count is the **Manager**'s statement (D-259). | § 718.111(12)(g)1.; § 718.103(31) |
+| L-45 (proposed) | Does "at least once each quarter" mean each calendar quarter (January to March, and so on), or any rolling three months? | Calendar quarters: the plain sense of "quarter" in an association's fiscal and reporting language. The **Reminder** and the owner-questions warning count Board Meetings by calendar quarter (D-267, D-274). | § 718.112(2)(c) |
+| L-46 (proposed) | Does an adjourned **Unit Owners' Meeting** need a fresh notice? | Only if the adjournment was not announced before the meeting adjourned: an unannounced reconvening is a meeting "other than an annual meeting" and takes the (2)(d)4. notice; an announced one needs none, as under Chapter 720. | § 718.112(2)(d)4. |
 
 ## Product choices
 
@@ -135,5 +139,7 @@ Recorded in `docs/product/decisions.md`. Product choices that touch Chapter 718 
 - Notice duties for physical posting, mailing and affidavits are shown and checked off, never blocking; website posting never counts as physical posting (D-264).
 - Video conference **Notices** require a link, a telephone number and a physical address; a **Notice** can't be **Published** without them (D-272), and a **Reminder** asks for the recording (D-265).
 - Items that may not exist (k, l, o, p, q) allow "none exists" or "not applicable" with a reason (D-266).
-- A quarterly **Board Meeting** **Reminder** and an owner-questions warning, never blocking (D-267).
+- A quarterly **Board Meeting** **Reminder** and an owner-questions warning, never blocking (D-267). Owner questions are an **Agenda Item** kind on a condominium's **Board Meeting** (D-274).
+- A budget meeting is marked by a "Proposed annual budget" **Agenda Item** flag on either meeting type (D-273).
+- A condominium's notice affidavit is **Published** under Affidavits when uploaded (D-275).
 - Two launch checklist lines: the website address in the Division online account, and the **Board** rule designating the notice posting location (D-269).

@@ -22,9 +22,9 @@ import {
 
 const EASTERN = "America/New_York";
 const CENTRAL = "America/Chicago";
-const SETTINGS: NoticeSettings = { membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false };
+const SETTINGS: NoticeSettings = { governingChapter: "720", membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false };
 
-const PLAIN: AgendaFlags = { assessment: null, parcelUseRuleChange: false, petitionReceivedOn: null };
+const PLAIN: AgendaFlags = { assessment: null, parcelUseRuleChange: false, petitionReceivedOn: null, proposedBudget: false };
 
 function deadline(
   date: string,
@@ -153,7 +153,7 @@ describe("the flags on a Board Meeting's Agenda Items", () => {
     ],
     [
       "every flag on one item",
-      [{ assessment: "special", parcelUseRuleChange: true, petitionReceivedOn: "2026-11-02" }],
+      [{ assessment: "special", parcelUseRuleChange: true, petitionReceivedOn: "2026-11-02", proposedBudget: false }],
       "14 days",
       FOURTEEN_DAYS,
       ["special_assessment", "parcel_use_rule_change", "owner_petition"],
@@ -415,5 +415,72 @@ describe("an owner petition's 'place by' date (§ 720.303(2)(d))", () => {
     ["2027-01-15", "2027-03-16"],
   ])("received %s: placed on an agenda by %s", (received, placeBy) => {
     expect(petitionPlaceBy(received)).toBe(placeBy);
+  });
+});
+
+describe("a condominium's deadlines (§ 718.112(2)(c)–(e), § 718.111(12)(g)2.m, D-264)", () => {
+  const CONDO: NoticeSettings = { ...SETTINGS, governingChapter: "718" };
+  const startsAt = localInstant("2026-12-14", "18:30", EASTERN);
+  const FORTY_EIGHT = "2026-12-12T23:30:00.000Z";
+  const FOURTEEN = "2026-11-30T23:30:00.000Z";
+  const board = (agenda: Partial<AgendaFlags>) =>
+    noticeDeadline({
+      meetingType: "board_meeting",
+      meetingKind: "regular",
+      agenda: [{ ...PLAIN, ...agenda }],
+      startsAt,
+      timeZone: EASTERN,
+      settings: CONDO,
+      publishAt: new Date("2000-01-01T00:00:00Z"),
+    });
+  const owners = (meetingKind: "annual" | "special" | "adjourned", settings: Partial<NoticeSettings> = {}, announced = false) =>
+    noticeDeadline({
+      meetingType: "members_meeting",
+      meetingKind,
+      announcedBeforeAdjournment: announced,
+      startsAt,
+      timeZone: EASTERN,
+      settings: { ...CONDO, ...settings },
+      publishAt: new Date("2000-01-01T00:00:00Z"),
+    });
+
+  it.each<[string, Partial<AgendaFlags>, string, string[]]>([
+    ["no flag", {}, FORTY_EIGHT, []],
+    ["a special assessment", { assessment: "special" }, FOURTEEN, ["special_assessment"]],
+    ["a unit-use rule change", { parcelUseRuleChange: true }, FOURTEEN, ["parcel_use_rule_change"]],
+    ["a proposed annual budget", { proposedBudget: true }, FOURTEEN, ["proposed_budget"]],
+    ["an owner petition, which keeps the 48 hours", { petitionReceivedOn: "2026-11-02" }, FORTY_EIGHT, []],
+  ])("gives a Board Meeting with %s its period", (_label, flags, expected, setBy) => {
+    const result = board(flags);
+    expect(result.websiteDeadline?.toISOString()).toBe(expected);
+    expect(result.setBy).toEqual(setBy);
+  });
+
+  it("ignores the budget flag for Chapter 720, and keeps its petition rule", () => {
+    const hoa = (flags: Partial<AgendaFlags>) =>
+      deadline("2026-12-14", "18:30", EASTERN, undefined, { agenda: [{ ...PLAIN, ...flags }] });
+    expect(hoa({ proposedBudget: true }).setBy).toEqual([]);
+    expect(hoa({ petitionReceivedOn: "2026-11-02" }).setBy).toEqual(["owner_petition"]);
+  });
+
+  it("puts every Unit Owners' Meeting on the website 14 days ahead", () => {
+    for (const kind of ["annual", "special", "adjourned"] as const) {
+      const result = owners(kind);
+      expect(result.period).toBe("14 days");
+      expect(result.websiteDeadline?.toISOString()).toBe(FOURTEEN);
+      expect(result.mayNeedFourteenDays).toBe(false);
+    }
+  });
+
+  it("delivers an annual meeting's notice 14 days ahead whatever the bylaws say, and any other by the bylaws", () => {
+    expect(owners("annual", { membersMeetingNoticeDays: 30 }).deliveryDeadline?.toISOString()).toBe(FOURTEEN);
+    expect(owners("special", { membersMeetingNoticeDays: 30 }).deliveryDeadline?.toISOString()).toBe(
+      "2026-11-14T23:30:00.000Z",
+    );
+    expect(owners("adjourned", { membersMeetingNoticeDays: 14 }).deliveryDeadline?.toISOString()).toBe(FOURTEEN);
+  });
+
+  it("has none for an adjourned meeting announced before adjournment (L-46)", () => {
+    expect(owners("adjourned", {}, true)).toMatchObject({ period: null, none: "announced_before_adjournment" });
   });
 });

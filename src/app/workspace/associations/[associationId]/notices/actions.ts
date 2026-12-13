@@ -71,6 +71,7 @@ function agendaItemDetails(form: FormData): AgendaItemDetails {
     assessmentNature: text(form, "assessmentNature"),
     parcelUseRuleChange: form.get("parcelUseRuleChange") === "on",
     petitionReceivedOn: form.get("ownerPetition") === "on" ? text(form, "petitionReceivedOn") : null,
+    proposedBudget: form.get("proposedBudget") === "on",
     conflictDisclosure: text(form, "conflictDisclosure"),
     bidRequestId: text(form, "bidRequestId") || null,
   };
@@ -349,21 +350,29 @@ export async function uploadNoticeAffidavitAction(
   form: FormData,
 ): Promise<FormState> {
   const actor = await managerActor(associationId);
+  const ticked = form.getAll("redactionConfirmed").map(String);
   let version = 0;
-  const refused = await attempt(async () => {
-    ({ version } = await peopleServices().run(uploadNoticeAffidavit, actor, {
-      associationId,
-      noticeId,
-      uploadId: text(form, "affidavitUploadId"),
-      fileName: text(form, "affidavitUploadIdName"),
-    }));
-  });
+  let documentId: string | null = null;
+  const refused = await attempt(
+    async () => {
+      ({ version, documentId } = await peopleServices().run(uploadNoticeAffidavit, actor, {
+        associationId,
+        noticeId,
+        uploadId: text(form, "affidavitUploadId"),
+        fileName: text(form, "affidavitUploadIdName"),
+        // A condominium's affidavit is Published under Affidavits as it is uploaded (D-275).
+        signedOn: form.has("signedOn") ? text(form, "signedOn") : null,
+        authorisingDirector: form.has("authorisingDirector") ? text(form, "authorisingDirector") : null,
+        redactionConfirmed: ticked,
+      }));
+    },
+    // Every ticked item, one per line, to tick again after a problem.
+    { ...typedValues(form), redactionConfirmed: ticked.join("\n") },
+  );
   if (refused) return refused;
   refresh();
-  return {
-    problem: null,
-    saved: version > 1 ? `Affidavit version ${version} kept. Every earlier version is kept too.` : "Affidavit kept.",
-  };
+  const kept = version > 1 ? `Affidavit version ${version} kept. Every earlier version is kept too.` : "Affidavit kept.";
+  return { problem: null, saved: documentId ? `${kept} Published to the Owner Area under Affidavits.` : kept };
 }
 
 /** A one-time address for the browser to upload evidence of posting on the previous website to. */

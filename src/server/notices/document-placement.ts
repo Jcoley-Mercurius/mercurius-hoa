@@ -36,6 +36,7 @@ export function placementRule(meetingType: MeetingType, kind: AgendaItemKind): P
       return { posted: "always", inBoardPacket };
     case "business":
     case "bid_request":
+    case "owner_questions":
       return { posted: chosen(meetingType === "members_meeting"), inBoardPacket };
   }
 }
@@ -108,15 +109,23 @@ export function isChosen(rule: SettingRule): rule is { chosen: true; byDefault: 
 
 /**
  * Why a kind of item can't go on this meeting's agenda, or null. Closed sessions
- * are for a Board Meeting ((2)(b)); a governing-document amendment item is for a
- * Members' Meeting (§ 720.306(1)(e)).
+ * are for a Board Meeting; a governing-document amendment item is for a
+ * Members' Meeting (§ 720.306(1)(e)) or a Unit Owners' Meeting. An Owner
+ * questions item is a condominium Board Meeting's (§ 718.112(2)(c), D-274).
  */
 export function kindProblem(meetingType: MeetingType, kind: AgendaItemKind, words: Words): string | null {
+  const condominium = words.chapter === "718";
   if (kind === "governing_document_amendment" && meetingType !== "members_meeting") {
-    return `A governing-document amendment item goes on a ${words.membersMeeting}'s agenda (§ 720.306(1)(e)).`;
+    return `A governing-document amendment item goes on a ${words.membersMeeting}'s agenda${condominium ? "." : " (§ 720.306(1)(e))."}`;
   }
   if (kind === "closed_session" && meetingType !== "board_meeting") {
-    return "Only a Board Meeting can hold a closed session (§ 720.303(2)(b)).";
+    return `Only a Board Meeting can hold a closed session${condominium ? "." : " (§ 720.303(2)(b))."}`;
+  }
+  if (kind === "owner_questions") {
+    if (!condominium) return "An Owner questions item is for a condominium's Board Meeting (§ 718.112(2)(c)).";
+    if (meetingType !== "board_meeting") {
+      return "An Owner questions item goes on a Board Meeting's agenda: it is the opportunity for Unit Owners to ask questions of the Board (§ 718.112(2)(c)).";
+    }
   }
   return null;
 }
@@ -125,23 +134,33 @@ export function kindProblem(meetingType: MeetingType, kind: AgendaItemKind, word
  * Why an item's flags can't go on this meeting's agenda, or null. The
  * Assessment, Parcel-use rule change and Owner petition flags are the Board
  * Meeting rules of § 720.303(2)(c)2 and (2)(d) (D-076); a Members' Meeting's
- * deadline never depends on them.
+ * deadline never depends on them. In a condominium they are the Board Meeting
+ * rules of § 718.112(2)(c)1., and the Proposed annual budget flag, a
+ * condominium's only, may go on either meeting (§ 718.112(2)(e)1., D-273).
  */
 export function flagsProblem(meetingType: MeetingType, flags: AgendaFlags, words: Words): string | null {
+  const condominium = words.chapter === "718";
+  if (flags.proposedBudget && !condominium) {
+    return "The Proposed annual budget flag is for a condominium's meetings (§ 718.112(2)(e)1.).";
+  }
   if (meetingType === "board_meeting") return null;
   if (flags.assessment !== null || flags.parcelUseRuleChange || flags.petitionReceivedOn !== null) {
-    return `The Assessment, ${words.parcel}-use rule change and Owner petition flags are for a Board Meeting's agenda (§ 720.303(2)(c)2, (2)(d)).`;
+    return `The Assessment, ${words.parcel}-use rule change and Owner petition flags are for a Board Meeting's agenda (${
+      condominium ? "§ 718.112(2)(c)1." : "§ 720.303(2)(c)2, (2)(d)"
+    }).`;
   }
   return null;
 }
 
 /** The kinds of item that are saved only with a document attached, and keep one. */
-export function documentRequired(kind: AgendaItemKind): string | null {
+export function documentRequired(kind: AgendaItemKind, words: Words): string | null {
   switch (kind) {
     case "manager_conflict":
       return "Attach a copy of every contract and transactional document for the proposed activity (§ 468.4335(3)).";
     case "governing_document_amendment":
-      return "Attach the full text of the proposed amendment, with additions underlined and deletions struck through, or a “Substantial rewording” notation (§ 720.306(1)(e)).";
+      return words.chapter === "718"
+        ? "Attach the full text of the proposed amendment."
+        : "Attach the full text of the proposed amendment, with additions underlined and deletions struck through, or a “Substantial rewording” notation (§ 720.306(1)(e)).";
     default:
       return null;
   }

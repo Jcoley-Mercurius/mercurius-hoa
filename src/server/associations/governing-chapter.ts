@@ -17,3 +17,10 @@ export function isGoverningChapter(value: unknown): value is GoverningChapter {
 export function governingChapterName(chapter: GoverningChapter): string {
   return chapter === "718" ? "Chapter 718 (condominium association)" : "Chapter 720 (homeowners' association)";
 }
+
+/** A database row with its governing chapter read as one: the column is checked to be 720 or 718. */
+export function withChapter<T extends { governingChapter: string }>(
+  row: T,
+): Omit<T, "governingChapter"> & { governingChapter: GoverningChapter } {
+  return { ...row, governingChapter: row.governingChapter as GoverningChapter };
+}

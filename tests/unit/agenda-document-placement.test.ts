@@ -94,10 +94,10 @@ describe("which items a meeting carries", () => {
   });
 
   it.each([
-    ["no flag", { assessment: null, parcelUseRuleChange: false, petitionReceivedOn: null }, false],
-    ["an assessment", { assessment: "regular", parcelUseRuleChange: false, petitionReceivedOn: null }, true],
-    ["a parcel-use rule change", { assessment: null, parcelUseRuleChange: true, petitionReceivedOn: null }, true],
-    ["an owner petition", { assessment: null, parcelUseRuleChange: false, petitionReceivedOn: "2026-11-02" }, true],
+    ["no flag", { assessment: null, parcelUseRuleChange: false, petitionReceivedOn: null, proposedBudget: false }, false],
+    ["an assessment", { assessment: "regular", parcelUseRuleChange: false, petitionReceivedOn: null, proposedBudget: false }, true],
+    ["a parcel-use rule change", { assessment: null, parcelUseRuleChange: true, petitionReceivedOn: null, proposedBudget: false }, true],
+    ["an owner petition", { assessment: null, parcelUseRuleChange: false, petitionReceivedOn: "2026-11-02", proposedBudget: false }, true],
   ] as const)("takes %s at a Board Meeting, and only no flag at a Members' Meeting", (_label, flags, refused) => {
     expect(flagsProblem("board_meeting", flags, wordsFor("720"))).toBeNull();
     const problem = flagsProblem("members_meeting", flags, wordsFor("720"));
@@ -106,9 +106,12 @@ describe("which items a meeting carries", () => {
   });
 
   it("requires documents on conflict and amendment items only", () => {
-    expect(documentRequired("manager_conflict")).toMatch(/§ 468.4335\(3\)/);
-    expect(documentRequired("governing_document_amendment")).toMatch(/full text .*\(§ 720.306\(1\)\(e\)\)\.$/);
-    for (const kind of ["business", "bid_request", "closed_session"] as const) expect(documentRequired(kind)).toBeNull();
+    const words = wordsFor("720");
+    expect(documentRequired("manager_conflict", words)).toMatch(/§ 468.4335\(3\)/);
+    expect(documentRequired("governing_document_amendment", words)).toMatch(/full text .*\(§ 720.306\(1\)\(e\)\)\.$/);
+    for (const kind of ["business", "bid_request", "closed_session", "owner_questions"] as const) {
+      expect(documentRequired(kind, words)).toBeNull();
+    }
   });
 });
 
@@ -118,10 +121,10 @@ describe("a posted document's deadline", () => {
     documentDeadline({
       meetingType: "board_meeting",
       meetingKind: options.emergency ? "emergency" : "regular",
-      agenda: [{ assessment: options.special ? "special" : null, parcelUseRuleChange: false, petitionReceivedOn: null }],
+      agenda: [{ assessment: options.special ? "special" : null, parcelUseRuleChange: false, petitionReceivedOn: null, proposedBudget: false }],
       startsAt,
       timeZone: EASTERN,
-      settings: { membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false },
+      settings: { governingChapter: "720", membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false },
       publishAt,
     });
 
