@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { ACCESS_REQUEST_CHANNELS, PROMPT_AFTER_BUSINESS_DAYS, REFUSAL_REASONS } from "@/lib/access-requests";
+import { ACCESS_REQUEST_CHANNELS, PROMPT_AFTER_BUSINESS_DAYS, REFUSAL_LABELS } from "@/lib/access-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { listAccessRequests, type AccessRequestSummary } from "@/server/owner-area/access-requests";
 import { peopleServices } from "@/server/people/runtime";
-import { requireManagerOf } from "../../../session";
+import { requireManagerOf, wordsOf } from "../../../session";
 import { RecordAccessRequestForm } from "./forms";
 
 export const metadata: Metadata = { title: "Access Requests" };
@@ -32,6 +32,7 @@ function openStatus(request: AccessRequestSummary): string {
 export default async function AccessRequestsPage({ params }: Props) {
   const { associationId } = await params;
   await requireManagerOf(associationId);
+  const words = await wordsOf(associationId);
   const { database, clock } = peopleServices();
   const { open, decided, timeZone, today } = await listAccessRequests(database, associationId, clock.now());
   const base = `/associations/${associationId}/access-requests`;
@@ -40,7 +41,7 @@ export default async function AccessRequestsPage({ params }: Props) {
     <main className="mx-auto max-w-5xl px-6 py-10">
       <h1 className="text-3xl font-semibold">Access Requests</h1>
       <p className="mt-4 max-w-prose">
-        Parcel Owners&apos; written requests for Owner Area access, from the website&apos;s form or recorded by you from
+        {words.parcelOwners}&apos; written requests for Owner Area access, from the website&apos;s form or recorded by you from
         paper or e-mail. Match each to the Roster, then grant it, refuse it with a reason, or hold it until the Roster is
         updated. Requests and decisions are kept for 7 years and never published.
       </p>
@@ -100,7 +101,7 @@ export default async function AccessRequestsPage({ params }: Props) {
           For a request that came by post, by hand or by e-mail, including from someone who couldn&apos;t complete the
           website form&apos;s check. Attach the original: it is the written request.
         </p>
-        <RecordAccessRequestForm associationId={associationId} today={today} />
+        <RecordAccessRequestForm associationId={associationId} today={today} words={words} />
       </section>
 
       <section aria-labelledby="decided-heading" className="mt-12 border-t border-border pt-8">
@@ -131,7 +132,7 @@ export default async function AccessRequestsPage({ params }: Props) {
                     {request.state.kind === "granted"
                       ? `Granted to ${request.state.grantedTo}`
                       : request.state.kind === "refused"
-                        ? `Refused: ${REFUSAL_REASONS[request.state.reason].label}`
+                        ? `Refused: ${REFUSAL_LABELS[request.state.reason]}`
                         : null}
                   </td>
                   <td className="py-2">

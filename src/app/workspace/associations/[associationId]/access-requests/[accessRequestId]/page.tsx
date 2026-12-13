@@ -2,13 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { ACCESS_REQUEST_CHANNELS, PROMPT_AFTER_BUSINESS_DAYS, REFUSAL_REASONS } from "@/lib/access-requests";
+import { ACCESS_REQUEST_CHANNELS, PROMPT_AFTER_BUSINESS_DAYS, REFUSAL_LABELS } from "@/lib/access-requests";
+import type { Words } from "@/lib/words";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { personKey, viewAccessRequest, type SuggestedPerson } from "@/server/owner-area/access-requests";
 import { peopleServices } from "@/server/people/runtime";
 import { listReminders } from "@/server/reminders/queries";
 import { remindersOn } from "@/server/reminders/reminders";
-import { requireManagerOf } from "../../../../session";
+import { requireManagerOf, wordsOf } from "../../../../session";
 import { RecordReminders } from "../../reminders";
 import { GrantForm, GrantToOtherForm, HoldForm, RefuseForm } from "../forms";
 
@@ -27,14 +28,14 @@ const DONE: Record<string, string> = {
 };
 
 /** What matched, in words. */
-function matchWords(s: SuggestedPerson): string {
+function matchWords(s: SuggestedPerson, { parcel }: Words): string {
   if (s.clean) return s.nameMatch === "entity" ? "Entity name and address match" : "Name and address match";
-  const words: string[] = [];
-  if (s.parcelMatch) words.push(`Holds the Parcel at that address (${s.parcelMatch.parcelId})`);
-  if (s.nameMatch === "exact") words.push("Name matches, at a different address");
-  if (s.nameMatch === "entity") words.push("Acts for the entity named, at a different address");
-  if (s.sameSurname) words.push("same surname");
-  return words.join("; ");
+  const matched: string[] = [];
+  if (s.parcelMatch) matched.push(`Holds the ${parcel} at that address (${s.parcelMatch.parcelId})`);
+  if (s.nameMatch === "exact") matched.push("Name matches, at a different address");
+  if (s.nameMatch === "entity") matched.push("Acts for the entity named, at a different address");
+  if (s.sameSurname) matched.push("same surname");
+  return matched.join("; ");
 }
 
 /**
@@ -45,6 +46,7 @@ export default async function AccessRequestPage({ params, searchParams }: Props)
   const { associationId, accessRequestId } = await params;
   const { done } = await searchParams;
   await requireManagerOf(associationId);
+  const words = await wordsOf(associationId);
   const { database, clock } = peopleServices();
   const now = clock.now();
   const [request, reminders] = await Promise.all([
@@ -83,7 +85,7 @@ export default async function AccessRequestPage({ params, searchParams }: Props)
             {request.state.kind === "granted" &&
               `Granted to ${request.state.grantedTo} on ${formatInstant(request.state.decidedAt, timeZone)} by ${request.state.decidedBy}`}
             {request.state.kind === "refused" &&
-              `Refused on ${formatInstant(request.state.decidedAt, timeZone)} by ${request.state.decidedBy}: ${REFUSAL_REASONS[request.state.reason].label}${request.state.detail ? `. ${request.state.detail}` : ""}`}
+              `Refused on ${formatInstant(request.state.decidedAt, timeZone)} by ${request.state.decidedBy}: ${REFUSAL_LABELS[request.state.reason]}${request.state.detail ? `. ${request.state.detail}` : ""}`}
             {request.overdue && (
               <p className="mt-1 font-semibold">
                 Waiting {request.businessDaysWaiting} business days: more than {PROMPT_AFTER_BUSINESS_DAYS}.
@@ -129,8 +131,8 @@ export default async function AccessRequestPage({ params, searchParams }: Props)
               Who on the Roster it may be from
             </h2>
             <p className="mb-6 max-w-prose">
-              People whose name matches, or who hold a Parcel at the address given. Granting e-mails a link to set up the
-              login, where they confirm their Parcels.
+              People whose name matches, or who hold a {words.parcel} at the address given. Granting e-mails a link to set
+              up the login, where they confirm their {words.parcels}.
             </p>
             {request.suggestions.length === 0 ? (
               <p className="max-w-prose">
@@ -154,10 +156,10 @@ export default async function AccessRequestPage({ params, searchParams }: Props)
                           </span>
                         )}
                       </p>
-                      <p className="mt-1">{matchWords(s)}</p>
+                      <p className="mt-1">{matchWords(s, words)}</p>
                       {s.newSinceHold && <p className="mt-1 font-semibold">New on the Roster since the request was put on hold</p>}
                       <p className="mt-1 text-muted-foreground">
-                        {s.parcels.length === 1 ? "Parcel" : "Parcels"}:{" "}
+                        {s.parcels.length === 1 ? words.parcel : words.parcels}:{" "}
                         {s.parcels.map((p) => `${p.parcelId}, ${p.propertyAddress}`).join("; ")}
                       </p>
                       {s.hasLogin ? (
@@ -173,7 +175,7 @@ export default async function AccessRequestPage({ params, searchParams }: Props)
             {request.others.length > 0 && (
               <details className="mt-6">
                 <summary className="cursor-pointer underline underline-offset-4">Grant to someone else on the Roster</summary>
-                <GrantToOtherForm associationId={associationId} accessRequestId={request.id} others={request.others} />
+                <GrantToOtherForm associationId={associationId} accessRequestId={request.id} others={request.others} words={words} />
               </details>
             )}
           </section>

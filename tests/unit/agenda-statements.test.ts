@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { wordsFor } from "@/lib/words";
 import { agendaStatements, PETITION_SPEAKING_RIGHT, type AgendaItemMarks } from "@/lib/agenda";
 
 /**
@@ -68,7 +69,7 @@ describe("the statements an Agenda Item prints", () => {
       ],
     ],
   ] satisfies [string, AgendaItemMarks, unknown[]][])("%s", (_label, item, expected) => {
-    expect(agendaStatements(item)).toEqual(expected);
+    expect(agendaStatements(item, wordsFor("720"))).toEqual(expected);
   });
 
   it("states the 3-minute speaking right", () => {

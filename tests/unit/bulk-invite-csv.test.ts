@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { wordsFor } from "@/lib/words";
 import { BULK_INVITE_TEMPLATE, personKey, readBulkInvite } from "@/server/owner-area/bulk-invite-csv";
 import type { StoredRoster } from "@/server/roster/store";
 
@@ -51,7 +52,7 @@ describe("the bulk-invite CSV (D-146)", () => {
   it("has its own three columns, matched loosely like the Roster's", () => {
     expect(BULK_INVITE_TEMPLATE).toBe("Parcel ID,Owner name,E-mail\r\n");
     const plan = readBulkInvite("parcel_id,OWNER NAME,email\r\n10- 0003,  bo   banks ,BO@Example.test", {
-      roster: roster(),
+      roster: roster(), words: wordsFor("720"),
       withLogin: NONE,
       invitedOpen: NONE,
     });
@@ -71,7 +72,7 @@ describe("the bulk-invite CSV (D-146)", () => {
 
   it("falls back to the owner's notice e-mail, and invites an owner of several Parcels once", () => {
     const plan = readBulkInvite(csv("10-0001,Ada Ames,", "10-0002,Ada Ames,"), {
-      roster: roster(),
+      roster: roster(), words: wordsFor("720"),
       withLogin: NONE,
       invitedOpen: new Set([personKey({ ownerId: "ada" })]),
     });
@@ -84,14 +85,14 @@ describe("the bulk-invite CSV (D-146)", () => {
   it("takes an address given on any of a person's rows, but refuses two different ones", () => {
     expect(
       readBulkInvite(csv("10-0001,Ada Ames,", "10-0002,Ada Ames,ada@example.test"), {
-        roster: roster(),
+        roster: roster(), words: wordsFor("720"),
         withLogin: NONE,
         invitedOpen: NONE,
       }).invitations,
     ).toMatchObject([{ email: "ada@example.test", emailFrom: "file", rows: [2, 3] }]);
     expect(
       readBulkInvite(csv("10-0001,Ada Ames,a@example.test", "10-0002,Ada Ames,b@example.test"), {
-        roster: roster(),
+        roster: roster(), words: wordsFor("720"),
         withLogin: NONE,
         invitedOpen: NONE,
       }).problems,
@@ -100,7 +101,7 @@ describe("the bulk-invite CSV (D-146)", () => {
 
   it("matches an entity's representative by name, never the entity, and never uses the entity's notice e-mail", () => {
     const plan = readBulkInvite(csv("10-0004,Dee Price,dee@example.test", "10-0004,Delta LLC,", "10-0004,dee price,"), {
-      roster: roster(),
+      roster: roster(), words: wordsFor("720"),
       withLogin: NONE,
       invitedOpen: NONE,
     });
@@ -115,7 +116,7 @@ describe("the bulk-invite CSV (D-146)", () => {
     ]);
 
     expect(
-      readBulkInvite(csv("10-0004,Dee Price,"), { roster: roster(), withLogin: NONE, invitedOpen: NONE }).problems,
+      readBulkInvite(csv("10-0004,Dee Price,"), { roster: roster(), words: wordsFor("720"), withLogin: NONE, invitedOpen: NONE }).problems,
     ).toEqual([
       { row: 2, message: "Dee Price needs an e-mail: a representative is never invited at the entity's notice e-mail." },
     ]);
@@ -134,7 +135,7 @@ describe("the bulk-invite CSV (D-146)", () => {
         "10-0001,Ada Ames,shared@example.test",
         "10-0004,Dee Price,shared@example.test",
       ),
-      { roster: roster(), withLogin: NONE, invitedOpen: NONE },
+      { roster: roster(), words: wordsFor("720"), withLogin: NONE, invitedOpen: NONE },
     );
     expect(plan.problems).toEqual([
       { row: 2, message: "Parcel 10-9999 isn't on the Roster." },
@@ -150,7 +151,7 @@ describe("the bulk-invite CSV (D-146)", () => {
 
   it("leaves out people who already have a login, without calling it a problem", () => {
     const plan = readBulkInvite(csv("10-0003,Bo Banks,bo@example.test", "10-0003,Cy Banks,cy@example.test"), {
-      roster: roster(),
+      roster: roster(), words: wordsFor("720"),
       withLogin: new Set([personKey({ ownerId: "bo" })]),
       invitedOpen: NONE,
     });
@@ -160,11 +161,11 @@ describe("the bulk-invite CSV (D-146)", () => {
   });
 
   it("refuses a file with no rows, or with columns it doesn't know", () => {
-    expect(readBulkInvite(BULK_INVITE_TEMPLATE, { roster: roster(), withLogin: NONE, invitedOpen: NONE }).problems).toEqual([
+    expect(readBulkInvite(BULK_INVITE_TEMPLATE, { roster: roster(), words: wordsFor("720"), withLogin: NONE, invitedOpen: NONE }).problems).toEqual([
       { row: null, message: "The file has no rows below its header." },
     ]);
     expect(
-      readBulkInvite("Parcel ID,Owner name,Telephone\r\n10-0003,Bo Banks,555", { roster: roster(), withLogin: NONE, invitedOpen: NONE })
+      readBulkInvite("Parcel ID,Owner name,Telephone\r\n10-0003,Bo Banks,555", { roster: roster(), words: wordsFor("720"), withLogin: NONE, invitedOpen: NONE })
         .problems,
     ).toContainEqual({ row: 1, message: `"Telephone" isn't a column in the template.` });
   });

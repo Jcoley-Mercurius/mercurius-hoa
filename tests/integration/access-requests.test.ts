@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+import { wordsFor } from "@/lib/words";
 import { listAuditEntries } from "@/server/associations/queries";
 import { localDate } from "@/server/clock/calendar";
 import { createCommandRunner } from "@/server/commands/command";
@@ -30,13 +31,14 @@ vi.setConfig({ testTimeout: 60_000 });
 const database = createDatabase();
 afterAll(() => database.close());
 
-const STATEMENT = accessRequestStatement("Test Lakes");
+const STATEMENT = accessRequestStatement("Test Lakes", wordsFor("720"));
 
 /** Asks for access on the public form, as the browser does, passing the fake human check. */
 async function askOnline(setup: Setup, details: { name: string; propertyAddress: string; email?: string }, check = fakeHumanCheck()) {
   const email = details.email ?? uniqueEmail("requester");
   const outcome = await requestAccessOnline(setup.services, check, browser(), setup.associationId, {
     ...details,
+    words: wordsFor("720"),
     email,
     telephone: "",
     statement: STATEMENT,
@@ -222,7 +224,7 @@ describe("Access Requests", () => {
     const setup = await launchedAssociation(database);
     const { services, associationId, clock } = setup;
     const email = uniqueEmail("requester");
-    const details = { name: "Grace Hopper", propertyAddress: "13 Egret Run", email, telephone: "", statement: STATEMENT };
+    const details = { name: "Grace Hopper", propertyAddress: "13 Egret Run", email, telephone: "", statement: STATEMENT, words: wordsFor("720") };
 
     // A failed check is its own outcome: the form then points to the Management Firm (D-165).
     expect(await requestAccessOnline(services, fakeHumanCheck(false), browser(), associationId, { ...details, token: "anything" })).toEqual({

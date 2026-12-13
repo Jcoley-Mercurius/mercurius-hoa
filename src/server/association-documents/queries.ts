@@ -15,6 +15,8 @@ import type { Database, Tx } from "@/server/db/database";
 import { accessibilityWarning } from "@/server/files/pdf-accessibility";
 import { documentStopsBeingCurrentOn, recordDisposal, type DisposalDate } from "@/server/retention/disposal-dates";
 import { retentionRulesDraft } from "@/server/retention/draft";
+import { wordsFor } from "@/lib/words";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { copyOrNoticeDuty, type CopyOrNoticeKind } from "./copy-or-notice";
 import {
   certificateDueOn,
@@ -565,9 +567,9 @@ export async function getRetentionRulesWorkspace(
 ): Promise<RetentionRulesWorkspace> {
   return database.inAssociation(associationId, async (tx) => {
     const association = await associationCalendar(tx, associationId, new Date());
-    const { legalName } = await tx
+    const { legalName, governingChapter } = await tx
       .selectFrom("association")
-      .select("legalName")
+      .select(["legalName", "governingChapter"])
       .where("id", "=", associationId)
       .executeTakeFirstOrThrow();
     const savedDraft =
@@ -580,7 +582,11 @@ export async function getRetentionRulesWorkspace(
     const documents = await workspaceDocuments(tx, association);
     return {
       savedDraft,
-      appDraft: retentionRulesDraft({ associationName: legalName, longerRetentionYears: association.longerRetentionYears }),
+      appDraft: retentionRulesDraft({
+        associationName: legalName,
+        longerRetentionYears: association.longerRetentionYears,
+        words: wordsFor(governingChapter as GoverningChapter),
+      }),
       rules: documents.find((document) => document.section === "retention_rules") ?? null,
     };
   });

@@ -7,8 +7,8 @@ import type { PublicSite } from "@/server/site/public-site";
 export function noAccessMessage(site: PublicSite): string {
   return (
     `This login doesn't have access to the ${site.displayName} Owner Area. ` +
-    "The Owner Area is only for Parcel Owners on the Association's Roster, so tenants and other residents can't have access. " +
-    `If you own a Parcel here, contact ${site.firm.name}.`
+    `The Owner Area is only for ${site.words.parcelOwners} on the Association's Roster, so tenants and other residents can't have access. ` +
+    `If you own a ${site.words.parcel} here, contact ${site.firm.name}.`
   );
 }
 

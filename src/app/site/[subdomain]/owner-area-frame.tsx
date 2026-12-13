@@ -93,7 +93,7 @@ export function OwnerAreaFrame({
               Don&apos;t share your login
             </h2>
             <p className="mt-2 max-w-prose">
-              This area is for Parcel Owners of {site.displayName}. Don&apos;t share your login: each owner has their
+              This area is for {site.words.parcelOwners} of {site.displayName}. Don&apos;t share your login: each owner has their
               own.
             </p>
             <AcknowledgeBannerForm subdomain={subdomain} />

@@ -3,6 +3,8 @@ import "server-only";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 
+import { wordsFor, type Words } from "@/lib/words";
+import { getGoverningChapter } from "@/server/associations/queries";
 import { currentReplacement } from "@/server/demo/reset";
 import { managedAssociations, type ManagedAssociation } from "@/server/people/invitations";
 import { currentRequest, peopleServices } from "@/server/people/runtime";
@@ -48,3 +50,14 @@ export async function requireManagerOf(
   }
   return { person, association, associations };
 }
+
+/**
+ * The words a Workspace screen uses for Parcel, Parcel Owner and Members'
+ * Meeting, from the governing chapter of the Association it covers (D-257).
+ * Read once per request.
+ */
+export const wordsOf = cache(async (associationId: string): Promise<Words> => {
+  const chapter = await getGoverningChapter(peopleServices().database, associationId);
+  if (!chapter) notFound();
+  return wordsFor(chapter);
+});

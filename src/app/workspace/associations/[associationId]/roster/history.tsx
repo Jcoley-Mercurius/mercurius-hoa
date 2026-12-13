@@ -1,4 +1,5 @@
 import { formatInstant } from "@/lib/format";
+import type { Words } from "@/lib/words";
 import type { AuditEntry } from "@/server/associations/queries";
 
 type Detail = Record<string, unknown>;
@@ -17,27 +18,27 @@ const OWNER_FIELDS: Record<string, string> = {
 };
 
 /** What a Roster change did, in a few words. E-mail and telephone are named, never shown (D-061). */
-function describe(entry: AuditEntry): string {
+function describe(entry: AuditEntry, { parcel, parcels }: Words): string {
   const d = (entry.detail ?? {}) as Detail;
   switch (entry.command) {
     case "roster.apply_upload": {
       const parts = [
-        `${list(d.parcelsAdded).length} Parcels added`,
+        `${list(d.parcelsAdded).length} ${parcels} added`,
         `${list(d.parcelsChanged).length} changed`,
         `${list(d.parcelsRemoved).length} removed`,
       ];
       return `Uploaded the Roster CSV: ${parts.join(", ")}`;
     }
     case "roster.add_parcel":
-      return `Added Parcel ${d.parcel}, owned by ${d.owner}`;
+      return `Added ${parcel} ${d.parcel}, owned by ${d.owner}`;
     case "roster.edit_parcel":
-      return `Changed Parcel ${d.parcel}`;
+      return `Changed ${parcel} ${d.parcel}`;
     case "roster.remove_parcel":
-      return `Took Parcel ${d.parcel} off the Roster`;
+      return `Took ${parcel} ${d.parcel} off the Roster`;
     case "roster.add_owner":
-      return `Added ${d.owner} as an owner of Parcel ${d.parcel}`;
+      return `Added ${d.owner} as an owner of ${parcel} ${d.parcel}`;
     case "roster.remove_owner":
-      return `Took ${d.owner} off Parcel ${d.parcel}`;
+      return `Took ${d.owner} off ${parcel} ${d.parcel}`;
     case "roster.edit_owner": {
       // In the edit form's order: the stored detail (jsonb) sorts its keys by length.
       const changed = Object.keys((d.changes ?? {}) as Detail);
@@ -68,7 +69,7 @@ function describe(entry: AuditEntry): string {
 }
 
 /** The latest Roster changes, newest first, with who made them, when, and why. */
-export function RosterHistory({ entries, timeZone }: { entries: AuditEntry[]; timeZone: string }) {
+export function RosterHistory({ entries, timeZone, words }: { entries: AuditEntry[]; timeZone: string; words: Words }) {
   if (entries.length === 0) return <p>No changes yet.</p>;
   return (
     <ol className="space-y-3">
@@ -77,7 +78,7 @@ export function RosterHistory({ entries, timeZone }: { entries: AuditEntry[]; ti
         const losing = list(d.losingAccess);
         return (
           <li key={i} className="border-l-4 border-border pl-4">
-            <p className="font-semibold">{describe(entry)}</p>
+            <p className="font-semibold">{describe(entry, words)}</p>
             {losing.length > 0 && <p>Ended Owner Area access for {losing.join(", ")}, confirmed.</p>}
             {typeof d.reason === "string" && <p>Reason: {d.reason}</p>}
             <p className="text-muted-foreground">

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import type { Words } from "@/lib/words";
+import { associationWords } from "@/server/associations/words";
 import { localDate } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
 import { isCalendarDate, optionalText, requiredText } from "@/server/commands/fields";
@@ -72,10 +74,12 @@ export const applyRosterUpload = defineCommand<ApplyRosterUploadInput, { parcels
     const { tx, associationId } = context;
     const stored = await loadRoster(tx, associationId);
     const current = rosterContents(stored);
+    const words = await associationWords(tx, associationId);
     const parsed = readRosterUpload(input.csv, {
       today: await today(context),
       current,
       revoked: revokedConsents(stored),
+      words,
     });
     if (!parsed.roster) {
       const count = parsed.problems.length;
@@ -94,7 +98,7 @@ export const applyRosterUpload = defineCommand<ApplyRosterUploadInput, { parcels
           this.name,
           named.length > 0
             ? `This upload ends Owner Area access for ${listOf(named)}. Confirm the removals to apply it.`
-            : "This upload removes Parcels or owners. Confirm the removals to apply it.",
+            : `This upload removes ${words.parcels} or owners. Confirm the removals to apply it.`,
         );
       }
       if (!sameNames(input.confirmed.losingAccess, named)) {
@@ -271,12 +275,13 @@ export const addParcel = defineCommand<
   associationId: (input) => input.associationId,
   async execute(context, input) {
     const { tx, now, associationId } = context;
-    const parcelIdentification = requiredText(this.name, "The parcel ID", input.parcelIdentification);
+    const words = await associationWords(tx, associationId);
+    const parcelIdentification = requiredText(this.name, `The ${words.parcel.toLowerCase()} ID`, input.parcelIdentification);
     const propertyAddress = requiredText(this.name, "The property address", input.propertyAddress);
     const stored = await loadRoster(tx, associationId);
     const existing = parcelByKey(stored, parcelIdentification);
     if (existing?.removedAt === null) {
-      throw new CommandRefused(this.name, `Parcel ${existing.parcelId} is already on the Roster.`);
+      throw new CommandRefused(this.name, `${words.parcel} ${existing.parcelId} is already on the Roster.`);
     }
 
     let parcelId = existing?.id;
@@ -320,12 +325,13 @@ export const editParcel = defineCommand<
   associationId: (input) => input.associationId,
   async execute({ tx, associationId }, input) {
     const stored = await loadRoster(tx, associationId);
-    const parcel = currentParcel(this.name, stored, input.parcelId);
+    const words = await associationWords(tx, associationId);
+    const parcel = currentParcel(this.name, stored, input.parcelId, words);
     const next = {
       parcelIdentification:
         input.changes.parcelIdentification === undefined
           ? parcel.parcelId
-          : requiredText(this.name, "The parcel ID", input.changes.parcelIdentification),
+          : requiredText(this.name, `The ${words.parcel.toLowerCase()} ID`, input.changes.parcelIdentification),
       propertyAddress:
         input.changes.propertyAddress === undefined
           ? parcel.propertyAddress
@@ -335,7 +341,7 @@ export const editParcel = defineCommand<
     if (clash && clash.id !== parcel.id) {
       throw new CommandRefused(
         this.name,
-        `Parcel ID ${clash.parcelId} is already ${clash.removedAt ? "on record for a Parcel taken off the Roster" : "on the Roster"}.`,
+        `${words.parcel} ID ${clash.parcelId} is already ${clash.removedAt ? `on record for a ${words.parcel} taken off the Roster` : "on the Roster"}.`,
       );
     }
 
@@ -360,7 +366,7 @@ export const removeParcel = defineCommand<WithReason & WithConfirmation & { parc
   async execute(context, input) {
     const { tx, now, associationId } = context;
     const stored = await loadRoster(tx, associationId);
-    const parcel = currentParcel(this.name, stored, input.parcelId);
+    const parcel = currentParcel(this.name, stored, input.parcelId, await associationWords(tx, associationId));
     const holdings = stored.holdings.filter((h) => h.parcelId === parcel.id);
     const losing = confirmLoss(this.name, stored, input, (next) => ({
       ...next,
@@ -390,10 +396,11 @@ export const addOwnerToParcel = defineCommand<
   associationId: (input) => input.associationId,
   async execute(context, input) {
     const stored = await loadRoster(context.tx, context.associationId);
-    const parcel = currentParcel(this.name, stored, input.parcelId);
+    const words = await associationWords(context.tx, context.associationId);
+    const parcel = currentParcel(this.name, stored, input.parcelId, words);
     const owner = await chooseOwner(context, this.name, stored, input.owner);
     if (stored.holdings.some((h) => h.parcelId === parcel.id && h.ownerId === owner.id)) {
-      throw new CommandRefused(this.name, `${owner.name} already owns Parcel ${parcel.parcelId}.`);
+      throw new CommandRefused(this.name, `${owner.name} already owns ${words.parcel} ${parcel.parcelId}.`);
     }
     await hold(context, parcel.id, owner.id);
     return {
@@ -412,9 +419,10 @@ export const removeOwnerFromParcel = defineCommand<
   associationId: (input) => input.associationId,
   async execute(context, input) {
     const stored = await loadRoster(context.tx, context.associationId);
-    const parcel = currentParcel(this.name, stored, input.parcelId);
+    const words = await associationWords(context.tx, context.associationId);
+    const parcel = currentParcel(this.name, stored, input.parcelId, words);
     const holding = stored.holdings.find((h) => h.parcelId === parcel.id && h.ownerId === input.ownerId);
-    if (!holding) throw new CommandRefused(this.name, "That owner doesn't own this Parcel.");
+    if (!holding) throw new CommandRefused(this.name, `That owner doesn't own this ${words.parcel}.`);
     const name = ownerName(stored, holding.ownerId);
     const losing = confirmLoss(this.name, stored, input, (next) => ({
       ...next,
@@ -646,7 +654,10 @@ export const exportRoster = defineCommand<
     const day = await today(context);
     return {
       output: {
-        csv: rosterCsv(contents, { includeContacts: input.includeContacts }),
+        csv: rosterCsv(contents, {
+          includeContacts: input.includeContacts,
+          words: await associationWords(context.tx, context.associationId),
+        }),
         fileName: `roster-${day}${input.includeContacts ? "-with-contacts" : ""}.csv`,
       },
       audit: {
@@ -738,9 +749,9 @@ async function today({ tx, now, associationId }: CommandContext): Promise<string
   return localDate(now, timeZone);
 }
 
-function currentParcel(command: string, stored: StoredRoster, id: string) {
+function currentParcel(command: string, stored: StoredRoster, id: string, words: Words) {
   const parcel = stored.parcels.find((p) => p.id === id);
-  if (!parcel || parcel.removedAt !== null) throw new CommandRefused(command, "That Parcel isn't on the Roster.");
+  if (!parcel || parcel.removedAt !== null) throw new CommandRefused(command, `That ${words.parcel} isn't on the Roster.`);
   return parcel;
 }
 

@@ -13,6 +13,7 @@ import {
   setHomepagePhoto,
 } from "@/server/associations/commands";
 import { formatCalendarDate } from "@/lib/format";
+import { wordsFor } from "@/lib/words";
 import { addDays, localDate } from "@/server/clock/calendar";
 import type { FakeClock } from "@/server/clock/clock";
 import { createCommandRunner, type Actor } from "@/server/commands/command";
@@ -731,7 +732,7 @@ export async function seedHeronReach({
   const adoptRetentionRules = async () => {
     const { draftId } = await run(saveRetentionRulesDraft, DANA_WHITFIELD, {
       associationId,
-      body: retentionRulesDraft({ associationName: HERON_REACH.legalName, longerRetentionYears: null }),
+      body: retentionRulesDraft({ associationName: HERON_REACH.legalName, longerRetentionYears: null, words: wordsFor("720") }),
     });
     const { documentId } = await run(adoptRetentionRulesDraft, DANA_WHITFIELD, {
       associationId,
@@ -1118,7 +1119,7 @@ async function askOnTheForm(run: ReturnType<typeof createCommandRunner>, associa
   await run(submitAccessRequest, { kind: "person", id: randomUUID(), name: request.name }, {
     associationId,
     ...request,
-    statement: accessRequestStatement(HERON_REACH.displayName),
+    statement: accessRequestStatement(HERON_REACH.displayName, wordsFor("720")),
   });
 }
 

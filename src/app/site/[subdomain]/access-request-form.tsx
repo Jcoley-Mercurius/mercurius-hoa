@@ -15,11 +15,14 @@ import { requestAccessAction, type AccessRequestFormState } from "./access-reque
 export function AccessRequestForm({
   subdomain,
   statement,
+  parcel,
   widget,
   fallback,
 }: {
   subdomain: string;
   statement: string;
+  /** The chapter's word for a Parcel (D-257). */
+  parcel: string;
   widget: HumanCheckWidget;
   /** "Can't complete this check? Contact <Management Firm> instead", with their details. */
   fallback: React.ReactNode;
@@ -35,7 +38,7 @@ export function AccessRequestForm({
       <div key={state.round}>
         <Field label="Your full name" name="name" autoComplete="name" defaultValue={typed("name")} required />
         <Field
-          label="The property address of your Parcel"
+          label={`The property address of your ${parcel}`}
           hint="The address of the home or lot you own here, not your mailing address if it's different."
           name="propertyAddress"
           defaultValue={typed("propertyAddress")}

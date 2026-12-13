@@ -3,7 +3,10 @@ import { randomBytes } from "node:crypto";
 import { hashPassword } from "better-auth/crypto";
 import { sql } from "kysely";
 
+import { wordsFor, type Words } from "@/lib/words";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { siteStatus } from "@/server/associations/site-status";
+import { associationWords } from "@/server/associations/words";
 import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
 import type { Database, Tx } from "@/server/db/database";
 import { siteOrigin } from "@/server/env";
@@ -64,7 +67,7 @@ export const inviteOwner = defineCommand<InviteOwnerInput, { invitationId: strin
     await refuseUnlessLive(this.name, context.tx, context.associationId);
     const person = await rosterPersonFacts(context.tx, input.person);
     if (!person) throw new CommandRefused(this.name, "There is no such person on the Roster.");
-    refuseIneligible(this.name, person);
+    refuseIneligible(this.name, person, association.words);
     if (person.accessId) throw new CommandRefused(this.name, `${person.name} already has an Owner Area login.`);
 
     const sent = await sendOwnerInvitation(this.name, context, association, input.person, person, email);
@@ -143,12 +146,12 @@ export async function sendOwnerInvitation(
       `${person.name},`,
       "",
       accessRequestId
-        ? `Your request for access to the Owner Area of ${association.name}'s website has been granted. The Owner Area is where the Association's official documents are posted for Parcel Owners.`
-        : `You're invited to the Owner Area of ${association.name}'s website, where the Association's official documents are posted for Parcel Owners.`,
+        ? `Your request for access to the Owner Area of ${association.name}'s website has been granted. The Owner Area is where the Association's official documents are posted for ${association.words.parcelOwners}.`
+        : `You're invited to the Owner Area of ${association.name}'s website, where the Association's official documents are posted for ${association.words.parcelOwners}.`,
       "",
       login
         ? "You already have a Mercurius HOA login with this address. Open this link and sign in to accept:"
-        : "Open this link to accept. You'll confirm that you own your Parcel and choose a password:",
+        : `Open this link to accept. You'll confirm that you own your ${association.words.parcel} and choose a password:`,
       link,
       "",
       `The link works once and expires on ${formatExpiry(expiresAt, association.timeZone)}. If it expires, ask ${contact} for a new one.`,
@@ -186,6 +189,7 @@ async function bulkInviteContext(tx: Tx, associationId: string, now: Date): Prom
     roster,
     withLogin: new Set(grants.map(key)),
     invitedOpen: new Set(open.filter((row) => asInvitation(row, now).status === "open").map(key)),
+    words: await associationWords(tx, associationId),
   };
 }
 
@@ -269,7 +273,7 @@ export const bulkInviteOwners = defineCommand<BulkInviteInput, { invited: number
   },
 });
 
-export function refuseIneligible(command: string, person: RosterPersonFacts) {
+export function refuseIneligible(command: string, person: RosterPersonFacts, words: Words) {
   switch (person.ineligible) {
     case null:
       return;
@@ -284,8 +288,8 @@ export function refuseIneligible(command: string, person: RosterPersonFacts) {
       throw new CommandRefused(
         command,
         person.onBehalfOf
-          ? `${person.onBehalfOf.name} holds no Parcel on the Roster, so ${person.name} can't have Owner Area access.`
-          : `${person.name} holds no Parcel on the Roster, so can't have Owner Area access.`,
+          ? `${person.onBehalfOf.name} holds no ${words.parcel} on the Roster, so ${person.name} can't have Owner Area access.`
+          : `${person.name} holds no ${words.parcel} on the Roster, so can't have Owner Area access.`,
       );
   }
 }
@@ -327,14 +331,17 @@ export const acceptOwnerInvitation = defineCommand<AcceptOwnerInvitationInput, {
     if (!person || person.ineligible) {
       throw new CommandRefused(
         this.name,
-        `The Roster no longer shows you as owning a Parcel in ${association.name}. Contact ${association.firmName ?? "the management office"}.`,
+        `The Roster no longer shows you as owning a ${association.words.parcel} in ${association.name}. Contact ${association.firmName ?? "the management office"}.`,
       );
     }
     if (person.accessId) throw new CommandRefused(this.name, `${person.name} already has an Owner Area login.`);
 
-    const statement = statementFor(association.name, person);
+    const statement = statementFor(association, person);
     if (input.statement === null) {
-      throw new CommandRefused(this.name, "Tick the statement to confirm that you own the Parcel and request access.");
+      throw new CommandRefused(
+        this.name,
+        `Tick the statement to confirm that you own the ${association.words.parcel} and request access.`,
+      );
     }
     if (input.statement !== statement) {
       throw new CommandRefused(
@@ -405,11 +412,12 @@ export const acceptOwnerInvitation = defineCommand<AcceptOwnerInvitationInput, {
   },
 });
 
-function statementFor(associationName: string, person: RosterPersonFacts): string {
+function statementFor(association: { name: string; words: Words }, person: RosterPersonFacts): string {
   return ownershipStatement({
-    associationName,
+    associationName: association.name,
     onBehalfOf: person.onBehalfOf,
     parcelIds: person.parcels.map((parcel) => parcel.parcelId),
+    words: association.words,
   });
 }
 
@@ -435,11 +443,13 @@ export type AssociationFacts = Awaited<ReturnType<typeof associationFacts>>;
 export async function associationFacts(tx: Tx, associationId: string) {
   const row = await tx
     .selectFrom("association")
-    .select(["legalName", "displayName", "demo", "timeZone", "subdomain", "firmName"])
+    .select(["legalName", "displayName", "demo", "timeZone", "subdomain", "firmName", "governingChapter"])
     .where("id", "=", associationId)
     .executeTakeFirstOrThrow();
   return {
     name: row.displayName ?? row.legalName,
+    /** The words its copy uses for Parcel and Parcel Owner (D-257). */
+    words: wordsFor(row.governingChapter as GoverningChapter),
     demo: row.demo,
     timeZone: row.timeZone,
     subdomain: row.subdomain,
@@ -561,7 +571,7 @@ export async function viewOwnerInvitation(
       name: person.name,
       onBehalfOf: person.onBehalfOf,
       parcels: person.parcels,
-      statement: person.ineligible ? null : statementFor(association.name, person),
+      statement: person.ineligible ? null : statementFor(association, person),
       existingLoginId: login?.id ?? null,
     };
   });

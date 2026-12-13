@@ -9,7 +9,7 @@ import { listContracts, type ContractStanding, type WorkspaceContract } from "@/
 import { peopleServices } from "@/server/people/runtime";
 import { listReminders } from "@/server/reminders/queries";
 import { remindersOn } from "@/server/reminders/reminders";
-import { requireManagerOf } from "../../../session";
+import { requireManagerOf, wordsOf } from "../../../session";
 import { RecordReminders } from "../reminders";
 import { TickLaunchContractsForm } from "../site-forms";
 import { EnterContractForm } from "./forms";
@@ -36,10 +36,11 @@ export default async function ContractsPage({ params }: Props) {
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
   const now = clock.now();
-  const [{ contracts }, record, reminders] = await Promise.all([
+  const [{ contracts }, record, reminders, words] = await Promise.all([
     listContracts(database, associationId, now),
     getAssociationRecord(database, associationId),
     listReminders(database, associationId, now),
+    wordsOf(associationId),
   ]);
   const onList = remindersOn(reminders, { kind: "contracts", id: associationId });
 
@@ -47,7 +48,7 @@ export default async function ContractsPage({ params }: Props) {
     <main className="mx-auto max-w-5xl px-6 py-10">
       <h1 className="text-3xl font-semibold">Contracts</h1>
       <p className="mt-4 max-w-prose">
-        Every contract under which the Association or its Parcel Owners have an obligation: the management agreement,
+        Every contract under which the Association or its {words.parcelOwners} have an obligation: the management agreement,
         leases and Vendors&apos; contracts. Owners see each one on the list of current contracts from its start date to its
         end date, without any value. Its document is posted only if you publish it.
       </p>

@@ -1,3 +1,5 @@
+import type { Words } from "@/lib/words";
+
 /**
  * What the full records export holds (D-073), table by table. Each exported
  * table becomes one CSV with every row the Association has, every version
@@ -6,13 +8,18 @@
  * database, so a new table can't be left out of the export unnoticed.
  */
 
+/** What a table's CSV is, for the export's README, in the Association's words. */
+export function aboutTable(table: Pick<ExportedTable, "about">, words: Words): string {
+  return typeof table.about === "string" ? table.about : table.about(words);
+}
+
 export interface ExportedTable {
   /** The table in the public schema. */
   table: string;
   /** Where its CSV sits in the export. */
   path: string;
-  /** What the CSV is, for the export's README. */
-  about: string;
+  /** What the CSV is, for the export's README, in the Association's words (D-257). */
+  about: string | ((words: Words) => string);
   /** Columns the rows are sorted by, oldest first where there is a time. */
   orderBy: readonly string[];
   /**
@@ -64,7 +71,7 @@ export const EXPORTED_TABLES: readonly ExportedTable[] = [
   { table: "agenda_item_document_version", path: "notices/agenda-item-document-versions.csv", about: "Every version of each agenda item document", orderBy: ["document_id", "version"] },
   { table: "agenda_item_document_publication", path: "notices/agenda-item-document-publications.csv", about: "Each agenda item document version Published", orderBy: ["published_at", "document_version_id"] },
   { table: "notice_withdrawal", path: "notices/withdrawals.csv", about: "Notices withdrawn, and why", orderBy: ["withdrawn_at", "notice_id"] },
-  { table: "notice_affidavit", path: "notices/affidavits.csv", about: "Every version of each Members' Meeting affidavit of notice", orderBy: ["notice_id", "version"] },
+  { table: "notice_affidavit", path: "notices/affidavits.csv", about: (words) => `Every version of each ${words.membersMeeting} affidavit of notice`, orderBy: ["notice_id", "version"] },
   { table: "notice_previous_posting", path: "notices/previous-website-postings.csv", about: "When a Notice was first posted on the previous website", orderBy: ["notice_id", "version"] },
   { table: "notice_duty_record", path: "notices/duties.csv", about: "Notice duties outside the app: posting, mailing and e-mail", orderBy: ["recorded_at", "notice_id", "duty"] },
 
@@ -110,7 +117,7 @@ export const EXPORTED_TABLES: readonly ExportedTable[] = [
   { table: "board_packet_share_open", path: "board-packets/share-link-opens.csv", about: "Each time a share link was opened", orderBy: ["opened_at", "id"] },
 
   // The Roster
-  { table: "roster_parcel", path: "roster/parcels.csv", about: "Parcels, including removed ones", orderBy: ["created_at", "id"] },
+  { table: "roster_parcel", path: "roster/parcels.csv", about: (words) => `${words.parcels}, including removed ones`, orderBy: ["created_at", "id"] },
   {
     table: "roster_owner",
     path: "roster/owners.csv",
@@ -118,7 +125,7 @@ export const EXPORTED_TABLES: readonly ExportedTable[] = [
     orderBy: ["created_at", "id"],
     contactColumns: ["notice_email", "telephone"],
   },
-  { table: "roster_holding", path: "roster/holdings.csv", about: "Who held each Parcel, and when", orderBy: ["sequence"] },
+  { table: "roster_holding", path: "roster/holdings.csv", about: (words) => `Who held each ${words.parcel}, and when`, orderBy: ["sequence"] },
   { table: "roster_representative", path: "roster/representatives.csv", about: "Entity owners' representatives, and when", orderBy: ["sequence"] },
 
   // The access history (D-060)

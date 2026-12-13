@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { formatCalendarDate, formatFileSize } from "@/lib/format";
+import type { Words } from "@/lib/words";
 import { certificateKindLabel } from "@/lib/association-documents";
 import {
   ownerAssociationDocuments,
@@ -45,11 +46,11 @@ export default async function AssociationDocumentsPage({ params }: Props) {
     <OwnerAreaFrame subdomain={subdomain} site={site} visitor={visitor} current="/owner-area/documents">
       <h1 className="text-3xl font-semibold">Association documents</h1>
       <p className="mt-4 max-w-prose">
-        The documents Florida law requires {site.displayName} to post for Parcel Owners (§ 720.303(4)(b)), in the order
+        The documents Florida law requires {site.displayName} to post for {site.words.parcelOwners} (§ 720.303(4)(b)), in the order
         the law lists them, followed by other documents the Association chooses to post.
       </p>
       {sections.map((section) => (
-        <DocumentSection key={section.info.section} section={section} />
+        <DocumentSection key={section.info.section} section={section} words={site.words} />
       ))}
     </OwnerAreaFrame>
   );
@@ -57,8 +58,10 @@ export default async function AssociationDocumentsPage({ params }: Props) {
 
 function DocumentSection({
   section: { info, documents, noneAsOf, bidListCount, contractCount, contracts, fiscalYears, directors },
+  words,
 }: {
   section: OwnerDocumentSection;
+  words: Words;
 }) {
   const headingId = `section-${info.section}`;
   return (
@@ -72,7 +75,7 @@ function DocumentSection({
           <p className="mt-3 max-w-prose">
             <Link href="/owner-area/contracts">Current contracts</Link>:{" "}
             {contractCount
-              ? `${contractCount} current ${contractCount === 1 ? "contract" : "contracts"} under which the Association or its Parcel Owners have an obligation.`
+              ? `${contractCount} current ${contractCount === 1 ? "contract" : "contracts"} under which the Association or its ${words.parcelOwners} have an obligation.`
               : "none listed."}
           </p>
           {bidListCount ? (

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { wordsFor } from "@/lib/words";
 import type { SectionStatus } from "@/server/association-documents/section-status";
 import { addDays, localInstant } from "@/server/clock/calendar";
 import type { SnapshotDirector, SnapshotDocuments } from "@/server/reminders/documents";
@@ -48,6 +49,7 @@ function documents(parts: Partial<SnapshotDocuments> = {}): SnapshotDocuments {
 function snapshot(parts: Partial<SnapshotDocuments> = {}, actions: ReminderAction[] = []): ReminderSnapshot {
   return {
     associationId: "assoc",
+    words: wordsFor("720"),
     timeZone: EASTERN,
     noticeSettings: { membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false },
     draftNotices: [],

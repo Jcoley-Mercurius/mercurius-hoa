@@ -16,6 +16,7 @@ import {
 import { bidRequestItemTitle } from "@/lib/agenda";
 import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
+import type { Words } from "@/lib/words";
 import type { BidRequestState, MeetingType, NoticeDuty } from "@/server/db/schema.generated";
 import { DEFAULT_SHARE_LINK_EXPIRY, SHARE_LINK_EXPIRIES } from "@/server/board-packets/share-link";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
@@ -126,10 +127,12 @@ function MeetingKindFields({
   meetingType,
   values = {},
   originals,
+  words,
 }: {
   state: FormState;
   meetingType: MeetingType;
   values?: KindValues;
+  words: Words;
   /** The Members' Meeting Notices an adjourned meeting may continue. */
   originals: NoticeChoice[];
 }) {
@@ -176,7 +179,7 @@ function MeetingKindFields({
         <>
           {originals.length === 0 ? (
             <p className="mb-5 max-w-prose rounded-md border-2 border-border p-4">
-              There is no other Members&apos; Meeting Notice yet. Enter the original meeting&apos;s Notice first, so this
+              There is no other {words.membersMeeting} Notice yet. Enter the original meeting&apos;s Notice first, so this
               one can link to it.
             </p>
           ) : (
@@ -205,7 +208,15 @@ function MeetingKindFields({
  * Starts a draft: a Board Meeting or a Members' Meeting, with its kind, date,
  * time and place. The meeting type can't change afterwards.
  */
-export function NewNoticeForm({ associationId, originals }: { associationId: string; originals: NoticeChoice[] }) {
+export function NewNoticeForm({
+  associationId,
+  originals,
+  words,
+}: {
+  associationId: string;
+  originals: NoticeChoice[];
+  words: Words;
+}) {
   const [state, action] = useRoundedAction(createNoticeAction.bind(null, associationId));
   const [meetingType, setMeetingType] = useState<MeetingType>(
     typed(state, "meetingType", "board_meeting") === "members_meeting" ? "members_meeting" : "board_meeting",
@@ -222,11 +233,17 @@ export function NewNoticeForm({ associationId, originals }: { associationId: str
         onChange={(event) => setMeetingType(event.target.value === "members_meeting" ? "members_meeting" : "board_meeting")}
         options={[
           { value: "board_meeting", label: "Board Meeting" },
-          { value: "members_meeting", label: "Members' Meeting" },
+          { value: "members_meeting", label: words.membersMeeting },
         ]}
       />
       {/* Changing the type starts its kind afresh. */}
-      <MeetingKindFields key={`${state.round}-${meetingType}`} state={state} meetingType={meetingType} originals={originals} />
+      <MeetingKindFields
+        key={`${state.round}-${meetingType}`}
+        state={state}
+        meetingType={meetingType}
+        originals={originals}
+        words={words}
+      />
       <DateAndTime state={state} />
       <TextAreaField label="Place" hint={PLACE_HINT} name="place" rows={2} defaultValue={typed(state, "place", null)} required />
       <SubmitButton>Start a draft</SubmitButton>
@@ -240,10 +257,12 @@ export function MeetingForm({
   meetingType,
   originals,
   meeting,
+  words,
 }: {
   associationId: string;
   noticeId: string;
   meetingType: MeetingType;
+  words: Words;
   /** The other Members' Meeting Notices, for an adjourned meeting's original. */
   originals: NoticeChoice[];
   meeting: KindValues & {
@@ -259,7 +278,14 @@ export function MeetingForm({
   return (
     <form action={action} noValidate>
       <FormProblem message={state.problem} />
-      <MeetingKindFields key={state.round} state={state} meetingType={meetingType} values={meeting} originals={originals} />
+      <MeetingKindFields
+        key={state.round}
+        state={state}
+        meetingType={meetingType}
+        values={meeting}
+        originals={originals}
+        words={words}
+      />
       <DateAndTime state={state} meetingDate={meeting.meetingDate} startTime={meeting.startTime} />
       <TextAreaField
         label="Place"
@@ -312,6 +338,8 @@ export interface AgendaContext {
   /** The working copy's meeting date, to check a petition item's "place by" date against. */
   meetingDate: string;
   timeZone: string;
+  /** The Association's words for Parcel and Members' Meeting (D-257). */
+  words: Words;
   /** Every Bid Request; an item may newly name only an Open or Bidding closed one. */
   bidRequests: BidRequestChoice[];
   /** The items on the Notice as published, or null while it is a draft. */
@@ -528,8 +556,8 @@ function ItemFields({
       <fieldset className="mb-5 max-w-2xl rounded-md border-2 border-border p-4">
         <legend className="px-1 font-semibold">Flags</legend>
         <p className="mb-4 text-muted-foreground">
-          A special assessment, a parcel-use rule change or an owner petition makes the notice period 14 days. The app
-          works the deadline out from the flags.
+          A special assessment, a {context.words.parcel.toLowerCase()}-use rule change or an owner petition makes the
+          notice period 14 days. The app works the deadline out from the flags.
         </p>
         <SelectField
           label="Assessment"
@@ -546,7 +574,7 @@ function ItemFields({
         {assessment !== "" && (
           <TextAreaField
             label="Nature of the assessment"
-            hint="Printed on the Notice with a statement that assessments will be considered (§ 720.303(2)(c)2), such as “$1,250 per parcel to repair the north lake seawall”."
+            hint={`Printed on the Notice with a statement that assessments will be considered (§ 720.303(2)(c)2), such as “$1,250 per ${context.words.parcel.toLowerCase()} to repair the north lake seawall”.`}
             name="assessmentNature"
             rows={2}
             defaultValue={typed(state, "assessmentNature", item?.assessmentNature)}
@@ -554,8 +582,8 @@ function ItemFields({
           />
         )}
         <CheckboxField
-          label="Parcel-use rule change (14 days)"
-          hint="An amendment to rules regarding parcel use (§ 720.303(2)(c)2)."
+          label={`${context.words.parcel}-use rule change (14 days)`}
+          hint={`An amendment to rules regarding ${context.words.parcel.toLowerCase()} use (§ 720.303(2)(c)2).`}
           name="parcelUseRuleChange"
           defaultChecked={checked("parcelUseRuleChange", item?.parcelUseRuleChange)}
         />
@@ -647,7 +675,7 @@ function AgendaItemRow({
         {item.position}. {item.title}
       </p>
       {item.description && <p className="mt-1 max-w-prose whitespace-pre-line">{item.description}</p>}
-      <AgendaStatements item={{ ...item, ownerPetition: item.petitionReceivedOn !== null }} />
+      <AgendaStatements item={{ ...item, ownerPetition: item.petitionReceivedOn !== null }} words={context.words} />
       {item.bidRequest && (
         <>
           <p className="mt-2">
@@ -710,9 +738,11 @@ function PlacementFields({
   meetingType,
   rules,
   current,
+  words,
 }: {
   state: FormState;
   meetingType: MeetingType;
+  words: Words;
   rules: { posted: SettingRule; inBoardPacket: SettingRule };
   current: { posted: boolean; inBoardPacket: boolean } | null;
 }) {
@@ -727,7 +757,7 @@ function PlacementFields({
       : rules.posted === "never"
         ? "Never posted: a closed session's documents go in the Board Packet only (L-24)."
         : meetingType === "members_meeting"
-          ? "Documents for a Members' Meeting are posted at least 7 days before it (§ 720.303(4)(b)1.l)."
+          ? `Documents for a ${words.membersMeeting} are posted at least 7 days before it (§ 720.303(4)(b)1.l).`
           : "Posted documents are listed under this meeting in the Owner Area, and the Notices Page says so. You post each one after the (5)(g) checklist.";
   return (
     <>
@@ -785,7 +815,7 @@ function ItemDocuments({ context, item }: { context: AgendaContext; item: Agenda
           <FormProblem message={state.problem} />
           <div key={state.round}>
             <DocumentFields state={state} required />
-            <PlacementFields state={state} meetingType={context.meetingType} rules={rules} current={null} />
+            <PlacementFields state={state} meetingType={context.meetingType} rules={rules} current={null} words={context.words} />
           </div>
           <SubmitButton>Attach document</SubmitButton>
           <SavedStatus message={state.saved} />
@@ -898,7 +928,13 @@ function PlacementForm({ context, item, document }: { context: AgendaContext; it
     <form action={action} aria-label={`Where it goes: ${document.title}`} noValidate>
       <FormProblem message={state.problem} />
       <div key={state.round}>
-        <PlacementFields state={state} meetingType={context.meetingType} rules={document.rule} current={document.placement} />
+        <PlacementFields
+          state={state}
+          meetingType={context.meetingType}
+          rules={document.rule}
+          current={document.placement}
+          words={context.words}
+        />
       </div>
       <SubmitButton>Save where it goes</SubmitButton>
       <SavedStatus message={state.saved} />
@@ -1046,10 +1082,12 @@ export function RelatedNoticeForm({
   noticeId,
   relatedNoticeId,
   options,
+  words,
 }: {
   associationId: string;
   noticeId: string;
   relatedNoticeId: string | null;
+  words: Words;
   /** The Association's other Notices. */
   options: { value: string; label: string }[];
 }) {
@@ -1059,7 +1097,7 @@ export function RelatedNoticeForm({
       <FormProblem message={state.problem} />
       <SelectField
         label="Related Notice (optional)"
-        hint="For example, the organisational Board Meeting after an annual Members' Meeting. The Notices Page links each to the other."
+        hint={`For example, the organisational Board Meeting after an annual ${words.membersMeeting}. The Notices Page links each to the other.`}
         name="relatedNoticeId"
         defaultValue={typed(state, "relatedNoticeId", relatedNoticeId)}
         options={[{ value: "", label: "None" }, ...options]}

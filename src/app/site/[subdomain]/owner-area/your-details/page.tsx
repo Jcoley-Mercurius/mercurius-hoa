@@ -53,7 +53,7 @@ export default async function YourDetailsPage({ params, searchParams }: Props) {
                 </dd>
               </>
             )}
-            <dt className="font-semibold">{detail.parcels.length === 1 ? "Parcel" : "Parcels"}</dt>
+            <dt className="font-semibold">{detail.parcels.length === 1 ? site.words.parcel : site.words.parcels}</dt>
             <dd>
               <ul className="space-y-1">
                 {detail.parcels.map((parcel) => (

@@ -3,6 +3,7 @@ import { BID_REQUEST_STATE_NAMES, CANDIDATE_SOURCE_NAMES, COMPETITIVE_BIDS_ANSWE
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { formatDollars } from "@/lib/money";
 import { meetingName, meetingWhen } from "@/lib/meetings";
+import type { Words } from "@/lib/words";
 import {
   asReceived,
   bidComparison,
@@ -94,6 +95,8 @@ export interface PacketBidRequestInput {
 
 export interface BoardPacketInput {
   associationName: string;
+  /** The Association's words for Parcel, for the agenda's statements (D-257). */
+  words: Words;
   timeZone: string;
   /** Today on the Association's calendar, YYYY-MM-DD: what an Open Bid Request is stamped "as of". */
   today: string;
@@ -200,7 +203,7 @@ export function boardPacket(input: BoardPacketInput): BoardPacket {
   const { notice, timeZone } = input;
   const content = notice.content;
   const at = (instant: Date) => formatInstant(instant, timeZone);
-  const meeting = meetingName(content);
+  const meeting = meetingName(content, input.words);
   const when = meetingWhen(content);
 
   const documents: PacketDocument[] = input.documents.map((document, index) => ({
@@ -235,7 +238,7 @@ export function boardPacket(input: BoardPacketInput): BoardPacket {
       position: item.position,
       title: item.title,
       description: item.description,
-      statements: agendaStatements({ ...item, ownerPetition: item.petitionReceivedOn !== null }),
+      statements: agendaStatements({ ...item, ownerPetition: item.petitionReceivedOn !== null }, input.words),
       inPacket: [
         ...own.map((document) => `Document ${document.number}: ${document.title}`),
         ...(section ? [`Section ${section.number}: ${section.heading}`] : []),

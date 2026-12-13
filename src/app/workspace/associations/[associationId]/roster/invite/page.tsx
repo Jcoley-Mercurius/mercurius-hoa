@@ -1,26 +1,28 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { BULK_INVITE_COLUMNS } from "@/server/owner-area/bulk-invite-csv";
-import { requireManagerOf } from "../../../../session";
+import type { Words } from "@/lib/words";
+import { bulkInviteColumns, type BulkInviteColumnKey } from "@/server/owner-area/bulk-invite-csv";
+import { requireManagerOf, wordsOf } from "../../../../session";
 import { BulkInviteForm } from "../forms";
 
 type Props = { params: Promise<{ associationId: string }> };
 
 export const metadata: Metadata = { title: "Invite owners in bulk" };
 
-const COLUMN_NOTES: Record<(typeof BULK_INVITE_COLUMNS)[number]["key"], string> = {
+const columnNotes = ({ parcel }: Words): Record<BulkInviteColumnKey, string> => ({
   parcelId: "As on the Roster. The row is matched to the Roster on this and the owner name.",
-  ownerName:
-    "An owner of that Parcel, as the Roster names them. For an entity owner, such as an LLC or trust, name one of its representatives: each gets their own login.",
+  ownerName: `An owner of that ${parcel}, as the Roster names them. For an entity owner, such as an LLC or trust, name one of its representatives: each gets their own login.`,
   email:
     "Where the invitation goes, which becomes their login. Leave it blank to use the owner's notice e-mail on the Roster. A representative always needs one here.",
-};
+});
 
 /** Inviting many owners at once from a CSV, with an error preview, never changing the Roster (D-146). */
 export default async function BulkInvitePage({ params }: Props) {
   const { associationId } = await params;
   await requireManagerOf(associationId);
+  const words = await wordsOf(associationId);
+  const notes = columnNotes(words);
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
@@ -29,7 +31,7 @@ export default async function BulkInvitePage({ params }: Props) {
       </p>
       <h1 className="mt-4 text-3xl font-semibold">Invite owners in bulk</h1>
       <p className="mt-4 max-w-prose">
-        Invite many owners to the Owner Area at once from a CSV of their parcel IDs, names and e-mail addresses. The
+        Invite many owners to the Owner Area at once from a CSV of their {words.parcel.toLowerCase()} IDs, names and e-mail addresses. The
         file is checked against the Roster first, and you see every problem, and who would be invited, before anything
         is sent. People who already have a login are left out, and an owner named on several rows is invited once.
       </p>
@@ -57,11 +59,11 @@ export default async function BulkInvitePage({ params }: Props) {
             </tr>
           </thead>
           <tbody>
-            {BULK_INVITE_COLUMNS.map((column) => (
+            {bulkInviteColumns(words).map((column) => (
               <tr key={column.key} className="border-b border-border align-top">
                 <th scope="row" className="py-2 pr-4 font-semibold whitespace-nowrap">{column.header}</th>
                 <td className="py-2 pr-4">{column.required ? "Yes" : "No"}</td>
-                <td className="py-2">{COLUMN_NOTES[column.key]}</td>
+                <td className="py-2">{notes[column.key]}</td>
               </tr>
             ))}
           </tbody>

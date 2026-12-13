@@ -119,6 +119,14 @@ export async function getAssociationRecord(
   });
 }
 
+/** The chapter governing an Association (D-258), or null for no such Association. */
+export async function getGoverningChapter(database: Database, associationId: string): Promise<GoverningChapter | null> {
+  return database.inAssociation(associationId, async (tx) => {
+    const row = await tx.selectFrom("association").select("governingChapter").where("id", "=", associationId).executeTakeFirst();
+    return row ? (row.governingChapter as GoverningChapter) : null;
+  });
+}
+
 export interface AuditEntry {
   occurredAt: Date;
   actor: { kind: ActorKind; id: string; name: string };

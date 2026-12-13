@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { wordsFor } from "@/lib/words";
 import { readCsvTable } from "@/server/roster/csv";
 import {
   diffChangesAnything,
@@ -39,7 +40,7 @@ function row(parcelId: string, property: string, owner: string, mailing = proper
   return cells;
 }
 
-const parse = (text: string) => parseRoster(text, { today: TODAY });
+const parse = (text: string) => parseRoster(text, { today: TODAY, words: wordsFor("720") });
 
 function contents(text: string): RosterContents {
   const { roster, problems } = parse(text);
@@ -403,7 +404,7 @@ describe("reading an upload against the Roster", () => {
       { name: "Maria Mendez", mailingAddress: "1 Egret Run", noticeEmail: null, telephone: "(239) 555-0101", representatives: [] },
     ],
   };
-  const read = (text: string) => readRosterUpload(text, { today: TODAY, current, revoked: [] });
+  const read = (text: string) => readRosterUpload(text, { today: TODAY, words: wordsFor("720"), current, revoked: [] });
 
   it("keeps the Roster's telephones when the file has no Telephone column", () => {
     const parsed = read("Parcel ID,Property address,Owner name,Mailing address\r\nA1,1 Egret Run,Maria Mendez,1 Egret Run");
@@ -440,7 +441,7 @@ describe("the Roster export", () => {
   };
 
   it("writes a row per Parcel, owner and representative, in parcel-ID order, quoting where it must", () => {
-    expect(rosterCsv(roster, { includeContacts: false })).toBe(
+    expect(rosterCsv(roster, { words: wordsFor("720"), includeContacts: false })).toBe(
       [
         "Parcel ID,Property address,Owner name,Mailing address,Representative,Representative basis",
         'B9,9 Ibis Lane,"Ann ""Annie"" Ray",9 Ibis Lane,,',
@@ -452,14 +453,14 @@ describe("the Roster export", () => {
   });
 
   it("parses back to the same Roster, with contacts or without", () => {
-    const withContacts = parse(rosterCsv(roster, { includeContacts: true }));
+    const withContacts = parse(rosterCsv(roster, { words: wordsFor("720"), includeContacts: true }));
     expect(withContacts.problems).toEqual([]);
     expect(diffChangesAnything(diffRoster(roster, withContacts.roster!))).toBe(false);
     const sandpiper = withContacts.roster?.owners.find((o) => o.name === "Sandpiper Holdings LLC");
     expect(sandpiper?.noticeEmail).toEqual(roster.owners[0]?.noticeEmail);
     expect(sandpiper?.telephone).toBe("(239) 555-0190");
 
-    const without = readRosterUpload(rosterCsv(roster, { includeContacts: false }), { today: TODAY, current: roster, revoked: [] });
+    const without = readRosterUpload(rosterCsv(roster, { words: wordsFor("720"), includeContacts: false }), { today: TODAY, words: wordsFor("720"), current: roster, revoked: [] });
     expect(without.problems).toEqual([]);
     expect(diffChangesAnything(diffRoster(roster, without.roster!))).toBe(false);
   });
@@ -482,7 +483,7 @@ describe("the Roster export", () => {
   };
 
   it("puts a ' before a cell a spreadsheet would read as a formula, quoting it where it must", () => {
-    expect(rosterCsv(risky, { includeContacts: true }).split("\r\n").slice(1)).toEqual([
+    expect(rosterCsv(risky, { words: wordsFor("720"), includeContacts: true }).split("\r\n").slice(1)).toEqual([
       `'-7,'+1 Egret Run,"'=HYPERLINK(""https://example.test"",""Click"")",'-5 Elm St,,,,,,'+1 239 555 0101`,
       `C2,2 Egret Run,"'@Home Trust, LLC",2 Egret Run,'=Ann Ray,'-Trustee,,,,`,
       "",
@@ -491,7 +492,7 @@ describe("the Roster export", () => {
 
   it("uploads an exported Roster again with nothing changed, guarded cells included", () => {
     for (const includeContacts of [true, false]) {
-      const read = readRosterUpload(rosterCsv(risky, { includeContacts }), { today: TODAY, current: risky, revoked: [] });
+      const read = readRosterUpload(rosterCsv(risky, { words: wordsFor("720"), includeContacts }), { today: TODAY, words: wordsFor("720"), current: risky, revoked: [] });
       expect(read.problems).toEqual([]);
       expect(diffChangesAnything(diffRoster(risky, read.roster!)), `includeContacts: ${includeContacts}`).toBe(false);
       expect(read.roster?.owners.map((o) => o.name).sort()).toEqual(risky.owners.map((o) => o.name).sort());

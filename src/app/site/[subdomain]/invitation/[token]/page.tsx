@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import type { Words } from "@/lib/words";
 import { viewOwnerInvitation, type OwnerInvitationView } from "@/server/owner-area/invitations";
 import { ownerAreaServices } from "@/server/people/runtime";
 import { publicSite } from "../../load";
@@ -22,7 +23,7 @@ function Page({ title, children }: { title: string; children: React.ReactNode })
 }
 
 /** Who the invitation is for, as the Roster has them. */
-function RosterPerson({ invitation }: { invitation: OwnerInvitationView }) {
+function RosterPerson({ invitation, words }: { invitation: OwnerInvitationView; words: Words }) {
   return (
     <dl className="mb-6 grid max-w-2xl grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-[auto_1fr]">
       <dt className="font-semibold">Name</dt>
@@ -35,7 +36,7 @@ function RosterPerson({ invitation }: { invitation: OwnerInvitationView }) {
           </dd>
         </>
       )}
-      <dt className="font-semibold">{invitation.parcels.length === 1 ? "Parcel" : "Parcels"}</dt>
+      <dt className="font-semibold">{invitation.parcels.length === 1 ? words.parcel : words.parcels}</dt>
       <dd>
         <ul className="space-y-1">
           {invitation.parcels.map((parcel) => (
@@ -95,7 +96,7 @@ export default async function OwnerInvitation({ params }: Props) {
     return (
       <Page title={title}>
         <p className="max-w-prose">
-          The Association&apos;s Roster no longer shows you as owning a Parcel here, so this invitation can&apos;t give
+          The Association&apos;s Roster no longer shows you as owning a {site.words.parcel} here, so this invitation can&apos;t give
           you access. If that&apos;s wrong, contact <FirmContact site={site} />.
         </p>
       </Page>
@@ -106,11 +107,11 @@ export default async function OwnerInvitation({ params }: Props) {
     <>
       <p className="mb-6 max-w-prose">
         {invitation.fromAccessRequest
-          ? `Your request for access to the Owner Area of ${site.displayName}'s website has been granted. The Owner Area is where the Association's official documents are posted for Parcel Owners.`
-          : `You're invited to the Owner Area of ${site.displayName}'s website, where the Association's official documents are posted for Parcel Owners.`}{" "}
+          ? `Your request for access to the Owner Area of ${site.displayName}'s website has been granted. The Owner Area is where the Association's official documents are posted for ${site.words.parcelOwners}.`
+          : `You're invited to the Owner Area of ${site.displayName}'s website, where the Association's official documents are posted for ${site.words.parcelOwners}.`}{" "}
         The Roster has you as:
       </p>
-      <RosterPerson invitation={invitation} />
+      <RosterPerson invitation={invitation} words={site.words} />
     </>
   );
 

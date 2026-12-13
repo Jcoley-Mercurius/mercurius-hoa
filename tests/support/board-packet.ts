@@ -1,3 +1,4 @@
+import { wordsFor } from "@/lib/words";
 import type { AttributedNote } from "@/server/bid-requests/bid-comparison";
 import type { BidVersionView, CandidateView, ScopeLineView } from "@/server/bid-requests/queries";
 import type { BoardPacketInput, PacketBidRequestInput } from "@/server/board-packets/packet";
@@ -145,6 +146,7 @@ export const LANDSCAPE: PacketBidRequestInput = {
 export function packetInput(overrides: Partial<BoardPacketInput> = {}): BoardPacketInput {
   return {
     associationName: "Heron Reach Homeowners' Association, Inc.",
+    words: wordsFor("720"),
     timeZone: "America/New_York",
     today: "2026-12-01",
     version: 1,

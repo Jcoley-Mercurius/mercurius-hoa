@@ -4,6 +4,8 @@ import { PDFDocument } from "pdf-lib";
 
 import { formatCalendarDate } from "@/lib/format";
 import { meetingName, meetingWhen } from "@/lib/meetings";
+import { wordsFor, type Words } from "@/lib/words";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { PDF_PRODUCER } from "@/server/board-packets/commands";
 import { localDate } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand, type Command, type CommandContext } from "@/server/commands/command";
@@ -34,10 +36,11 @@ export function printNotice(renderer: PdfRenderer): Command<{ associationId: str
     associationId: (input) => input.associationId,
     readsOnly: true,
     async execute(context, { noticeId }) {
-      const { versions, timeZone, associationName } = await publishedNotice(context, this.name, noticeId);
+      const { versions, timeZone, associationName, words } = await publishedNotice(context, this.name, noticeId);
       const latest = versions.at(-1)!;
       const document = await printableNotice({
         associationName,
+        words,
         timeZone,
         content: latest.content,
         version: latest.version,
@@ -62,13 +65,14 @@ export function exportMailingList(
     associationId: (input) => input.associationId,
     readsOnly: true,
     async execute(context, { noticeId, includeEmails }) {
-      const { versions, timeZone, associationName } = await publishedNotice(context, this.name, noticeId);
+      const { versions, timeZone, associationName, words } = await publishedNotice(context, this.name, noticeId);
       const { content } = versions.at(-1)!;
       const entries = mailingListEntries(rosterContents(await loadRoster(context.tx, context.associationId)), includeEmails);
       const today = localDate(context.now, timeZone);
       const document = await mailingList({
         associationName,
-        meeting: `${meetingName(content)}: ${meetingWhen(content)}`,
+        words,
+        meeting: `${meetingName(content, words)}: ${meetingWhen(content)}`,
         preparedOn: formatCalendarDate(today),
         includeEmails,
         entries,
@@ -114,7 +118,7 @@ async function publishedNotice(
   { tx, associationId }: CommandContext,
   command: string,
   noticeId: string,
-): Promise<{ versions: VersionRow[]; timeZone: string; associationName: string }> {
+): Promise<{ versions: VersionRow[]; timeZone: string; associationName: string; words: Words }> {
   const versions = /^[0-9a-f-]{36}$/.test(noticeId)
     ? ((await publishedVersions(tx, associationId, noticeId)).get(noticeId) ?? [])
     : [];
@@ -124,10 +128,15 @@ async function publishedNotice(
   }
   const association = await tx
     .selectFrom("association")
-    .select(["legalName", "timeZone"])
+    .select(["legalName", "timeZone", "governingChapter"])
     .where("id", "=", associationId)
     .executeTakeFirstOrThrow();
-  return { versions, timeZone: association.timeZone, associationName: association.legalName };
+  return {
+    versions,
+    timeZone: association.timeZone,
+    associationName: association.legalName,
+    words: wordsFor(association.governingChapter as GoverningChapter),
+  };
 }
 
 async function render(renderer: PdfRenderer, document: PrintableDocument) {

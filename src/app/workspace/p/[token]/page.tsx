@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 
 import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
-import { MEETING_TYPE_NAMES, meetingWhen } from "@/lib/meetings";
+import { meetingWhen } from "@/lib/meetings";
 import { PACKET_FOOTER } from "@/server/board-packets/packet";
 import { openShareLink } from "@/server/board-packets/sending";
 import { peopleServices } from "@/server/people/runtime";
@@ -51,7 +51,8 @@ export default async function SharedBoardPacket({ params }: Props) {
   }
 
   const { packet } = opened;
-  const meeting = `${MEETING_TYPE_NAMES[packet.meetingType]}, ${meetingWhen(packet)}`;
+  // Only a Board Meeting has a Board Packet (D-054), whatever the chapter.
+  const meeting = `Board Meeting, ${meetingWhen(packet)}`;
   const size = `PDF, ${packet.pageCount} ${packet.pageCount === 1 ? "page" : "pages"}, ${formatFileSize(packet.sizeBytes)}`;
   return (
     <Frame title="Board Packet">

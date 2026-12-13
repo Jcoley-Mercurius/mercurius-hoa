@@ -5,7 +5,7 @@ import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { getRetentionRulesWorkspace } from "@/server/association-documents/queries";
 import { getAssociationRecord } from "@/server/associations/queries";
 import { peopleServices } from "@/server/people/runtime";
-import { requireManagerOf } from "../../../../session";
+import { requireManagerOf, wordsOf } from "../../../../session";
 import { AdoptRetentionDraftForm, RetentionDraftForm } from "../forms";
 
 type Props = { params: Promise<{ associationId: string }> };
@@ -28,6 +28,7 @@ export default async function RetentionRulesPage({ params }: Props) {
     getAssociationRecord(database, associationId),
   ]);
   const timeZone = record?.timeZone ?? "America/New_York";
+  const words = await wordsOf(associationId);
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
@@ -38,8 +39,8 @@ export default async function RetentionRulesPage({ params }: Props) {
       </p>
       <h1 className="text-3xl font-semibold">Records retention rules</h1>
       <p className="mt-4 max-w-prose">
-        The Association must adopt written rules for keeping its official records and make them available to parcel
-        owners on its website (§ 720.303(4)(c)). Owners see them under Records retention rules in the Owner Area.
+        The Association must adopt written rules for keeping its official records and make them available to{" "}
+        {words.parcelOwners.toLowerCase()} on its website (§ 720.303(4)(c)). Owners see them under Records retention rules in the Owner Area.
       </p>
       <div className="mt-6 max-w-prose rounded-md border-2 border-border p-4">
         <h2 className="font-semibold">A starting point, not legal advice</h2>

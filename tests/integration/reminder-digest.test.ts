@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { wordsFor } from "@/lib/words";
 import { editAssociationRecord, launchSite } from "@/server/associations/commands";
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
@@ -120,7 +121,7 @@ describe("the weekday digest", { timeout: 120_000 }, () => {
     await services.run(submitAccessRequest, { kind: "person", id: randomUUID(), name: REQUESTER.name }, {
       associationId,
       ...REQUESTER,
-      statement: accessRequestStatement(NAME),
+      statement: accessRequestStatement(NAME, wordsFor("720")),
     });
     clock.set(at("2027-03-06T10:00:00"));
     expect((await job()).ran).toEqual([]);
@@ -175,7 +176,7 @@ describe("the weekday digest", { timeout: 120_000 }, () => {
       name: "Lin Existing",
       propertyAddress: "17 Egret Run",
       email: uniqueEmail("requester"),
-      statement: accessRequestStatement(NAME),
+      statement: accessRequestStatement(NAME, wordsFor("720")),
     });
     const sent = digests.sent.length;
     clock.set(at("2027-03-15T07:00:00"));

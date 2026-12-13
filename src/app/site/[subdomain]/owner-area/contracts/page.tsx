@@ -29,7 +29,7 @@ export default async function CurrentContractsPage({ params }: Props) {
     <OwnerAreaFrame subdomain={subdomain} site={site} visitor={visitor} current="/owner-area/contracts">
       <h1 className="text-3xl font-semibold">Current contracts</h1>
       <p className="mt-4 max-w-prose">
-        Every current contract or document under which {site.displayName} or its Parcel Owners have an obligation
+        Every current contract or document under which {site.displayName} or its {site.words.parcelOwners} have an obligation
         (§ 720.303(4)(b)1.e), from the day it starts until it ends.
       </p>
 

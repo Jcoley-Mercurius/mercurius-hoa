@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { wordsFor } from "@/lib/words";
 import { localInstant } from "@/server/clock/calendar";
 import type { AgendaItemKind, MeetingType } from "@/server/db/schema.generated";
 import { documentDeadline } from "@/server/notices/deadline";
@@ -43,53 +44,53 @@ describe("what the Manager may choose", () => {
   it("posts a Board Meeting document, keeping it in the Board Packet or not", () => {
     const rule = placementRule("board_meeting", "business");
     expect(placement(rule, { posted: true })).toEqual({ posted: true, inBoardPacket: true });
-    expect(placementProblem(rule, { posted: true, inBoardPacket: false })).toBeNull();
+    expect(placementProblem(rule, { posted: true, inBoardPacket: false }, wordsFor("720"))).toBeNull();
     expect(placement(rule, { posted: true, inBoardPacket: false })).toEqual({ posted: true, inBoardPacket: false });
   });
 
   it("refuses a Board Meeting document that goes nowhere", () => {
-    expect(placementProblem(placementRule("board_meeting", "bid_request"), { posted: false, inBoardPacket: false })).toBe(
+    expect(placementProblem(placementRule("board_meeting", "bid_request"), { posted: false, inBoardPacket: false }, wordsFor("720"))).toBe(
       "A document goes in the Board Packet, is posted to the Owner Area, or both.",
     );
   });
 
   it("never posts a closed-session document, nor takes it out of the Board Packet", () => {
     const rule = placementRule("board_meeting", "closed_session");
-    expect(placementProblem(rule, { posted: true })).toMatch(/never posted/);
-    expect(placementProblem(rule, { inBoardPacket: false })).toMatch(/always goes in the Board Packet/);
+    expect(placementProblem(rule, { posted: true }, wordsFor("720"))).toMatch(/never posted/);
+    expect(placementProblem(rule, { inBoardPacket: false }, wordsFor("720"))).toMatch(/always goes in the Board Packet/);
     expect(placement(rule, { posted: true })).toEqual({ posted: false, inBoardPacket: true });
   });
 
   it("always posts conflict documents and full-text amendments", () => {
-    expect(placementProblem(placementRule("board_meeting", "manager_conflict"), { posted: false })).toMatch(/always posted/);
-    expect(placementProblem(placementRule("members_meeting", "governing_document_amendment"), { posted: false })).toMatch(
+    expect(placementProblem(placementRule("board_meeting", "manager_conflict"), { posted: false }, wordsFor("720"))).toMatch(/always posted/);
+    expect(placementProblem(placementRule("members_meeting", "governing_document_amendment"), { posted: false }, wordsFor("720"))).toMatch(
       /always posted/,
     );
     // A conflict document may still leave the Board Packet: it is posted.
-    expect(placementProblem(placementRule("board_meeting", "manager_conflict"), { inBoardPacket: false })).toBeNull();
+    expect(placementProblem(placementRule("board_meeting", "manager_conflict"), { inBoardPacket: false }, wordsFor("720"))).toBeNull();
   });
 
   it("keeps a Members' Meeting document out of a Board Packet it doesn't have, and lets the Manager not post it", () => {
     const rule = placementRule("members_meeting", "business");
-    expect(placementProblem(rule, { inBoardPacket: true })).toBe("A Members' Meeting has no Board Packet.");
-    expect(placementProblem(rule, { posted: false })).toBeNull();
+    expect(placementProblem(rule, { inBoardPacket: true }, wordsFor("720"))).toBe("A Members' Meeting has no Board Packet.");
+    expect(placementProblem(rule, { posted: false }, wordsFor("720"))).toBeNull();
   });
 });
 
 describe("which items a meeting carries", () => {
   it("puts a governing-document amendment on a Members' Meeting only", () => {
-    expect(kindProblem("members_meeting", "governing_document_amendment")).toBeNull();
-    expect(kindProblem("board_meeting", "governing_document_amendment")).toMatch(/§ 720.306\(1\)\(e\)/);
+    expect(kindProblem("members_meeting", "governing_document_amendment", wordsFor("720"))).toBeNull();
+    expect(kindProblem("board_meeting", "governing_document_amendment", wordsFor("720"))).toMatch(/§ 720.306\(1\)\(e\)/);
   });
 
   it("holds closed sessions at a Board Meeting only", () => {
-    expect(kindProblem("board_meeting", "closed_session")).toBeNull();
-    expect(kindProblem("members_meeting", "closed_session")).toMatch(/§ 720.303\(2\)\(b\)/);
+    expect(kindProblem("board_meeting", "closed_session", wordsFor("720"))).toBeNull();
+    expect(kindProblem("members_meeting", "closed_session", wordsFor("720"))).toMatch(/§ 720.303\(2\)\(b\)/);
   });
 
   it("takes a Bid Request item at either", () => {
-    expect(kindProblem("board_meeting", "bid_request")).toBeNull();
-    expect(kindProblem("members_meeting", "bid_request")).toBeNull();
+    expect(kindProblem("board_meeting", "bid_request", wordsFor("720"))).toBeNull();
+    expect(kindProblem("members_meeting", "bid_request", wordsFor("720"))).toBeNull();
   });
 
   it.each([
@@ -98,8 +99,8 @@ describe("which items a meeting carries", () => {
     ["a parcel-use rule change", { assessment: null, parcelUseRuleChange: true, petitionReceivedOn: null }, true],
     ["an owner petition", { assessment: null, parcelUseRuleChange: false, petitionReceivedOn: "2026-11-02" }, true],
   ] as const)("takes %s at a Board Meeting, and only no flag at a Members' Meeting", (_label, flags, refused) => {
-    expect(flagsProblem("board_meeting", flags)).toBeNull();
-    const problem = flagsProblem("members_meeting", flags);
+    expect(flagsProblem("board_meeting", flags, wordsFor("720"))).toBeNull();
+    const problem = flagsProblem("members_meeting", flags, wordsFor("720"));
     if (refused) expect(problem).toMatch(/Board Meeting's agenda \(§ 720.303\(2\)\(c\)2, \(2\)\(d\)\)/);
     else expect(problem).toBeNull();
   });

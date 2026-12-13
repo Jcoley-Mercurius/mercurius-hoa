@@ -1,3 +1,5 @@
+import type { Words } from "@/lib/words";
+
 /**
  * The ownership statement a person ticks when accepting an Owner Area
  * invitation (D-057). Ticking it is their written request for access
@@ -12,10 +14,12 @@ export interface StatementFacts {
   onBehalfOf: { name: string; basis: string } | null;
   /** The parcel identifications of the Parcels the owner holds, in Roster order. */
   parcelIds: string[];
+  /** The chapter's word for a Parcel (D-257). */
+  words: Words;
 }
 
-export function ownershipStatement({ associationName, onBehalfOf, parcelIds }: StatementFacts): string {
-  const parcels = describeParcels(parcelIds);
+export function ownershipStatement({ associationName, onBehalfOf, parcelIds, words }: StatementFacts): string {
+  const parcels = describeParcels(parcelIds, words);
   const area = `the ${associationName} Owner Area`;
   if (onBehalfOf) {
     return `I act for ${onBehalfOf.name} (${onBehalfOf.basis}), which owns ${parcels}, and request access to ${area} on its behalf.`;
@@ -23,9 +27,9 @@ export function ownershipStatement({ associationName, onBehalfOf, parcelIds }: S
   return `I own ${parcels} and request access to ${area}.`;
 }
 
-/** "Parcel A", "Parcels A and B", "Parcels A, B and C". */
-function describeParcels(parcelIds: string[]): string {
-  if (parcelIds.length === 1) return `Parcel ${parcelIds[0]}`;
+/** "Parcel A", "Parcels A and B", "Parcels A, B and C"; "Unit A" in a condominium. */
+function describeParcels(parcelIds: string[], words: Words): string {
+  if (parcelIds.length === 1) return `${words.parcel} ${parcelIds[0]}`;
   const last = parcelIds.at(-1);
-  return `Parcels ${parcelIds.slice(0, -1).join(", ")} and ${last}`;
+  return `${words.parcels} ${parcelIds.slice(0, -1).join(", ")} and ${last}`;
 }

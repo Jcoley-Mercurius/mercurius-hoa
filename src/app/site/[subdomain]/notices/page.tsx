@@ -23,7 +23,7 @@ export default async function NoticesPage({ params }: { params: Promise<{ subdom
         {upcoming.length === 0 ? (
           <p className="mt-2">No upcoming meetings have been noticed.</p>
         ) : (
-          upcoming.map((notice) => <PublicNoticeArticle key={notice.noticeId} notice={notice} timeZone={site.timeZone} />)
+          upcoming.map((notice) => <PublicNoticeArticle key={notice.noticeId} notice={notice} timeZone={site.timeZone} words={site.words} />)
         )}
       </section>
 
@@ -34,7 +34,7 @@ export default async function NoticesPage({ params }: { params: Promise<{ subdom
         {past.length === 0 ? (
           <p className="mt-2">No past notices.</p>
         ) : (
-          past.map((notice) => <PublicNoticeArticle key={notice.noticeId} notice={notice} timeZone={site.timeZone} />)
+          past.map((notice) => <PublicNoticeArticle key={notice.noticeId} notice={notice} timeZone={site.timeZone} words={site.words} />)
         )}
       </section>
     </main>

@@ -2,6 +2,7 @@ import { AgendaStatements } from "@/components/agenda-statements";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { meetingName, meetingWhen } from "@/lib/meetings";
 import { localDate } from "@/server/clock/calendar";
+import type { Words } from "@/lib/words";
 import type { PublicNoticeVersion, ShownNotice } from "@/server/site/public-site";
 
 /**
@@ -10,13 +11,13 @@ import type { PublicNoticeVersion, ShownNotice } from "@/server/site/public-site
  * reason, and related Notices. Never who published, authorised or withdrew it
  * (D-010, D-011, D-075, D-081), nor an emergency's reason (D-078).
  */
-export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice; timeZone: string }) {
+export function PublicNoticeArticle({ notice, timeZone, words }: { notice: ShownNotice; timeZone: string; words: Words }) {
   const headingId = `notice-${notice.noticeId}`;
   const corrected = notice.previousVersions.length > 0;
   return (
     <article aria-labelledby={headingId} className="mt-6 rounded-lg border-2 border-border p-6">
       <h3 id={headingId} className="text-xl font-semibold">
-        {meetingName(notice)}: {meetingWhen(notice)}
+        {meetingName(notice, words)}: {meetingWhen(notice)}
       </h3>
       {notice.withdrawal && (
         <p className="mt-3 rounded-md bg-notice p-4 text-notice-foreground">
@@ -29,13 +30,13 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice;
         <p className="mt-3">
           This meeting continues the{" "}
           <a href={`#notice-${notice.adjournedFrom.noticeId}`}>
-            {meetingName(notice.adjournedFrom)} of {meetingWhen(notice.adjournedFrom)}
+            {meetingName(notice.adjournedFrom, words)} of {meetingWhen(notice.adjournedFrom)}
           </a>
           , which was adjourned.
         </p>
       )}
 
-      <VersionBody version={notice} noticeId={notice.noticeId} level={4} />
+      <VersionBody version={notice} noticeId={notice.noticeId} level={4} words={words} />
 
       {notice.related.length > 0 && (
         <>
@@ -44,7 +45,7 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice;
             {notice.related.map((related) => (
               <li key={related.noticeId}>
                 <a href={`#notice-${related.noticeId}`}>
-                  {meetingName(related)}: {meetingWhen(related)}
+                  {meetingName(related, words)}: {meetingWhen(related)}
                 </a>
               </li>
             ))}
@@ -68,9 +69,9 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice;
                   Version {version.version}, published {formatInstant(version.publishedAt, timeZone)}
                 </h4>
                 <p className="mt-1">
-                  {meetingName(version)}: {meetingWhen(version)}
+                  {meetingName(version, words)}: {meetingWhen(version)}
                 </p>
-                <VersionBody version={version} noticeId={notice.noticeId} level={5} />
+                <VersionBody version={version} noticeId={notice.noticeId} level={5} words={words} />
               </li>
             ))}
           </ol>
@@ -85,7 +86,17 @@ export function PublicNoticeArticle({ notice, timeZone }: { notice: ShownNotice;
  * agenda and other information. An item with documents posted says so, linking
  * into the Owner Area.
  */
-function VersionBody({ version, noticeId, level }: { version: PublicNoticeVersion; noticeId: string; level: 4 | 5 }) {
+function VersionBody({
+  version,
+  noticeId,
+  level,
+  words,
+}: {
+  version: PublicNoticeVersion;
+  noticeId: string;
+  level: 4 | 5;
+  words: Words;
+}) {
   const Heading = level === 4 ? "h4" : "h5";
   const headingClass = level === 4 ? "mt-5 text-lg font-semibold" : "mt-4 font-semibold";
   return (
@@ -119,7 +130,7 @@ function VersionBody({ version, noticeId, level }: { version: PublicNoticeVersio
           <li key={item.position}>
             <span className="font-semibold">{item.title}</span>
             {item.description && <p className="whitespace-pre-line">{item.description}</p>}
-            <AgendaStatements item={item} />
+            <AgendaStatements item={item} words={words} />
             {item.documentsPosted && (
               // The documents are in the Owner Area, behind a login (D-014).
               <p className="mt-1">
