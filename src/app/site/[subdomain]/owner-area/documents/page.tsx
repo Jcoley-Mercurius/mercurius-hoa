@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { formatCalendarDate, formatFileSize } from "@/lib/format";
 import type { Words } from "@/lib/words";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { certificateKindLabel, describeNone, documentDateLabel } from "@/lib/association-documents";
 import {
   ownerAssociationDocuments,
@@ -53,7 +54,7 @@ export default async function AssociationDocumentsPage({ params }: Props) {
         documents the Association chooses to post.
       </p>
       {sections.map((section) => (
-        <DocumentSection key={section.info.section} section={section} words={site.words} />
+        <DocumentSection key={section.info.section} section={section} words={site.words} chapter={site.chapter} />
       ))}
     </OwnerAreaFrame>
   );
@@ -62,9 +63,11 @@ export default async function AssociationDocumentsPage({ params }: Props) {
 function DocumentSection({
   section: { info, documents, none, bidListCount, contractCount, contracts, fiscalYears, directors },
   words,
+  chapter,
 }: {
   section: OwnerDocumentSection;
   words: Words;
+  chapter: GoverningChapter;
 }) {
   const headingId = `section-${info.section}`;
   return (
@@ -84,7 +87,7 @@ function DocumentSection({
           {bidListCount ? (
             <p className="mt-3 max-w-prose">
               <Link href="/owner-area/bid-lists">Bid Lists</Link>: the Bids received for the Association&apos;s contracts,
-              {site.chapter === "718" && " with a Bid Summary of each Bid over $500,"} for 12 months after bidding closed.
+              {chapter === "718" && " with a Bid Summary of each Bid over $500,"} for 12 months after bidding closed.
             </p>
           ) : null}
           {documents.length > 0 && (
