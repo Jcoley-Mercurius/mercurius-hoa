@@ -236,10 +236,21 @@ function PostedDocument({
 }) {
   return (
     <>
-      <a href={`/owner-area/documents/${document.documentVersionId}`} className="font-semibold">
-        {document.title}
-      </a>{" "}
-      (PDF, {formatFileSize(document.sizeBytes)})
+      {document.posted.kind === "link" ? (
+        <>
+          <a href={document.posted.link} className="font-semibold" rel="noopener noreferrer">
+            {document.title}
+          </a>{" "}
+          (link to the recording)
+        </>
+      ) : (
+        <>
+          <a href={`/owner-area/documents/${document.documentVersionId}`} className="font-semibold">
+            {document.title}
+          </a>{" "}
+          ({document.posted.kind === "pdf" ? "PDF" : "file"}, {formatFileSize(document.posted.sizeBytes)})
+        </>
+      )}
       {document.expiredOn && (
         <p className="font-semibold text-problem">Expired {formatCalendarDate(document.expiredOn)}.</p>
       )}

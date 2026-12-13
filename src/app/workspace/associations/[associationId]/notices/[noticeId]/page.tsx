@@ -37,6 +37,7 @@ import {
   ProduceBoardPacketForm,
   PreviousWebsitePostingForm,
   PublishForm,
+  RecordingForm,
   RelatedNoticeForm,
   TickNoticeDutyForm,
   TurnOffShareLinkForm,
@@ -361,6 +362,39 @@ export default async function NoticePage({ params }: Props) {
         </Section>
       )}
 
+      {current?.videoConference && !withdrawal && (
+        <Section id="recording" title="Recording">
+          <p className="max-w-prose">
+            {condominium
+              ? "A meeting held by video conference must be recorded, and the recording, or a link to it, posted in the Owner Area within 30 days (§ 718.112(2)(c)1.; § 718.111(12)(g)2.f). It stays there for 12 months from the meeting (a working reading, L-40). It is kept as an official record for at least 1 year after it is posted (§ 718.111(12)(a)6.)."
+              : "Publishing the recording of a meeting held by video conference is optional for a Chapter 720 Association. If you do, it goes in the Owner Area under Other documents."}
+          </p>
+          {notice.recording ? (
+            <p className="mt-4 max-w-prose">
+              <Link href={`/associations/${associationId}/documents/${notice.recording.documentId}`} prefetch={false}>
+                {notice.recording.title}
+              </Link>
+              {notice.recording.posted
+                ? `: in the Owner Area under ${notice.recording.section === "recordings" ? "Meeting recordings" : "Other documents"}. To post another version, open it and use Replace.`
+                : ": not in the Owner Area now. Open it to publish a new version."}
+            </p>
+          ) : !meetingStarted ? (
+            <p className="mt-4 max-w-prose">You can publish the recording here once the meeting has started.</p>
+          ) : notice.siteStatus !== "live" ? (
+            <p className="mt-4 max-w-prose">The Public Site isn&apos;t live, so nothing can be published.</p>
+          ) : (
+            <div className="mt-6">
+              <RecordingForm
+                associationId={associationId}
+                noticeId={noticeId}
+                chapter={words.chapter}
+                authorisingDirector={notice.authorisingDirector}
+              />
+            </div>
+          )}
+        </Section>
+      )}
+
       <Section id="previous-website" title="Previous website">
         <p className="max-w-prose">
           If this meeting was already noticed on the Association&apos;s previous website, record when it was first posted
@@ -527,6 +561,9 @@ export default async function NoticePage({ params }: Props) {
                 meetingDate: notice.meetingDate,
                 startTime: notice.startTime,
                 place: notice.place,
+                videoConference: notice.videoConference,
+                meetingLink: notice.meetingLink,
+                conferencePhone: notice.conferencePhone,
                 remoteJoining: notice.remoteJoining,
                 otherInformation: notice.otherInformation,
                 authorisingDirector: notice.authorisingDirector,
@@ -647,8 +684,18 @@ function PublishedContent({
             </dd>
           </>
         )}
-        <dt className="font-semibold">Place</dt>
+        <dt className="font-semibold">{content.videoConference ? "Physical address" : "Place"}</dt>
         <dd className="whitespace-pre-line">{content.place}</dd>
+        {content.videoConference && (
+          <>
+            <dt className="font-semibold">Video conference</dt>
+            <dd>
+              <span className="break-all">{content.meetingLink}</span>
+              <br />
+              {content.conferencePhone}
+            </dd>
+          </>
+        )}
         {content.purposes && (
           <>
             <dt className="font-semibold">Purposes</dt>

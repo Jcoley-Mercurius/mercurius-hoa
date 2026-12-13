@@ -11,6 +11,7 @@ import { fiscalYearMonths } from "@/server/associations/fiscal-year";
 import { localDate } from "@/server/clock/calendar";
 import type { Database } from "@/server/db/database";
 import type { FileStore, StoredFile } from "@/server/files/file-store";
+import { CONTENT_TYPES } from "@/server/files/file-types";
 import { ownerBidLists } from "./bid-lists";
 import { flaggedFor, ownerContracts, type OwnerContract } from "./contracts";
 import { arrangeFiscalYears, type FiscalYearEntry } from "./fiscal-years";
@@ -54,7 +55,11 @@ export interface OwnerDocument {
   updated: boolean;
   /** An insurance policy past its expiry: its expiry date, YYYY-MM-DD. Otherwise null. */
   expiredOn: string | null;
-  sizeBytes: number;
+  /**
+   * What owners get: a PDF or, for a meeting recording, any file, with its size;
+   * or a link to the recording (D-265).
+   */
+  posted: { kind: "pdf" | "file"; sizeBytes: number } | { kind: "link"; link: string };
   /** A base document's amendments in the Owner Area, in date order. */
   amendments: OwnerDocument[];
   /** A budget's or financial report's fiscal year. */
@@ -110,7 +115,10 @@ export async function ownerAssociationDocuments(
       postedOn: localDate(document.publishedAt, timeZone),
       updated: document.updated,
       expiredOn: document.expiresOn !== null && isExpired(document.expiresOn, today) ? document.expiresOn : null,
-      sizeBytes: document.sizeBytes,
+      posted:
+        document.postedLink !== null
+          ? { kind: "link", link: document.postedLink }
+          : { kind: document.contentType === CONTENT_TYPES.pdf ? "pdf" : "file", sizeBytes: document.sizeBytes ?? 0 },
       fiscalYear: document.fiscalYear,
       proposed: document.proposed,
       certificateKind: document.certificateKind,
@@ -198,7 +206,8 @@ export async function ownerDocumentFile(
   return database.inAssociation(associationId, async (tx) => {
     const { today } = await associationCalendar(tx, associationId, now);
     const shown = (await postedDocuments(tx, today)).find((document) => document.versionId === documentVersionId);
-    if (!shown) return null;
+    // A recording posted as a link has no file: owners follow the link (D-265).
+    if (!shown?.postedFileId) return null;
     return files.read(tx, shown.postedFileId);
   });
 }

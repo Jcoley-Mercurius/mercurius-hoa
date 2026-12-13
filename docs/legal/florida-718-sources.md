@@ -142,4 +142,5 @@ Recorded in `docs/product/decisions.md`. Product choices that touch Chapter 718 
 - A quarterly **Board Meeting** **Reminder** and an owner-questions warning, never blocking (D-267). Owner questions are an **Agenda Item** kind on a condominium's **Board Meeting** (D-274).
 - A budget meeting is marked by a "Proposed annual budget" **Agenda Item** flag on either meeting type (D-273).
 - A condominium's notice affidavit is **Published** under Affidavits when uploaded (D-275).
+- A meeting recording is **Published** from its **Notice** as a link or a file of any type, under Meeting recordings (D-276). The recording **Reminder** is due 30 days after the meeting and drops after 12 months (D-277).
 - Two launch checklist lines: the website address in the Division online account, and the **Board** rule designating the notice posting location (D-269).

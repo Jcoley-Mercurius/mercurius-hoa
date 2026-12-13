@@ -46,6 +46,8 @@ function versionInput(form: FormData) {
     expiresOn: text(form, "expiresOn") || null,
     adoptionDirector: text(form, "adoptionDirector") || null,
     postedCopy: { uploadId: text(form, "postedUploadId"), fileName: text(form, "postedUploadIdName") },
+    // A meeting recording may be posted as a link in place of a file (D-265).
+    postedLink: text(form, "postedLink") || null,
     original: text(form, "originalUploadId")
       ? { uploadId: text(form, "originalUploadId"), fileName: text(form, "originalUploadIdName") }
       : null,

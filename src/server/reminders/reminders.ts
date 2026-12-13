@@ -6,6 +6,7 @@ import { addBusinessDays, addDays, localDate, localInstant } from "@/server/cloc
 import type { BidRequestState, MeetingKind, MeetingType, NoticeDuty } from "@/server/db/schema.generated";
 import { deadlineOf, meetingDocumentDeadline, type AgendaFlags, type NoticeSettings } from "@/server/notices/deadline";
 import { boardMeetingNoticedIn, previousQuarter, quarterlyMeetingsApply, quarterOf, type Quarter } from "@/server/notices/quarterly";
+import { isShown } from "@/server/owner-area/visibility";
 import { mercuriusResponse } from "@/server/referrals/response";
 import { DOCUMENTS_CATALOGUE, type SnapshotDocuments } from "./documents";
 
@@ -21,11 +22,11 @@ import { DOCUMENTS_CATALOGUE, type SnapshotDocuments } from "./documents";
  */
 
 /**
- * The D-139 catalogue lines, with S11 and L2 from D-147, S12 from D-266 and N7 from D-267. The documents,
+ * The D-139 catalogue lines, with S11 and L2 from D-147, S12 from D-266, N7 from D-267 and N8 from D-265. The documents,
  * copy-or-notice and launch lines are in documents.ts.
  */
 export type ReminderCode =
-  | "N1" | "N2" | "N3" | "N4" | "N5" | "N6" | "N7"
+  | "N1" | "N2" | "N3" | "N4" | "N5" | "N6" | "N7" | "N8"
   | "B1" | "B2" | "B3" | "B4" | "B5" | "X1"
   | "A1" | "X2"
   | "S1" | "S2" | "S3" | "S4" | "S5" | "S6" | "S7" | "S8" | "S9" | "S10" | "S11" | "S12"
@@ -125,6 +126,12 @@ export interface SnapshotNotice {
    * version's (D-082). Null when nothing was sent, or the agenda is unchanged.
    */
   agendaChangedSinceSent: Date | null;
+  /**
+   * Held by video conference as last published, with whether its recording is
+   * in the Owner Area now: Published and not removed (D-265). Null for a draft,
+   * or a meeting not held that way.
+   */
+  videoConference: { recordingPosted: boolean } | null;
 }
 
 export interface SnapshotBidRequest {
@@ -496,6 +503,42 @@ const N7: CatalogueLine = {
   },
 };
 
+/** § 718.112(2)(c)1.: the recording is posted within 30 days of the meeting (D-265). */
+export const RECORDING_DAYS = 30;
+
+/**
+ * N8: a condominium's meeting held by video conference whose recording isn't in
+ * the Owner Area (§ 718.112(2)(c)1., (d)2.; § 718.111(12)(g)2.f; D-265). Raised
+ * once the meeting starts, due 30 days from its day. It clears once the
+ * recording, uploaded or linked, is Published from the Notice, and comes back if
+ * it is removed. After 12 months the recording is no longer posted (L-40), so
+ * the line goes. A Chapter 720 Association's recording is optional and raises
+ * nothing. A statutory duty, so No action needed never applies (D-135).
+ */
+const N8: CatalogueLine = {
+  code: "N8",
+  kind: "condition",
+  noActionNeeded: false,
+  raise({ noticeSettings, notices, timeZone, words }, now) {
+    if (noticeSettings.governingChapter !== "718") return [];
+    const today = localDate(now, timeZone);
+    return notices.flatMap((notice) => {
+      if (!notice.videoConference || notice.videoConference.recordingPosted) return [];
+      const start = meetingStart(notice.meeting, timeZone);
+      if (start.getTime() > now.getTime()) return [];
+      if (!isShown({ kind: "bid_list", closedOn: notice.meeting.meetingDate }, today)) return [];
+      return [
+        {
+          record: noticeRecord(notice.id, notice.meeting, words),
+          title: "Publish the recording of this video-conference meeting",
+          due: { kind: "date" as const, on: addCalendarDays(notice.meeting.meetingDate, RECORDING_DAYS) },
+          raisedAt: start,
+        },
+      ];
+    });
+  },
+};
+
 function quarterRecord(quarter: Quarter): ReminderRecord {
   return { kind: "quarter", id: quarter.id, name: quarter.name };
 }
@@ -720,7 +763,7 @@ const X2: CatalogueLine = {
 
 /** The whole catalogue, in the order D-139 lists it, with S11 and L2 (D-147) among their own. */
 export const CATALOGUE: readonly CatalogueLine[] = [
-  N1, N2, N3, N4, N5, N6, N7, B1, B2, B3, B4, B5, X1, A1, X2,
+  N1, N2, N3, N4, N5, N6, N7, N8, B1, B2, B3, B4, B5, X1, A1, X2,
   ...DOCUMENTS_CATALOGUE,
 ];
 

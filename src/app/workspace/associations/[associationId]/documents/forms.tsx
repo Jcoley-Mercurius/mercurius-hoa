@@ -120,6 +120,7 @@ function VersionFields({
   controlledTitle,
   sortedFile,
   fixed = false,
+  recording = false,
 }: {
   state: FormState;
   title?: string;
@@ -136,6 +137,8 @@ function VersionFields({
   sortedFile?: { isPdf: boolean };
   /** A list of bids from the previous website: the date bidding closed sets the title and date (D-145). */
   fixed?: boolean;
+  /** A meeting recording: posted as a link, or a file of any type, with no separate original (D-265). */
+  recording?: boolean;
 }) {
   return (
     <>
@@ -180,7 +183,26 @@ function VersionFields({
           required={expiry === "policy"}
         />
       )}
-      {sortedFile ? (
+      {recording && !sortedFile ? (
+        <>
+          <Field
+            label="Link to the recording"
+            hint="Where owners watch it, such as on a video platform. Or upload its file below instead."
+            name="postedLink"
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            className="[&_input]:max-w-xl"
+            defaultValue={typed(state, "postedLink", null)}
+          />
+          <Field
+            label="Recording file"
+            hint={`Or the recording itself: any file type, at most ${MEGABYTES} MB. Give a link or a file, not both. If anything on the redaction checklist is said aloud in it, edit it out first.`}
+            name="postedFile"
+            type="file"
+          />
+        </>
+      ) : sortedFile ? (
         <Field
           label={sortedFile.isPdf ? "Redacted posted copy (optional)" : "Posted copy"}
           hint={
@@ -287,6 +309,7 @@ export function UploadDocumentForm({
           titleHint="As owners will see it, such as “Declaration of Covenants, Conditions and Restrictions”."
           expiry="always"
           adoption={chosen === "retention_rules"}
+          recording={chosen === "recordings"}
         />
       </div>
       <p className="mb-6 max-w-prose">Uploading doesn&apos;t publish. You&apos;ll publish it on the next screen.</p>
@@ -334,6 +357,7 @@ export function ReplaceDocumentForm({
   policy,
   adoption,
   fixed = false,
+  recording = false,
 }: {
   associationId: string;
   documentId: string;
@@ -343,6 +367,8 @@ export function ReplaceDocumentForm({
   adoption: boolean;
   /** A list of bids from the previous website: its title and date stay as they are (D-145). */
   fixed?: boolean;
+  /** A meeting recording: a new version is a link, or a file of any type (D-265). */
+  recording?: boolean;
 }) {
   const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
     withDocumentFiles(associationId, form, (both) => replaceDocumentAction(associationId, documentId, previous, both)),
@@ -358,6 +384,7 @@ export function ReplaceDocumentForm({
           expiry={policy ? "policy" : "never"}
           adoption={adoption}
           fixed={fixed}
+          recording={recording}
         />
       </div>
       <p className="mb-6 max-w-prose">

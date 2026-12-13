@@ -238,7 +238,7 @@ describe("sorting an unsorted file (D-141)", { timeout: 30_000 }, () => {
     expect(redacted.accessibility).toEqual({ hasTextLayer: true, tagged: true });
     const document = (await getAssociationDocument(database, associationId, redacted.documentId))!;
     expect(document.accessibilityWarning).toBeNull();
-    expect(document.postedCopy.fileName).toBe("Approved minutes (redacted).pdf");
+    expect(document.postedCopy!.fileName).toBe("Approved minutes (redacted).pdf");
     expect(document.original).toMatchObject({ fileName: "minutes-unredacted.pdf" });
   });
 
