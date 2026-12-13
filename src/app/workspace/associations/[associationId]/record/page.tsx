@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 
 import { formatInstant } from "@/lib/format";
 import { formatDollars } from "@/lib/money";
+import { wordsFor } from "@/lib/words";
 import { fiscalYearMonths, fiscalYearOf } from "@/server/associations/fiscal-year";
 import { parcelCountNotes, type WebsiteVoluntaryReason } from "@/server/associations/parcel-count";
 import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
@@ -47,6 +48,7 @@ export default async function AssociationRecordPage({ params }: Props) {
     .sort((a, b) => b - a)
     .map((year) => ({ value: String(year), label: `${year} (${fiscalYearMonths(year, record.fiscalYearStartMonth)})` }));
   const condominium = record.governingChapter === "718";
+  const words = wordsFor(record.governingChapter);
   const notes = parcelCountNotes({
     governingChapter: record.governingChapter,
     containsTimeshareUnits: record.containsTimeshareUnits,
@@ -123,7 +125,7 @@ export default async function AssociationRecordPage({ params }: Props) {
         </div>
       </Section>
 
-      <Section id="parcels" title="Parcels">
+      <Section id="parcels" title={words.parcels}>
         <dl className="mb-4 grid max-w-md grid-cols-[auto_1fr] gap-x-6 gap-y-1">
           <dt className="font-semibold">Declared</dt>
           <dd>{record.declaredParcelCount ?? "Not entered"}</dd>
@@ -139,7 +141,7 @@ export default async function AssociationRecordPage({ params }: Props) {
         {notes.map((note) =>
           note.kind === "roster_differs" ? (
             <p key={note.kind} className="mb-4 max-w-prose rounded-md bg-notice p-4 text-notice-foreground">
-              <strong>The counts differ.</strong> The Roster has {note.onRoster} parcels; the declared count is{" "}
+              <strong>The counts differ.</strong> The Roster has {note.onRoster} {words.parcels.toLowerCase()}; the declared count is{" "}
               {note.declared}. Check the Roster or the declared count. Nothing is held up meanwhile.
             </p>
           ) : (
@@ -152,6 +154,7 @@ export default async function AssociationRecordPage({ params }: Props) {
           associationId={associationId}
           declared={record.declaredParcelCount}
           containsTimeshareUnits={condominium ? record.containsTimeshareUnits : undefined}
+          words={words}
         />
       </Section>
 
@@ -165,6 +168,7 @@ export default async function AssociationRecordPage({ params }: Props) {
             boardMeetingBylawsRuleSummary: record.boardMeetingBylawsRuleSummary,
             websiteNoticeRuleAdoptedOn: record.websiteNoticeRuleAdoptedOn,
           }}
+          words={words}
         />
       </Section>
 
@@ -203,7 +207,7 @@ export default async function AssociationRecordPage({ params }: Props) {
         {exports.length > 0 && (
           <>
             <h3 className="mt-6 mb-3 text-xl font-semibold">Latest exports</h3>
-            <ChangeHistory entries={exports} timeZone={record.timeZone} />
+            <ChangeHistory entries={exports} timeZone={record.timeZone} words={words} />
           </>
         )}
       </Section>
@@ -227,7 +231,7 @@ export default async function AssociationRecordPage({ params }: Props) {
       )}
 
       <Section id="history" title="Recent changes">
-        <ChangeHistory entries={history} timeZone={record.timeZone} />
+        <ChangeHistory entries={history} timeZone={record.timeZone} words={words} />
       </Section>
     </main>
   );

@@ -49,7 +49,7 @@ export default async function MeetingDocumentsPage({ params }: Props) {
               className="mt-8 rounded-lg border-2 border-border p-6"
             >
               <h2 id={`${headingId}-heading`} className="text-xl font-semibold">
-                {meetingName(meeting)}: {meetingWhen(meeting)}
+                {meetingName(meeting, site.words)}: {meetingWhen(meeting)}
               </h2>
               {meeting.withdrawn && (
                 <p className="mt-2 font-semibold">This meeting&apos;s Notice was withdrawn. See the Notices page.</p>

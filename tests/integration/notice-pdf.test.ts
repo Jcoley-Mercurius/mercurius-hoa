@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { PDFDocument, PDFName, PDFString } from "pdf-lib";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { wordsFor } from "@/lib/words";
 import { checkPdfAccessibility } from "@/server/files/pdf-accessibility";
 import type { AgendaEntry, NoticeContent } from "@/server/notices/content";
 import { mailingList, printableNotice, type PrintableDocument } from "@/server/notices/printable";
@@ -67,6 +68,7 @@ let listPdf: Uint8Array;
 beforeAll(async () => {
   notice = await printableNotice({
     associationName: "Heron Reach Homeowners' Association, Inc.",
+    words: wordsFor("720"),
     timeZone: "America/New_York",
     content,
     version: 2,
@@ -75,6 +77,7 @@ beforeAll(async () => {
   });
   list = await mailingList({
     associationName: "Heron Reach Homeowners' Association, Inc.",
+    words: wordsFor("720"),
     meeting: "Special Members' Meeting: Monday, December 14, 2026, 7:00 PM",
     preparedOn: "November 23, 2026",
     includeEmails: true,

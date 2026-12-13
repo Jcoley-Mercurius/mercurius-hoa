@@ -1,5 +1,7 @@
 import { sql } from "kysely";
 
+import { wordsFor } from "@/lib/words";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import {
   associationCalendar,
   associationDocumentsIn,
@@ -63,7 +65,7 @@ export async function overdueCounts(
 export async function loadSnapshot(tx: Tx, associationId: string, now: Date): Promise<ReminderSnapshot> {
   const association = await tx
     .selectFrom("association")
-    .select(["timeZone", "membersMeetingNoticeDays", "boardMeetingBylawsOwnRule", "declaredParcelCount"])
+    .select(["timeZone", "membersMeetingNoticeDays", "boardMeetingBylawsOwnRule", "declaredParcelCount", "governingChapter"])
     .where("id", "=", associationId)
     .executeTakeFirstOrThrow();
 
@@ -117,6 +119,7 @@ export async function loadSnapshot(tx: Tx, associationId: string, now: Date): Pr
   return {
     associationId,
     timeZone: association.timeZone,
+    words: wordsFor(association.governingChapter as GoverningChapter),
     noticeSettings: {
       membersMeetingNoticeDays: association.membersMeetingNoticeDays,
       boardMeetingBylawsOwnRule: association.boardMeetingBylawsOwnRule,

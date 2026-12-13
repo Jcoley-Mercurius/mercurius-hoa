@@ -30,7 +30,7 @@ export default async function Homepage({ params }: { params: Promise<{ subdomain
           <div className="mt-2">
             <h3 className="text-lg font-semibold">Next meeting</h3>
             <p className="mt-1 text-lg">
-              {meetingName(next)}: {meetingWhen(next)}
+              {meetingName(next, site.words)}: {meetingWhen(next)}
             </p>
             <p className="whitespace-pre-line">{next.place}</p>
           </div>
@@ -49,12 +49,12 @@ export default async function Homepage({ params }: { params: Promise<{ subdomain
         <h2 id="owner-area-heading" className="text-2xl font-semibold">
           Owner Area
         </h2>
-        <p className="mt-2 max-w-prose">The Association&apos;s official documents, for Parcel Owners.</p>
+        <p className="mt-2 max-w-prose">The Association&apos;s official documents, for {site.words.parcelOwners}.</p>
         <Link href="/sign-in" className="mt-3 inline-block text-lg font-semibold">
           Sign in to the Owner Area
         </Link>
         <p className="mt-3 max-w-prose">
-          Own a Parcel here and have no login? <Link href="/access-request">Ask for Owner Area access</Link>.
+          Own a {site.words.parcel} here and have no login? <Link href="/access-request">Ask for Owner Area access</Link>.
         </p>
       </section>
 

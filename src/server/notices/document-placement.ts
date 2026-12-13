@@ -1,5 +1,6 @@
 import type { AgendaItemKind, MeetingType } from "@/server/db/schema.generated";
 import type { AgendaFlags } from "./deadline";
+import type { Words } from "@/lib/words";
 
 /**
  * The Agenda Item rules that depend on the meeting (pure, no I/O): which kinds
@@ -75,7 +76,7 @@ function decide(rule: SettingRule, choice: boolean | undefined): boolean {
  * Why a placement can't stand, or null. A Board Meeting's document goes in the
  * Board Packet, the Owner Area or both; a fixed setting can't be changed.
  */
-export function placementProblem(rule: PlacementRule, choice: PlacementChoice): string | null {
+export function placementProblem(rule: PlacementRule, choice: PlacementChoice, words: Words): string | null {
   if (choice.posted !== undefined && !isChosen(rule.posted) && choice.posted !== (rule.posted === "always")) {
     return rule.posted === "always"
       ? "This item's documents are always posted to the Owner Area."
@@ -88,7 +89,7 @@ export function placementProblem(rule: PlacementRule, choice: PlacementChoice): 
   ) {
     return rule.inBoardPacket === "always"
       ? "A closed-session document always goes in the Board Packet."
-      : "A Members' Meeting has no Board Packet.";
+      : `A ${words.membersMeeting} has no Board Packet.`;
   }
   const { posted, inBoardPacket } = placement(rule, choice);
   if (rule.inBoardPacket !== "never" && !posted && !inBoardPacket) {
@@ -110,9 +111,9 @@ export function isChosen(rule: SettingRule): rule is { chosen: true; byDefault: 
  * are for a Board Meeting ((2)(b)); a governing-document amendment item is for a
  * Members' Meeting (§ 720.306(1)(e)).
  */
-export function kindProblem(meetingType: MeetingType, kind: AgendaItemKind): string | null {
+export function kindProblem(meetingType: MeetingType, kind: AgendaItemKind, words: Words): string | null {
   if (kind === "governing_document_amendment" && meetingType !== "members_meeting") {
-    return "A governing-document amendment item goes on a Members' Meeting's agenda (§ 720.306(1)(e)).";
+    return `A governing-document amendment item goes on a ${words.membersMeeting}'s agenda (§ 720.306(1)(e)).`;
   }
   if (kind === "closed_session" && meetingType !== "board_meeting") {
     return "Only a Board Meeting can hold a closed session (§ 720.303(2)(b)).";
@@ -126,10 +127,10 @@ export function kindProblem(meetingType: MeetingType, kind: AgendaItemKind): str
  * Meeting rules of § 720.303(2)(c)2 and (2)(d) (D-076); a Members' Meeting's
  * deadline never depends on them.
  */
-export function flagsProblem(meetingType: MeetingType, flags: AgendaFlags): string | null {
+export function flagsProblem(meetingType: MeetingType, flags: AgendaFlags, words: Words): string | null {
   if (meetingType === "board_meeting") return null;
   if (flags.assessment !== null || flags.parcelUseRuleChange || flags.petitionReceivedOn !== null) {
-    return "The Assessment, Parcel-use rule change and Owner petition flags are for a Board Meeting's agenda (§ 720.303(2)(c)2, (2)(d)).";
+    return `The Assessment, ${words.parcel}-use rule change and Owner petition flags are for a Board Meeting's agenda (§ 720.303(2)(c)2, (2)(d)).`;
   }
   return null;
 }

@@ -13,6 +13,7 @@ import { defaultTimeZone, floridaCounty, type FloridaCounty } from "./florida-co
 import { isGoverningChapter, type GoverningChapter } from "./governing-chapter";
 import { monthName } from "./fiscal-year";
 import { formatCalendarDate } from "@/lib/format";
+import { wordsFor, type Words } from "@/lib/words";
 import { localDate } from "@/server/clock/calendar";
 import { previousWebsiteDueOn } from "@/server/reminders/documents";
 import { contractsTicked, missingHomepageFields, previousWebsiteLine, type PreviousWebsiteLine } from "./launch-checklist";
@@ -138,7 +139,7 @@ export const editAssociationRecord = defineCommand<
       .executeTakeFirst();
     if (!current) throw new CommandRefused(this.name, "There is no such Association.");
 
-    const next = normalise(this.name, changes);
+    const next = normalise(this.name, changes, wordsFor(current.governingChapter as GoverningChapter));
     if (next.containsTimeshareUnits !== undefined && current.governingChapter !== "718") {
       throw new CommandRefused(this.name, "Only a condominium association records whether it contains timeshare units.");
     }
@@ -178,7 +179,7 @@ export const editAssociationRecord = defineCommand<
   },
 });
 
-function normalise(command: string, changes: AssociationRecordChanges) {
+function normalise(command: string, changes: AssociationRecordChanges, words: Words) {
   const out: Partial<{
     legalName: string;
     displayName: string | null;
@@ -222,7 +223,7 @@ function normalise(command: string, changes: AssociationRecordChanges) {
     out.declaredParcelCount =
       changes.declaredParcelCount === null
         ? null
-        : wholeNumber(command, "The declared parcel count", changes.declaredParcelCount, 0);
+        : wholeNumber(command, `The declared ${words.parcel.toLowerCase()} count`, changes.declaredParcelCount, 0);
   }
   if (changes.containsTimeshareUnits !== undefined) out.containsTimeshareUnits = changes.containsTimeshareUnits;
   for (const field of [
@@ -245,7 +246,7 @@ function normalise(command: string, changes: AssociationRecordChanges) {
   if (changes.membersMeetingNoticeDays !== undefined) {
     out.membersMeetingNoticeDays = wholeNumber(
       command,
-      "The Members' Meeting notice period",
+      `The ${words.membersMeeting} notice period`,
       changes.membersMeetingNoticeDays,
       1,
     );

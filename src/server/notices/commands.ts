@@ -4,8 +4,10 @@ import { REDACTION_CHECKLIST } from "@/lib/association-documents";
 import { bidRequestItemTitle } from "@/lib/agenda";
 import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
 import { formatInstant } from "@/lib/format";
+import type { Words } from "@/lib/words";
 import { publishConditions } from "@/server/association-documents/commands";
 import { siteStatus } from "@/server/associations/site-status";
+import { associationWords } from "@/server/associations/words";
 import { localInstant } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
 import { isCalendarDate, isClockTime, optionalText, requiredText } from "@/server/commands/fields";
@@ -114,11 +116,12 @@ export const createNotice = defineCommand<
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx, now, associationId }, input) {
+    const words = await associationWords(tx, associationId);
     if (input.meetingType !== "board_meeting" && input.meetingType !== "members_meeting") {
-      throw new CommandRefused(this.name, "A Notice is for a Board Meeting or a Members' Meeting.");
+      throw new CommandRefused(this.name, `A Notice is for a Board Meeting or a ${words.membersMeeting}.`);
     }
     const noticeId = randomUUID();
-    const details = await meetingDetails(this.name, tx, { id: noticeId, meetingType: input.meetingType }, input.details);
+    const details = await meetingDetails(this.name, tx, { id: noticeId, meetingType: input.meetingType }, input.details, words);
     await tx
       .insertInto("notice")
       .values({ id: noticeId, associationId, createdAt: now, meetingType: input.meetingType, ...details })
@@ -134,9 +137,10 @@ export const editNotice = defineCommand<
   name: "notice.edit",
   actors: ["manager"],
   associationId: (input) => input.associationId,
-  async execute({ tx }, { noticeId, changes }) {
+  async execute({ tx, associationId }, { noticeId, changes }) {
     const current = await workingNotice(tx, this.name, noticeId);
-    const next = await meetingDetails(this.name, tx, current, { ...current, ...changes });
+    const words = await associationWords(tx, associationId);
+    const next = await meetingDetails(this.name, tx, current, { ...current, ...changes }, words);
 
     const changed: Record<string, Json> = {};
     for (const [field, value] of Object.entries(next) as [keyof typeof next, Json][]) {
@@ -161,6 +165,7 @@ async function meetingDetails(
   tx: Tx,
   notice: { id: string; meetingType: MeetingType },
   details: MeetingDetails,
+  words: Words,
 ) {
   const meetingDate = details.meetingDate.trim();
   if (!meetingDate) throw new CommandRefused(command, "The meeting's date is required.");
@@ -177,14 +182,14 @@ async function meetingDetails(
     throw new CommandRefused(command, "A Board Meeting is either regular or an emergency.");
   }
   if (notice.meetingType === "members_meeting" && !MEMBERS_MEETING_KINDS.includes(meetingKind as MembersMeetingKind)) {
-    throw new CommandRefused(command, "Say whether the Members' Meeting is annual, special or adjourned.");
+    throw new CommandRefused(command, `Say whether the ${words.membersMeeting} is annual, special or adjourned.`);
   }
   const emergencyReason = meetingKind === "emergency" ? optionalText(details.emergencyReason) : null;
   if (meetingKind === "emergency" && !emergencyReason) {
     throw new CommandRefused(command, "Give the reason for meeting in an emergency. It stays in the Workspace.");
   }
   const adjournedFromNoticeId = meetingKind === "adjourned" ? optionalText(details.adjournedFromNoticeId) : null;
-  if (adjournedFromNoticeId) await checkAdjournedFrom(command, tx, notice.id, adjournedFromNoticeId);
+  if (adjournedFromNoticeId) await checkAdjournedFrom(command, tx, notice.id, adjournedFromNoticeId, words);
   return {
     meetingKind: meetingKind!,
     emergencyReason,
@@ -203,14 +208,17 @@ async function meetingDetails(
 const MEMBERS_MEETING_KINDS: readonly MembersMeetingKind[] = ["annual", "special", "adjourned"];
 
 /** An adjourned meeting continues another Members' Meeting of the same Association (D-077). */
-async function checkAdjournedFrom(command: string, tx: Tx, noticeId: string, adjournedFromNoticeId: string) {
+async function checkAdjournedFrom(command: string, tx: Tx, noticeId: string, adjournedFromNoticeId: string, words: Words) {
   if (adjournedFromNoticeId === noticeId) throw new CommandRefused(command, "A meeting can't be adjourned from itself.");
   const original = isId(adjournedFromNoticeId)
     ? await tx.selectFrom("notice").select("meetingType").where("id", "=", adjournedFromNoticeId).executeTakeFirst()
     : undefined;
   if (!original) throw new CommandRefused(command, "There is no such Notice for the adjourned meeting.");
   if (original.meetingType !== "members_meeting") {
-    throw new CommandRefused(command, "An adjourned Members' Meeting continues a Members' Meeting. Choose that meeting's Notice.");
+    throw new CommandRefused(
+      command,
+      `An adjourned ${words.membersMeeting} continues a ${words.membersMeeting}. Choose that meeting's Notice.`,
+    );
   }
 }
 
@@ -274,7 +282,7 @@ export const addAgendaItem = defineCommand<
   async execute(context, input) {
     const { tx, now, associationId } = context;
     const notice = await workingNotice(tx, this.name, input.noticeId);
-    const fields = await itemFields(this.name, tx, notice, input, null);
+    const fields = await itemFields(this.name, tx, notice, input, null, await associationWords(tx, associationId));
     const uploads = input.documents ?? [];
     const required = documentRequired(fields.kind);
     if (required && uploads.length === 0) throw new CommandRefused(this.name, required);
@@ -309,9 +317,9 @@ export const editAgendaItem = defineCommand<
   name: "notice.edit_agenda_item",
   actors: ["manager"],
   associationId: (input) => input.associationId,
-  async execute({ tx }, input) {
+  async execute({ tx, associationId }, input) {
     const { notice, item } = await workingItem(tx, this.name, input.noticeId, input.agendaItemId);
-    const fields = await itemFields(this.name, tx, notice, input, item);
+    const fields = await itemFields(this.name, tx, notice, input, item, await associationWords(tx, associationId));
     const changed: Record<string, Json> = {};
     for (const field of AGENDA_ITEM_FIELDS) {
       if (fields[field] !== item[field]) changed[field] = { from: item[field], to: fields[field] };
@@ -357,6 +365,7 @@ async function itemFields(
   notice: { meetingType: MeetingType; agenda: AgendaEntry[] },
   input: AgendaItemDetails,
   current: AgendaEntry | null,
+  words: Words,
 ): Promise<AgendaItemFields> {
   let bidRequest: { id: string; title: string } | null = null;
   if ((input.kind ?? "business") === "bid_request") {
@@ -378,7 +387,7 @@ async function itemFields(
   }
   const title = bidRequest && !input.title.trim() ? bidRequestItemTitle(bidRequest.title) : input.title;
   const fields = agendaItemDetails(command, { ...input, title }, bidRequest?.id ?? null);
-  const problem = kindProblem(notice.meetingType, fields.kind) ?? flagsProblem(notice.meetingType, fields);
+  const problem = kindProblem(notice.meetingType, fields.kind, words) ?? flagsProblem(notice.meetingType, fields, words);
   if (problem) throw new CommandRefused(command, problem);
   return fields;
 }
@@ -533,11 +542,11 @@ export const setAgendaDocumentPlacement = defineCommand<
   name: "notice.set_agenda_document_placement",
   actors: ["manager"],
   associationId: (input) => input.associationId,
-  async execute({ tx }, input) {
+  async execute({ tx, associationId }, input) {
     const { notice, item, document } = await workingDocument(tx, this.name, input);
     const rule = placementRule(notice.meetingType, item.kind);
     const choice = chosenOnly(rule, input);
-    const problem = placementProblem(rule, choice);
+    const problem = placementProblem(rule, choice, await associationWords(tx, associationId));
     if (problem) throw new CommandRefused(this.name, problem);
     const next = placement(rule, choice);
     if (!next.posted && latestPublished(document)) {
@@ -745,7 +754,7 @@ async function attachDocument(
   const title = requiredText(command, "The document's title", upload.title);
   const rule = placementRule(meetingType, item.kind);
   const choice = chosenOnly(rule, upload);
-  const problem = placementProblem(rule, choice);
+  const problem = placementProblem(rule, choice, await associationWords(tx, associationId));
   if (problem) throw new CommandRefused(command, `${title}: ${problem}`);
   const where = placement(rule, choice);
   const { file, accessibility } = await keepDocumentFile(command, context, title, upload.uploadId);
@@ -922,7 +931,8 @@ export const uploadNoticeAffidavit = defineCommand<
       : undefined;
     if (!notice) throw new CommandRefused(this.name, "There is no such Notice.");
     if (notice.meetingType !== "members_meeting") {
-      throw new CommandRefused(this.name, "Only a Members' Meeting Notice has an affidavit (§ 720.306(5)).");
+      const words = await associationWords(tx, associationId);
+      throw new CommandRefused(this.name, `Only a ${words.membersMeeting} Notice has an affidavit (§ 720.306(5)).`);
     }
     if (!input.uploadId.trim()) throw new CommandRefused(this.name, "Choose the signed affidavit's PDF to upload.");
     let file: StoredFile;

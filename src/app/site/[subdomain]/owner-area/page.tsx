@@ -23,7 +23,7 @@ export default async function OwnerArea({ params }: Props) {
     <OwnerAreaFrame subdomain={subdomain} site={site} visitor={visitor} current="/owner-area">
       <h1 className="text-3xl font-semibold">Owner Area</h1>
       <p className="mt-4 max-w-prose text-lg">
-        The protected part of {site.displayName}&apos;s website, for Parcel Owners.
+        The protected part of {site.displayName}&apos;s website, for {site.words.parcelOwners}.
       </p>
       <ul className="mt-8 space-y-4">
         <li>
@@ -48,13 +48,13 @@ export default async function OwnerArea({ params }: Props) {
           <Link href="/owner-area/your-details" className="text-lg font-semibold">
             Your details
           </Link>
-          <p className="max-w-prose">Your name, Parcels and mailing address as the Association holds them, and your e-mail notice consent.</p>
+          <p className="max-w-prose">Your name, {site.words.parcels} and mailing address as the Association holds them, and your e-mail notice consent.</p>
         </li>
         <li>
           <Link href="/notices" className="text-lg font-semibold">
             Meeting notices
           </Link>
-          <p className="max-w-prose">Notices of Board and members&apos; meetings, with their agendas.</p>
+          <p className="max-w-prose">Notices of Board and {site.words.membersMeetings.toLowerCase()}, with their agendas.</p>
         </li>
         <li>
           <Link href="/owner-area/contracts" className="text-lg font-semibold">

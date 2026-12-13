@@ -23,7 +23,8 @@ import {
   type RecordFormState,
   type RecordSection,
 } from "./record-actions";
-import { RECORD_FIELD_LABELS as LABEL, TIME_ZONE_OPTIONS } from "./record-fields";
+import type { Words } from "@/lib/words";
+import { chapterFieldLabels, RECORD_FIELD_LABELS as LABEL, TIME_ZONE_OPTIONS } from "./record-fields";
 
 /**
  * The Association record and homepage forms (D-066, D-069, D-079, D-089, D-094).
@@ -183,18 +184,21 @@ export function ParcelsForm({
   associationId,
   declared,
   containsTimeshareUnits,
+  words,
 }: {
   associationId: string;
   declared: number | null;
   /** Whether the condominium contains timeshare units; left out for a Chapter 720 Association (D-258). */
   containsTimeshareUnits?: boolean;
+  words: Words;
 }) {
   const { state, action, value } = useSection(associationId, "parcels");
+  const parcel = words.parcel.toLowerCase();
   return (
-    <SectionForm state={state} action={action} submit="Save parcel count">
+    <SectionForm state={state} action={action} submit={`Save ${parcel} count`}>
       <Field
-        label={LABEL.declaredParcelCount}
-        hint="How many parcels the Association has, from its governing documents."
+        label={chapterFieldLabels(words).declaredParcelCount}
+        hint={`How many ${words.parcels.toLowerCase()} the Association has, from its governing documents.`}
         name="declaredParcelCount"
         inputMode="numeric"
         autoComplete="off"
@@ -220,8 +224,10 @@ export function ParcelsForm({
 export function NoticeSettingsForm({
   associationId,
   settings,
+  words,
 }: {
   associationId: string;
+  words: Words;
   settings: {
     membersMeetingNoticeDays: number;
     membersMeetingBylawsOwnRule: boolean;
@@ -238,7 +244,7 @@ export function NoticeSettingsForm({
   return (
     <SectionForm state={state} action={action} submit="Save notice settings">
       <Field
-        label={LABEL.membersMeetingNoticeDays}
+        label={chapterFieldLabels(words).membersMeetingNoticeDays}
         hint="In days, from the bylaws; 14 if they are silent. The website deadline stays 14 days either way."
         name="membersMeetingNoticeDays"
         inputMode="numeric"
@@ -248,8 +254,8 @@ export function NoticeSettingsForm({
         required
       />
       <CheckboxField
-        label={LABEL.membersMeetingBylawsOwnRule}
-        hint="Tick if the bylaws say how Members' Meeting notice is given. If they are silent, you'll be prompted to upload the notice affidavit."
+        label={chapterFieldLabels(words).membersMeetingBylawsOwnRule}
+        hint={`Tick if the bylaws say how ${words.membersMeeting} notice is given. If they are silent, you'll be prompted to upload the notice affidavit.`}
         name="membersMeetingBylawsOwnRule"
         defaultChecked={isChecked("membersMeetingBylawsOwnRule", settings.membersMeetingBylawsOwnRule)}
       />

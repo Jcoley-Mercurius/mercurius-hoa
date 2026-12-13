@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 
+import { wordsFor } from "@/lib/words";
 import { agendaStatements, PETITION_SPEAKING_RIGHT } from "@/lib/agenda";
 import { editAssociationRecord, launchSite } from "@/server/associations/commands";
 import { listAuditEntries } from "@/server/associations/queries";
@@ -153,7 +154,7 @@ describe("flags on Board Meeting Agenda Items (D-076)", () => {
     await run(publishNotice, manager, { associationId, noticeId });
 
     const [notice] = await loadPublicNotices(database, associationId);
-    const statements = notice!.agenda.map((item) => agendaStatements(item));
+    const statements = notice!.agenda.map((item) => agendaStatements(item, wordsFor("720")));
     expect(statements).toEqual([
       [],
       [{ label: "Assessment", text: `Assessments will be considered. Nature of the assessments: ${nature}` }],
@@ -311,7 +312,7 @@ describe("a Manager conflict item (§ 468.4335(3))", () => {
     const [notice] = await loadPublicNotices(database, associationId);
     const item = notice!.agenda[1]!;
     expect(item.description).toBe(CONFLICT.description);
-    expect(agendaStatements(item)).toEqual([{ label: "Possible conflict of interest", text: CONFLICT.conflictDisclosure }]);
+    expect(agendaStatements(item, wordsFor("720"))).toEqual([{ label: "Possible conflict of interest", text: CONFLICT.conflictDisclosure }]);
     expect(JSON.stringify(notice)).not.toContain("Proposed pressure-washing contract");
   });
 });
@@ -343,7 +344,7 @@ describe("a closed session (L-24)", () => {
     const [notice] = await loadPublicNotices(database, associationId);
     const item = notice!.agenda[1]!;
     expect(item.title).toBe("Litigation update: Heron Reach HOA v. Bayside Paving");
-    expect(agendaStatements(item)).toEqual([
+    expect(agendaStatements(item, wordsFor("720"))).toEqual([
       { label: "Closed session", text: "A meeting with the Association's attorney about proposed or pending litigation." },
     ]);
     expect(JSON.stringify(notice)).not.toContain("privileged memorandum");

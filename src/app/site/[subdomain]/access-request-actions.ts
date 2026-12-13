@@ -47,6 +47,7 @@ export async function requestAccessAction(
     ...values,
     statement: typeof statement === "string" ? statement : null,
     token: text(form, HUMAN_CHECK_FIELD),
+    words: site.words,
   });
   const round = previous.round + 1;
   switch (outcome.kind) {

@@ -1,18 +1,19 @@
 import { formatInstant } from "@/lib/format";
 import { formatDollars } from "@/lib/money";
 import type { AuditEntry } from "@/server/associations/queries";
+import type { Words } from "@/lib/words";
 import { recordFieldLabel } from "./record-fields";
 
 type Detail = Record<string, unknown>;
 
 /** What an audit entry did, in a few words. */
-function describe(entry: AuditEntry): string {
+function describe(entry: AuditEntry, words: Words): string {
   const detail = (entry.detail ?? {}) as Detail;
   switch (entry.command) {
     case "association.create":
       return "Set up the Association";
     case "association.edit_record": {
-      const fields = Object.keys((detail.changes ?? {}) as Detail).map(recordFieldLabel);
+      const fields = Object.keys((detail.changes ?? {}) as Detail).map((field) => recordFieldLabel(field, words));
       return `Changed: ${[...new Set(fields)].join("; ")}`;
     }
     case "association.record_budget":
@@ -48,13 +49,13 @@ function describe(entry: AuditEntry): string {
 }
 
 /** The latest changes to the Association record, newest first (D-069: every change is logged). */
-export function ChangeHistory({ entries, timeZone }: { entries: AuditEntry[]; timeZone: string }) {
+export function ChangeHistory({ entries, timeZone, words }: { entries: AuditEntry[]; timeZone: string; words: Words }) {
   if (entries.length === 0) return <p>No changes yet.</p>;
   return (
     <ol className="space-y-3">
       {entries.map((entry, i) => (
         <li key={i} className="border-l-4 border-border pl-4">
-          <p className="font-semibold">{describe(entry)}</p>
+          <p className="font-semibold">{describe(entry, words)}</p>
           <p className="text-muted-foreground">
             {entry.actor.name}, {formatInstant(entry.occurredAt, timeZone)}
           </p>

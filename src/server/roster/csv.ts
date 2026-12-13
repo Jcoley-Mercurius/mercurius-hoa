@@ -14,6 +14,8 @@ export interface CsvColumn<Key extends string> {
   key: Key;
   /** The header as the template writes it. */
   header: string;
+  /** Other headers read as this column, such as "Unit ID" for "Parcel ID" (D-257). */
+  aliases?: readonly string[];
   required: boolean;
 }
 
@@ -83,7 +85,9 @@ export function readCsvTable<Key extends string>(text: string, columns: readonly
   const header = records[headerIndex]!;
 
   // Which column each position holds, or null for a blank header cell.
-  const byHeader = new Map(columns.map((column) => [headerKey(column.header), column]));
+  const byHeader = new Map(
+    columns.flatMap((column) => [column.header, ...(column.aliases ?? [])].map((name) => [headerKey(name), column] as const)),
+  );
   const positions: (Key | null)[] = [];
   const seen = new Set<Key>();
   for (const cell of header.cells) {

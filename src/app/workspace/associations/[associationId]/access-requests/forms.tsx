@@ -3,7 +3,8 @@
 import { useActionState } from "react";
 
 import { Field, FormProblem, RadioGroupField, SelectField, SubmitButton, TextAreaField } from "@/components/form";
-import { REFUSAL_REASON_ORDER, REFUSAL_REASONS } from "@/lib/access-requests";
+import { REFUSAL_LABELS, REFUSAL_REASON_ORDER } from "@/lib/access-requests";
+import type { Words } from "@/lib/words";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import { EMPTY, typed, useRoundedAction } from "../rounded-action";
 import { withUploadedFile } from "@/components/upload-file";
@@ -20,7 +21,7 @@ import {
 const SECONDARY = "rounded-md border-2 border-foreground/60 bg-white px-4 py-2 font-semibold";
 
 /** A paper or e-mailed request, with its original (D-057). The file is chosen again after a problem. */
-export function RecordAccessRequestForm({ associationId, today }: { associationId: string; today: string }) {
+export function RecordAccessRequestForm({ associationId, today, words }: { associationId: string; today: string; words: Words }) {
   const [state, action] = useRoundedAction(async (previous, form) =>
     withUploadedFile(
       form,
@@ -50,7 +51,7 @@ export function RecordAccessRequestForm({ associationId, today }: { associationI
         <Field label="Date received" name="receivedOn" type="date" max={today} defaultValue={typed(state, "receivedOn", today)} required />
         <Field label="Requester's full name" name="name" defaultValue={typed(state, "name", "")} required />
         <Field
-          label="Property address of their Parcel"
+          label={`Property address of their ${words.parcel}`}
           name="propertyAddress"
           defaultValue={typed(state, "propertyAddress", "")}
           required
@@ -106,10 +107,12 @@ export function GrantToOtherForm({
   associationId,
   accessRequestId,
   others,
+  words,
 }: {
   associationId: string;
   accessRequestId: string;
   others: { key: string; label: string }[];
+  words: Words;
 }) {
   const [state, action] = useActionState(grantAccessRequestAction.bind(null, associationId, accessRequestId), EMPTY);
   return (
@@ -117,7 +120,7 @@ export function GrantToOtherForm({
       <FormProblem message={state.problem} />
       <SelectField
         label="Person on the Roster"
-        hint="Only people holding a Parcel who have no login yet."
+        hint={`Only people holding a ${words.parcel} who have no login yet.`}
         name="person"
         options={[{ value: "", label: "Choose…" }, ...others.map((o) => ({ value: o.key, label: o.label }))]}
         required
@@ -141,7 +144,7 @@ export function RefuseForm({ associationId, accessRequestId }: { associationId: 
           legend="Why is it refused?"
           hint="The requester is e-mailed this reason, with the Management Firm's contact details."
           name="reason"
-          options={REFUSAL_REASON_ORDER.map((value) => ({ value, label: REFUSAL_REASONS[value].label }))}
+          options={REFUSAL_REASON_ORDER.map((value) => ({ value, label: REFUSAL_LABELS[value] }))}
           defaultValue={typed(state, "reason", "")}
           required
         />

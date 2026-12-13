@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 
 import { PDFDocument } from "pdf-lib";
 
+import { wordsFor } from "@/lib/words";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
+import { associationWords } from "@/server/associations/words";
 import { bidRequestDetail, currentNotes } from "@/server/bid-requests/queries";
 import { localDate } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand, type Command, type CommandContext } from "@/server/commands/command";
@@ -55,7 +58,8 @@ export function produceBoardPacket(renderer: PdfRenderer): Command<{ association
         .executeTakeFirst();
       if (!notice) throw new CommandRefused(this.name, "There is no such Notice.");
       if (notice.meetingType !== "board_meeting") {
-        throw new CommandRefused(this.name, "A Members' Meeting has no Board Packet (D-054).");
+        const words = await associationWords(tx, associationId);
+        throw new CommandRefused(this.name, `A ${words.membersMeeting} has no Board Packet (D-054).`);
       }
       if ((await withdrawals(tx, associationId, noticeId)).has(noticeId)) {
         throw new CommandRefused(this.name, "This Notice was withdrawn, so its meeting has no Board Packet.");
@@ -68,7 +72,7 @@ export function produceBoardPacket(renderer: PdfRenderer): Command<{ association
 
       const association = await tx
         .selectFrom("association")
-        .select(["legalName", "timeZone"])
+        .select(["legalName", "timeZone", "governingChapter"])
         .where("id", "=", associationId)
         .executeTakeFirstOrThrow();
       const previous = await tx
@@ -89,6 +93,7 @@ export function produceBoardPacket(renderer: PdfRenderer): Command<{ association
 
       const packet = boardPacket({
         associationName: association.legalName,
+        words: wordsFor(association.governingChapter as GoverningChapter),
         timeZone: association.timeZone,
         today: localDate(now, association.timeZone),
         version,

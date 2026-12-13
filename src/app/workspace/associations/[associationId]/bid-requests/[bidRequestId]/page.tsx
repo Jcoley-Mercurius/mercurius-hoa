@@ -10,7 +10,7 @@ import {
   REFERRAL_FEE_LINE,
 } from "@/lib/bid-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
-import { meetingName, meetingWhen } from "@/lib/meetings";
+import { boardMeetingName, meetingWhen } from "@/lib/meetings";
 import { formatDollars } from "@/lib/money";
 import {
   getBidRequest,
@@ -446,7 +446,7 @@ function Selection({ associationId, request }: { associationId: string; request:
   );
   const meetings = request.meetingNotices.map((notice) => ({
     noticeId: notice.noticeId,
-    label: `${meetingName({ meetingType: "board_meeting", meetingKind: notice.meetingKind })}, ${meetingWhen(notice)}`,
+    label: `${boardMeetingName(notice.meetingKind)}, ${meetingWhen(notice)}`,
   }));
   const canRecord = request.state === "open" || request.state === "bidding_closed";
 

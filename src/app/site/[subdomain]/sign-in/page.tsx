@@ -38,11 +38,11 @@ export default async function OwnerSignIn({ params, searchParams }: Props) {
         </p>
       )}
       <p className="mb-6 max-w-prose">
-        The Owner Area holds {site.displayName}&apos;s official documents for Parcel Owners.
+        The Owner Area holds {site.displayName}&apos;s official documents for {site.words.parcelOwners}.
       </p>
       <OwnerSignInForm subdomain={subdomain} next={next} />
       <p className="mt-8 max-w-prose">
-        Own a Parcel here and have no login? <Link href="/access-request">Ask for Owner Area access</Link>.
+        Own a {site.words.parcel} here and have no login? <Link href="/access-request">Ask for Owner Area access</Link>.
       </p>
       <p className="mt-2 max-w-prose">
         Forgotten your password? Contact <FirmContact site={site} />.

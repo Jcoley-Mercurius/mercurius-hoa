@@ -42,7 +42,7 @@ export default async function Invitation({ params }: Props) {
         <p className="mb-6 max-w-prose">
           You&apos;ve been invited to be a Manager of {name}. Set up your login, then your authenticator app.
         </p>
-        <AcceptNewLoginForm token={token} email={invitation.email} accepted={Boolean(justAccepted)} />
+        <AcceptNewLoginForm token={token} email={invitation.email} accepted={Boolean(justAccepted)} words={invitation.words} />
       </PageFrame>
     );
   }

@@ -4,7 +4,8 @@ import { notFound } from "next/navigation";
 
 import { AgendaStatements } from "@/components/agenda-statements";
 import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
-import { listParts, MEETING_TYPE_NAMES, meetingName, meetingWhen } from "@/lib/meetings";
+import { listParts, meetingName, meetingTypeName, meetingWhen } from "@/lib/meetings";
+import type { Words } from "@/lib/words";
 import { listBidRequests } from "@/server/bid-requests/queries";
 import { listBoardPacketVersions, type BoardPacketVersionView } from "@/server/board-packets/queries";
 import { shareLinkExpiryLabel } from "@/server/board-packets/share-link";
@@ -24,7 +25,7 @@ import { CheckboxField, SubmitButton } from "@/components/form";
 import { peopleServices } from "@/server/people/runtime";
 import { listReminders } from "@/server/reminders/queries";
 import { remindersOn } from "@/server/reminders/reminders";
-import { requireManagerOf } from "../../../../session";
+import { requireManagerOf, wordsOf } from "../../../../session";
 import { RecordReminders } from "../../reminders";
 import {
   AffidavitForm,
@@ -59,6 +60,7 @@ export const metadata: Metadata = { title: "Notice" };
 export default async function NoticePage({ params }: Props) {
   const { associationId, noticeId } = await params;
   await requireManagerOf(associationId);
+  const words = await wordsOf(associationId);
   const { database, clock } = peopleServices();
   const [notice, notices, bidRequests, packets, checklist, reminders] = await Promise.all([
     getNotice(database, associationId, noticeId),
@@ -74,7 +76,7 @@ export default async function NoticePage({ params }: Props) {
   const current = versions.at(-1)?.content ?? null;
   const now = clock.now();
   const at = (instant: Date) => formatInstant(instant, timeZone);
-  const title = `${MEETING_TYPE_NAMES[notice.meetingType]} Notice`;
+  const title = `${meetingTypeName(notice.meetingType, words)} Notice`;
 
   // The working copy's deadline: the one a Publish or correction would be checked against now.
   const deadline = workingDeadline(notice, now);
@@ -86,7 +88,7 @@ export default async function NoticePage({ params }: Props) {
 
   const noticeLabel = (id: string | null) => {
     const other = notices.find((n) => n.id === id);
-    return other && `${meetingName(other)}: ${meetingWhen(other)}`;
+    return other && `${meetingName(other, words)}: ${meetingWhen(other)}`;
   };
   const relatedOptions = notices
     .filter((other) => other.id !== noticeId)
@@ -109,7 +111,7 @@ export default async function NoticePage({ params }: Props) {
       </p>
       <h1 className="mt-4 text-3xl font-semibold">{title}</h1>
       <p className="mt-2 text-xl">
-        {members && `${meetingName(current ?? notice)}: `}
+        {members && `${meetingName(current ?? notice, words)}: `}
         {meetingWhen(current ?? notice)}
       </p>
       <RecordReminders
@@ -211,7 +213,7 @@ export default async function NoticePage({ params }: Props) {
             {shownDeadline && <p className="text-xl font-semibold">{at(shownDeadline)}</p>}
             <p className="mt-2 max-w-prose">
               {period} before the meeting starts, counted by clock time in the Association&apos;s time zone.
-              {setBy.length > 0 && ` 14 days because the agenda has ${listRules(setBy)} (§ 720.303(2)(c)2, (2)(d)).`}{" "}
+              {setBy.length > 0 && ` 14 days because the agenda has ${listRules(setBy, words)} (§ 720.303(2)(c)2, (2)(d)).`}{" "}
               The app works this out as a working reading; confirm it against your bylaws&apos; notice period.
               {correcting && " A correction is checked against the meeting as corrected, at the time it is published."}
               {notice.settings.boardMeetingBylawsOwnRule &&
@@ -276,8 +278,8 @@ export default async function NoticePage({ params }: Props) {
         <Section id="affidavit" title="Notice affidavit">
           <p className="max-w-prose">
             {notice.membersMeetingBylawsOwnRule
-              ? "The Association record says the bylaws set their own Members' Meeting notice rule, so § 720.306(5)'s affidavit may not apply (L-15). You can keep one here if it does."
-              : "The bylaws don't set their own Members' Meeting notice rule, so evidence of the 14-day notice is an affidavit signed by the person who gave it, filed among the official records (§ 720.306(5), L-15). Upload it once it is signed."}{" "}
+              ? `The Association record says the bylaws set their own ${words.membersMeeting} notice rule, so § 720.306(5)'s affidavit may not apply (L-15). You can keep one here if it does.`
+              : `The bylaws don't set their own ${words.membersMeeting} notice rule, so evidence of the 14-day notice is an affidavit signed by the person who gave it, filed among the official records (§ 720.306(5), L-15). Upload it once it is signed.`}{" "}
             It is an Official Record kept here in the Workspace, and it is never published.
           </p>
           {notice.affidavits.length === 0 ? (
@@ -430,6 +432,7 @@ export default async function NoticePage({ params }: Props) {
               content={current}
               relatedLabel={noticeLabel(current.relatedNoticeId) ?? null}
               adjournedFromLabel={noticeLabel(current.adjournedFromNoticeId) ?? null}
+              words={words}
             />
           </Section>
         </>
@@ -463,6 +466,7 @@ export default async function NoticePage({ params }: Props) {
               noticeId={noticeId}
               meetingType={notice.meetingType}
               originals={originals}
+              words={words}
               meeting={{
                 meetingDate: notice.meetingDate,
                 startTime: notice.startTime,
@@ -486,6 +490,7 @@ export default async function NoticePage({ params }: Props) {
                 meetingType: notice.meetingType,
                 meetingDate: notice.meetingDate,
                 timeZone,
+                words,
                 bidRequests: bidRequests.map(({ id, title, state }) => ({ id, title, state })),
                 publishedItemIds: current?.agenda.map((item) => item.id) ?? null,
                 siteLive: notice.siteStatus === "live",
@@ -506,6 +511,7 @@ export default async function NoticePage({ params }: Props) {
                 noticeId={noticeId}
                 relatedNoticeId={notice.relatedNoticeId}
                 options={relatedOptions}
+                words={words}
               />
             )}
           </Section>
@@ -561,17 +567,19 @@ function PublishedContent({
   content,
   relatedLabel,
   adjournedFromLabel,
+  words,
 }: {
   content: NoticeContent;
   relatedLabel: string | null;
   adjournedFromLabel: string | null;
+  words: Words;
 }) {
   return (
     <>
       <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-6 gap-y-2">
         <dt className="font-semibold">Meeting</dt>
         <dd>
-          {meetingName(content)}: {meetingWhen(content)}
+          {meetingName(content, words)}: {meetingWhen(content)}
         </dd>
         {adjournedFromLabel && (
           <>
@@ -615,7 +623,7 @@ function PublishedContent({
           <li key={item.id}>
             <span className="font-semibold">{item.title}</span>
             {item.description && <p className="whitespace-pre-line">{item.description}</p>}
-            <AgendaStatements item={{ ...item, ownerPetition: item.petitionReceivedOn !== null }} />
+            <AgendaStatements item={{ ...item, ownerPetition: item.petitionReceivedOn !== null }} words={words} />
           </li>
         ))}
       </ol>
@@ -623,15 +631,20 @@ function PublishedContent({
   );
 }
 
-const RULE_NAMES = {
-  special_assessment: "a special assessment",
-  parcel_use_rule_change: "a parcel-use rule change",
-  owner_petition: "an owner petition",
-} as const satisfies Record<FourteenDayRule, string>;
+function ruleName(rule: FourteenDayRule, words: Words): string {
+  switch (rule) {
+    case "special_assessment":
+      return "a special assessment";
+    case "parcel_use_rule_change":
+      return `a ${words.parcel.toLowerCase()}-use rule change`;
+    case "owner_petition":
+      return "an owner petition";
+  }
+}
 
 /** "a special assessment and an owner petition" */
-function listRules(rules: FourteenDayRule[]): string {
-  const names = rules.map((rule) => RULE_NAMES[rule]);
+function listRules(rules: FourteenDayRule[], words: Words): string {
+  const names = rules.map((rule) => ruleName(rule, words));
   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 

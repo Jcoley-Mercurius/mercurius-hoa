@@ -1,3 +1,4 @@
+import { wordsFor, type Words } from "@/lib/words";
 import { isCalendarDate } from "@/server/commands/fields";
 import { csvCell, readCsvTable, type CsvColumn, type CsvProblem } from "./csv";
 
@@ -14,7 +15,8 @@ import { csvCell, readCsvTable, type CsvColumn, type CsvProblem } from "./csv";
  */
 
 export const ROSTER_COLUMNS = [
-  { key: "parcelId", header: "Parcel ID", required: true },
+  // Either chapter's header is read, so a file made for one uploads to the other (D-257).
+  { key: "parcelId", header: "Parcel ID", aliases: ["Unit ID"], required: true },
   { key: "propertyAddress", header: "Property address", required: true },
   { key: "ownerName", header: "Owner name", required: true },
   { key: "mailingAddress", header: "Mailing address", required: true },
@@ -26,8 +28,23 @@ export const ROSTER_COLUMNS = [
   { key: "telephone", header: "Telephone", required: false },
 ] as const satisfies readonly CsvColumn<string>[];
 
-/** The template's header row. */
-export const ROSTER_TEMPLATE = `${ROSTER_COLUMNS.map((column) => column.header).join(",")}\r\n`;
+/**
+ * The columns as an Association's template and export name them: "Unit ID" in
+ * a condominium, "Parcel ID" otherwise (D-257).
+ */
+export function rosterColumns(words: Words): readonly CsvColumn<RosterColumnKey>[] {
+  return ROSTER_COLUMNS.map((column) =>
+    column.key === "parcelId" ? { ...column, header: `${words.parcel} ID`, aliases: ["Parcel ID", "Unit ID"] } : column,
+  );
+}
+
+/** The template's header row, in the chapter's words. */
+export function rosterTemplate(words: Words): string {
+  return `${rosterColumns(words).map((column) => column.header).join(",")}\r\n`;
+}
+
+/** Chapter 720's template header row. Either chapter reads it. */
+export const ROSTER_TEMPLATE = rosterTemplate(wordsFor("720"));
 
 // ---------------------------------------------------------------------------
 // The Roster's contents, as the diff sees them
@@ -157,11 +174,13 @@ export interface ParsedRoster {
 export type RosterColumnKey = (typeof ROSTER_COLUMNS)[number]["key"];
 
 /** Parses a Roster CSV. `today` (YYYY-MM-DD, the Association's calendar) bounds consent dates. */
-export function parseRoster(text: string, { today }: { today: string }): ParsedRoster {
-  const table = readCsvTable(text, ROSTER_COLUMNS);
+export function parseRoster(text: string, { today, words }: { today: string; words: Words }): ParsedRoster {
+  const columns = rosterColumns(words);
+  const headerOf = (key: RosterColumnKey) => columns.find((column) => column.key === key)!.header;
+  const table = readCsvTable(text, columns);
   const problems = [...table.problems];
   // Without a required column every row would be wrong the same way; say it once.
-  if (ROSTER_COLUMNS.some((column) => column.required && !table.present.has(column.key))) {
+  if (columns.some((column) => column.required && !table.present.has(column.key))) {
     return { roster: null, problems, rowCount: table.rows.length, columns: table.present };
   }
 
@@ -231,7 +250,7 @@ export function parseRoster(text: string, { today }: { today: string }): ParsedR
       };
       parcels.set(pKey, parcel);
     } else if (sameText(parcel.parcel.propertyAddress, cells.propertyAddress) === false) {
-      problem(`Parcel ${cells.parcelId} has a different property address on row ${parcel.row}.`);
+      problem(`${words.parcel} ${cells.parcelId} has a different property address on row ${parcel.row}.`);
       continue;
     }
 
@@ -320,10 +339,6 @@ function sameEmail(a: NoticeEmail, b: NoticeEmail): boolean {
     a.consentedOn === b.consentedOn &&
     a.consentSource === b.consentSource
   );
-}
-
-function headerOf(key: RosterColumnKey): string {
-  return ROSTER_COLUMNS.find((column) => column.key === key)!.header;
 }
 
 function listOf(items: string[]): string {
@@ -539,9 +554,9 @@ function sameRepresentatives(a: Representative[], b: Representative[]): boolean 
  */
 export function readRosterUpload(
   text: string,
-  { today, current, revoked }: { today: string; current: RosterContents; revoked: RevokedConsent[] },
+  { today, current, revoked, words }: { today: string; current: RosterContents; revoked: RevokedConsent[]; words: Words },
 ): ParsedRoster {
-  const parsed = parseRoster(text, { today });
+  const parsed = parseRoster(text, { today, words });
   if (!parsed.roster) return parsed;
 
   const revokedByName = new Map(revoked.map((r) => [nameKey(r.name), r]));
@@ -584,8 +599,11 @@ const CONTACT_COLUMNS: ReadonlySet<RosterColumnKey> = new Set([
  * columns are left out altogether, with the consent date and source that go
  * with the e-mail (D-061); uploading it again keeps both on the Roster.
  */
-export function rosterCsv(roster: RosterContents, { includeContacts }: { includeContacts: boolean }): string {
-  const columns = ROSTER_COLUMNS.filter((column) => includeContacts || !CONTACT_COLUMNS.has(column.key));
+export function rosterCsv(
+  roster: RosterContents,
+  { includeContacts, words }: { includeContacts: boolean; words: Words },
+): string {
+  const columns = rosterColumns(words).filter((column) => includeContacts || !CONTACT_COLUMNS.has(column.key));
   const owners = new Map(roster.owners.map((owner) => [nameKey(owner.name), owner]));
   const parcels = [...roster.parcels].sort((a, b) => a.parcelId.localeCompare(b.parcelId, "en", { numeric: true }));
 

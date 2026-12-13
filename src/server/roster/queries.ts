@@ -1,4 +1,5 @@
 import type { AuditEntry } from "@/server/associations/queries";
+import { associationWords } from "@/server/associations/words";
 import type { ActorKind } from "@/server/commands/command";
 import type { Database } from "@/server/db/database";
 import { localDate } from "@/server/clock/calendar";
@@ -214,6 +215,7 @@ export async function previewRosterUpload(
       today: localDate(now, timeZone),
       current,
       revoked: revokedConsents(stored),
+      words: await associationWords(tx, associationId),
     });
     if (!parsed.roster) return { rowCount: parsed.rowCount, problems: parsed.problems, diff: null };
     return { rowCount: parsed.rowCount, problems: [], diff: diffRoster(current, parsed.roster) };

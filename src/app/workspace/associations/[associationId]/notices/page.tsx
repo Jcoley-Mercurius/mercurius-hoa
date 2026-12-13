@@ -7,7 +7,7 @@ import { getAssociationRecord } from "@/server/associations/queries";
 import { postedOnPreviousWebsiteInTime } from "@/server/notices/deadline";
 import { listNotices } from "@/server/notices/queries";
 import { peopleServices } from "@/server/people/runtime";
-import { requireManagerOf } from "../../../session";
+import { requireManagerOf, wordsOf } from "../../../session";
 import { NewNoticeForm } from "./forms";
 
 type Props = { params: Promise<{ associationId: string }> };
@@ -18,6 +18,7 @@ export const metadata: Metadata = { title: "Notices" };
 export default async function NoticesPage({ params }: Props) {
   const { associationId } = await params;
   await requireManagerOf(associationId);
+  const words = await wordsOf(associationId);
   const { database } = peopleServices();
   const [notices, record] = await Promise.all([
     listNotices(database, associationId),
@@ -54,7 +55,7 @@ export default async function NoticesPage({ params }: Props) {
                 <tr key={notice.id} className="border-b border-border align-top">
                   <th scope="row" className="py-3 pr-4 font-normal">
                     <Link href={`/associations/${associationId}/notices/${notice.id}`} prefetch={false}>
-                      {meetingName(notice)}: {meetingWhen(notice)}
+                      {meetingName(notice, words)}: {meetingWhen(notice)}
                     </Link>
                   </th>
                   <td className="py-3 pr-4 whitespace-pre-line">{notice.place}</td>
@@ -104,7 +105,8 @@ export default async function NoticesPage({ params }: Props) {
           associationId={associationId}
           originals={notices
             .filter((notice) => notice.meetingType === "members_meeting")
-            .map((notice) => ({ value: notice.id, label: `${meetingName(notice)}: ${meetingWhen(notice)}` }))}
+            .map((notice) => ({ value: notice.id, label: `${meetingName(notice, words)}: ${meetingWhen(notice)}` }))}
+          words={words}
         />
       </section>
     </main>

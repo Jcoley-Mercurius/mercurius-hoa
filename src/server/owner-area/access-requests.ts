@@ -1,5 +1,6 @@
 import { formatCalendarDate } from "@/lib/format";
-import { PROMPT_AFTER_BUSINESS_DAYS, REFUSAL_REASONS } from "@/lib/access-requests";
+import { PROMPT_AFTER_BUSINESS_DAYS, REFUSAL_LABELS, refusalExplanation } from "@/lib/access-requests";
+import type { Words } from "@/lib/words";
 import { siteStatus } from "@/server/associations/site-status";
 import { addDays, isBusinessDay, localDate, localInstant } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand, type CommandContext, type RunCommand } from "@/server/commands/command";
@@ -38,8 +39,13 @@ import {
 export const ACCESS_REQUEST_FILE_TYPES: readonly FileType[] = ["pdf", "jpeg", "png", "webp"];
 
 /** The ownership statement the public form asks the requester to tick (D-057). */
-export function accessRequestStatement(associationName: string): string {
-  return `I own the Parcel at this property address and request access to the ${associationName} Owner Area.`;
+export function accessRequestStatement(associationName: string, words: Words): string {
+  return `I own the ${words.parcel} at this property address and request access to the ${associationName} Owner Area.`;
+}
+
+/** What a requester is told who didn't tick the statement. */
+function untickedStatement(words: Words): string {
+  return `Tick the statement to confirm that you own the ${words.parcel} and request access.`;
 }
 
 export interface AccessRequestDetails {
@@ -86,10 +92,8 @@ export const submitAccessRequest = defineCommand<SubmitAccessRequestInput, { acc
       throw new CommandRefused(this.name, "This website isn't taking requests at the moment.");
     }
     const association = await associationFacts(tx, associationId);
-    const statement = accessRequestStatement(association.name);
-    if (input.statement === null) {
-      throw new CommandRefused(this.name, "Tick the statement to confirm that you own the Parcel and request access.");
-    }
+    const statement = accessRequestStatement(association.name, association.words);
+    if (input.statement === null) throw new CommandRefused(this.name, untickedStatement(association.words));
     if (input.statement !== statement) {
       throw new CommandRefused(this.name, "The form has changed since you opened it. Check it and tick the statement again.");
     }
@@ -115,9 +119,9 @@ export const submitAccessRequest = defineCommand<SubmitAccessRequestInput, { acc
       text: [
         `${details.name},`,
         "",
-        `We've received your request for access to the Owner Area of ${association.name}'s website, for the Parcel at ${details.propertyAddress}.`,
+        `We've received your request for access to the Owner Area of ${association.name}'s website, for the ${association.words.parcel} at ${details.propertyAddress}.`,
         "",
-        `${association.firmName ?? "The management office"} will check it against the Association's Roster of Parcel Owners. If it's granted, we'll e-mail you a link to set up your login; if not, we'll e-mail you why.`,
+        `${association.firmName ?? "The management office"} will check it against the Association's Roster of ${association.words.parcelOwners}. If it's granted, we'll e-mail you a link to set up your login; if not, we'll e-mail you why.`,
         "",
         "If you didn't ask for this, you can ignore this e-mail.",
       ].join("\n"),
@@ -147,7 +151,12 @@ export async function requestAccessOnline(
   check: HumanCheck,
   from: { source: string },
   associationId: string,
-  input: AccessRequestDetails & { statement: string | null; token: string },
+  input: AccessRequestDetails & {
+    statement: string | null;
+    token: string;
+    /** The Association's words, for the refusal of an unticked statement (D-257). */
+    words: Words;
+  },
 ): Promise<OnlineRequestOutcome> {
   let name: string;
   try {
@@ -157,7 +166,7 @@ export async function requestAccessOnline(
     throw error;
   }
   if (input.statement === null) {
-    return { kind: "refused", message: "Tick the statement to confirm that you own the Parcel and request access." };
+    return { kind: "refused", message: untickedStatement(input.words) };
   }
   if (!(await check.verify(input.token, from.source))) return { kind: "human-check-failed" };
   try {
@@ -288,7 +297,8 @@ export const grantAccessRequest = defineCommand<
     await refuseUnlessLive(this.name, tx, associationId);
     const person = await rosterPersonFacts(tx, input.person);
     if (!person) throw new CommandRefused(this.name, "There is no such person on the Roster.");
-    refuseIneligible(this.name, person);
+    const association = await associationFacts(tx, associationId);
+    refuseIneligible(this.name, person, association.words);
     if (person.accessId) {
       throw new CommandRefused(
         this.name,
@@ -305,7 +315,6 @@ export const grantAccessRequest = defineCommand<
         rosterRepresentativeId: "representativeId" in input.person ? input.person.representativeId : null,
       })
       .execute();
-    const association = await associationFacts(tx, associationId);
     const sent = await sendOwnerInvitation(this.name, context, association, input.person, person, request.email, request.id);
 
     return {
@@ -332,8 +341,7 @@ export const refuseAccessRequest = defineCommand<
   async execute(context, input) {
     const { tx, associationId } = context;
     const request = await undecidedRequest(this.name, tx, input.accessRequestId);
-    const reason = REFUSAL_REASONS[input.reason];
-    if (!reason) throw new CommandRefused(this.name, "Choose why the request is refused.");
+    if (!Object.hasOwn(REFUSAL_LABELS, input.reason)) throw new CommandRefused(this.name, "Choose why the request is refused.");
     const detail = optionalText(input.detail);
     if (input.reason === "other" && !detail) {
       throw new CommandRefused(this.name, "Say why the request is refused. The requester is e-mailed it.");
@@ -353,9 +361,9 @@ export const refuseAccessRequest = defineCommand<
       text: [
         `${request.name},`,
         "",
-        `Your request of ${formatCalendarDate(request.receivedOn)} for access to the Owner Area of ${association.name}'s website, for the Parcel at ${request.propertyAddress}, hasn't been granted.`,
+        `Your request of ${formatCalendarDate(request.receivedOn)} for access to the Owner Area of ${association.name}'s website, for the ${association.words.parcel} at ${request.propertyAddress}, hasn't been granted.`,
         "",
-        reason.explanation,
+        refusalExplanation(input.reason, association.words),
         ...(detail ? ["", detail] : []),
         "",
         `If you think this is wrong, contact ${await firmContact(tx, associationId, association)}.`,
@@ -773,7 +781,7 @@ export async function viewAccessRequest(
           d.outcome === "granted"
             ? `Granted to ${d.representativeName ?? d.ownerName}. A set-up link was e-mailed.`
             : d.outcome === "refused"
-              ? `Refused: ${REFUSAL_REASONS[d.refusalReason!].label}.${d.refusalDetail ? ` ${d.refusalDetail}` : ""} The reason was e-mailed.`
+              ? `Refused: ${REFUSAL_LABELS[d.refusalReason!]}.${d.refusalDetail ? ` ${d.refusalDetail}` : ""} The reason was e-mailed.`
               : `Put on hold: ${d.holdNote}`,
       })),
     };

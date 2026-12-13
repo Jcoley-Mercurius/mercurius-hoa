@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import type { Words } from "@/lib/words";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { ownerAreaAccessForOwner, type RosterPersonAccess } from "@/server/owner-area/invitations";
 import { peopleServices } from "@/server/people/runtime";
 import { getRosterOwner } from "@/server/roster/queries";
-import { requireManagerOf } from "../../../../../session";
+import { requireManagerOf, wordsOf } from "../../../../../session";
 import {
   AddRepresentativeForm,
   EditOwnerForm,
@@ -44,6 +45,7 @@ export default async function OwnerPage({ params, searchParams }: Props) {
   const { associationId, ownerId } = await params;
   const { consent: done, access: accessDone } = await searchParams;
   await requireManagerOf(associationId);
+  const words = await wordsOf(associationId);
   const { database, clock } = peopleServices();
   const owner = await getRosterOwner(database, associationId, ownerId);
   if (!owner) notFound();
@@ -62,10 +64,10 @@ export default async function OwnerPage({ params, searchParams }: Props) {
 
       <section aria-labelledby="parcels-heading" className="mt-10 border-t border-border pt-8">
         <h2 id="parcels-heading" className="mb-4 text-2xl font-semibold">
-          Parcels
+          {words.parcels}
         </h2>
         {owner.parcels.length === 0 ? (
-          <p>Holds no Parcel on the Roster, so has no Owner Area access. Their record is kept.</p>
+          <p>Holds no {words.parcel} on the Roster, so has no Owner Area access. Their record is kept.</p>
         ) : (
           <ul className="space-y-1">
             {owner.parcels.map((parcel) => (
@@ -83,8 +85,8 @@ export default async function OwnerPage({ params, searchParams }: Props) {
           Owner Area access
         </h2>
         <p className="mb-6 max-w-prose">
-          One login per person (D-059). Access lasts while the Roster shows them holding a Parcel. Accepting an
-          invitation records their written request for access.
+          One login per person (D-059). Access lasts while the Roster shows them holding a {words.parcel}. Accepting
+          an invitation records their written request for access.
         </p>
         {access.length === 0 ? (
           <p>This entity has no representatives yet. Add one below; each gets their own login.</p>
@@ -96,7 +98,7 @@ export default async function OwnerPage({ params, searchParams }: Props) {
                   {person.name}
                   {person.basis && `, ${person.basis}`}
                 </h3>
-                <AccessState person={person} timeZone={timeZone} />
+                <AccessState person={person} timeZone={timeZone} words={words} />
                 {person.login && (
                   <>
                     <OwnerLoginForm
@@ -105,6 +107,7 @@ export default async function OwnerPage({ params, searchParams }: Props) {
                       personId={person.login.personId}
                       name={person.name}
                       what={person.login.suspension ? "lift" : "suspend"}
+                      words={words}
                     />
                     {person.login.twoFactorEnabled && (
                       <OwnerLoginForm
@@ -113,6 +116,7 @@ export default async function OwnerPage({ params, searchParams }: Props) {
                         personId={person.login.personId}
                         name={person.name}
                         what="reset"
+                        words={words}
                       />
                     )}
                   </>
@@ -207,7 +211,7 @@ export default async function OwnerPage({ params, searchParams }: Props) {
         </h2>
         <p className="mb-4 max-w-prose">
           For an entity owner, such as an LLC, trust or estate: the named people who act for it, each with their basis.
-          Each gets Owner Area access through the entity&apos;s Parcels.
+          Each gets Owner Area access through the entity&apos;s {words.parcels}.
         </p>
         {owner.representatives.length === 0 ? (
           <p className="mb-6">None. This owner is a person.</p>
@@ -218,7 +222,7 @@ export default async function OwnerPage({ params, searchParams }: Props) {
                 <p className="font-semibold">
                   {rep.name}, {rep.basis}
                 </p>
-                <RemoveRepresentativeForm associationId={associationId} ownerId={owner.id} representative={rep} />
+                <RemoveRepresentativeForm associationId={associationId} ownerId={owner.id} representative={rep} words={words} />
               </li>
             ))}
           </ul>
@@ -239,7 +243,7 @@ async function associationTimeZone(associationId: string): Promise<string> {
 }
 
 /** Their login and latest invitation, in words; the login e-mail beside the Roster's notice e-mail (D-059). */
-function AccessState({ person, timeZone }: { person: RosterPersonAccess; timeZone: string }) {
+function AccessState({ person, timeZone, words }: { person: RosterPersonAccess; timeZone: string; words: Words }) {
   const { login, invitation } = person;
   if (login) {
     return (
@@ -249,7 +253,7 @@ function AccessState({ person, timeZone }: { person: RosterPersonAccess; timeZon
           {login.active
             ? "Has access."
             : person.ineligible !== null
-              ? "No access now: the Roster shows no Parcel giving it."
+              ? `No access now: the Roster shows no ${words.parcel} giving it.`
               : "No access now: suspended."}{" "}
           {login.twoFactorEnabled ? "Signs in with an authenticator app." : "Signs in with a password alone."}
         </p>
@@ -262,7 +266,7 @@ function AccessState({ person, timeZone }: { person: RosterPersonAccess; timeZon
     );
   }
   if (person.ineligible === "no_parcel") {
-    return <p className="mt-2">Holds no Parcel on the Roster, so can&apos;t have access.</p>;
+    return <p className="mt-2">Holds no {words.parcel} on the Roster, so can&apos;t have access.</p>;
   }
   if (!invitation) return <p className="mt-2">Not invited.</p>;
   switch (invitation.status) {

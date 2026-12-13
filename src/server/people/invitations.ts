@@ -3,6 +3,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { hashPassword } from "better-auth/crypto";
 import { sql } from "kysely";
 
+import { wordsFor, type Words } from "@/lib/words";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { CommandRefused, defineCommand, type CommandContext } from "@/server/commands/command";
 import type { Database, Tx } from "@/server/db/database";
 import type { EmailToSend } from "@/server/mail/outbox";
@@ -365,10 +367,17 @@ async function holdsRole(tx: Tx, associationId: string, personId: string): Promi
 async function associationFacts(tx: Tx, associationId: string) {
   const row = await tx
     .selectFrom("association")
-    .select(["legalName", "displayName", "demo", "timeZone"])
+    .select(["legalName", "displayName", "demo", "timeZone", "governingChapter"])
     .where("id", "=", associationId)
     .executeTakeFirst();
-  return row ? { name: row.displayName ?? row.legalName, demo: row.demo, timeZone: row.timeZone } : null;
+  return row
+    ? {
+        name: row.displayName ?? row.legalName,
+        demo: row.demo,
+        timeZone: row.timeZone,
+        words: wordsFor(row.governingChapter as GoverningChapter),
+      }
+    : null;
 }
 
 interface InvitationFacts {
@@ -425,6 +434,8 @@ async function invitationByToken(tx: Tx, associationId: string, token: string, n
 export interface InvitationView {
   associationId: string;
   associationName: string;
+  /** The Association's words for Parcel and Parcel Owner (D-257). */
+  words: Words;
   demo: boolean;
   email: string;
   status: ManagerInvitationStatus;
@@ -449,6 +460,7 @@ export async function viewInvitation(database: Database, token: string, now: Dat
     return {
       associationId,
       associationName: association.name,
+      words: association.words,
       demo: association.demo,
       email: invitation.email,
       status: invitation.status,

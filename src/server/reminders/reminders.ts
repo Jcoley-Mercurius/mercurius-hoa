@@ -1,6 +1,7 @@
 import { addCalendarDays } from "@/lib/calendar-date";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { meetingName, meetingWhen } from "@/lib/meetings";
+import { countParcels, type Words } from "@/lib/words";
 import { addBusinessDays, addDays, localDate, localInstant } from "@/server/clock/calendar";
 import type { BidRequestState, MeetingKind, MeetingType, NoticeDuty } from "@/server/db/schema.generated";
 import { deadlineOf, meetingDocumentDeadline, type AgendaFlags, type NoticeSettings } from "@/server/notices/deadline";
@@ -176,6 +177,8 @@ export interface ReminderSnapshot {
   associationId: string;
   /** The Association's time zone: every day is counted in it (D-069, D-136). */
   timeZone: string;
+  /** The words Reminders use for Parcel and Members' Meeting (D-257). */
+  words: Words;
   noticeSettings: NoticeSettings;
   draftNotices: readonly DraftNotice[];
   /** Every Notice not withdrawn, drafts included. */
@@ -273,8 +276,8 @@ export function recordHref(associationId: string, record: Pick<ReminderRecord, "
 }
 
 /** A Notice named as its meeting: "Board Meeting, Monday, November 23, 2026, 6:30 PM". */
-function noticeRecord(id: string, meeting: NoticeMeeting): ReminderRecord {
-  return { kind: "notice", id, name: `${meetingName(meeting)}, ${meetingWhen(meeting)}` };
+function noticeRecord(id: string, meeting: NoticeMeeting, words: Words): ReminderRecord {
+  return { kind: "notice", id, name: `${meetingName(meeting, words)}, ${meetingWhen(meeting)}` };
 }
 
 function bidRequestRecord(request: SnapshotBidRequest): ReminderRecord {
@@ -300,14 +303,14 @@ const N1: CatalogueLine = {
   code: "N1",
   kind: "condition",
   noActionNeeded: false,
-  raise({ draftNotices, timeZone, noticeSettings }, now) {
+  raise({ draftNotices, timeZone, noticeSettings, words }, now) {
     return draftNotices.flatMap((notice) => {
       const startsAt = localInstant(notice.meetingDate, notice.startTime, timeZone);
       if (startsAt.getTime() <= now.getTime()) return [];
       const { websiteDeadline } = deadlineOf(notice, { startsAt, timeZone, settings: noticeSettings, publishAt: now });
       return [
         {
-          record: noticeRecord(notice.id, notice),
+          record: noticeRecord(notice.id, notice, words),
           title: "Publish the draft Notice",
           due: { kind: "instant", at: websiteDeadline ?? startsAt },
           raisedAt: null,
@@ -328,7 +331,7 @@ const N2: CatalogueLine = {
   code: "N2",
   kind: "condition",
   noActionNeeded: false,
-  raise({ notices, timeZone, noticeSettings }, now) {
+  raise({ notices, timeZone, noticeSettings, words }, now) {
     return notices.flatMap((notice) => {
       if (notice.postedDocumentsWaiting.length === 0) return [];
       const start = meetingStart(notice.meeting, timeZone);
@@ -339,7 +342,7 @@ const N2: CatalogueLine = {
       );
       return [
         {
-          record: noticeRecord(notice.id, notice.meeting),
+          record: noticeRecord(notice.id, notice.meeting, words),
           title: `Publish ${oneOrCount(notice.postedDocumentsWaiting, "documents")} to the Owner Area`,
           due: { kind: "instant", at: websiteDeadline ?? start },
           raisedAt: null,
@@ -358,12 +361,12 @@ const N3: CatalogueLine = {
   code: "N3",
   kind: "checklist",
   noActionNeeded: false,
-  raise({ notices }) {
+  raise({ notices, words }) {
     return notices.flatMap((notice) =>
       notice.openDuties
         .filter((line) => line.duty !== "affidavit")
         .map((line) => ({
-          record: noticeRecord(notice.id, notice.meeting),
+          record: noticeRecord(notice.id, notice.meeting, words),
           title: "Do the notice duty outside the app, then tick it done",
           due: { kind: "instant" as const, at: line.dueAt },
           raisedAt: null,
@@ -381,12 +384,12 @@ const N4: CatalogueLine = {
   code: "N4",
   kind: "checklist",
   noActionNeeded: false,
-  raise({ notices }) {
+  raise({ notices, words }) {
     return notices.flatMap((notice) =>
       notice.openDuties
         .filter((line) => line.duty === "affidavit")
         .map((line) => ({
-          record: noticeRecord(notice.id, notice.meeting),
+          record: noticeRecord(notice.id, notice.meeting, words),
           title: "Upload the signed affidavit of notice",
           due: { kind: "instant" as const, at: line.dueAt },
           raisedAt: null,
@@ -404,12 +407,12 @@ const N5: CatalogueLine = {
   code: "N5",
   kind: "condition",
   noActionNeeded: true,
-  raise({ notices, timeZone }) {
+  raise({ notices, timeZone, words }) {
     return notices.flatMap((notice) =>
       notice.agendaChangedSinceSent
         ? [
             {
-              record: noticeRecord(notice.id, notice.meeting),
+              record: noticeRecord(notice.id, notice.meeting, words),
               title: "Agenda changed since the Board Packet was sent: send a new version",
               due: { kind: "instant", at: meetingStart(notice.meeting, timeZone) },
               raisedAt: notice.agendaChangedSinceSent,
@@ -429,7 +432,7 @@ const N6: CatalogueLine = {
   code: "N6",
   kind: "condition",
   noActionNeeded: true,
-  raise({ notices, bidRequests, timeZone }) {
+  raise({ notices, bidRequests, timeZone, words }) {
     return notices.flatMap((notice) => {
       const start = meetingStart(notice.meeting, timeZone);
       const cancelled = bidRequests.filter(
@@ -441,7 +444,7 @@ const N6: CatalogueLine = {
       if (cancelled.length === 0) return [];
       return [
         {
-          record: noticeRecord(notice.id, notice.meeting),
+          record: noticeRecord(notice.id, notice.meeting, words),
           title: `Correct the Notice: ${oneOrCount(
             cancelled.map((request) => request.title),
             "Bid Requests",
@@ -658,12 +661,12 @@ const X2: CatalogueLine = {
   code: "X2",
   kind: "condition",
   noActionNeeded: true,
-  raise({ associationId, parcelCounts: { declared, onRoster } }) {
+  raise({ associationId, words, parcelCounts: { declared, onRoster } }) {
     if (declared === null || onRoster === null || declared === onRoster) return [];
     return [
       {
         record: { kind: "roster", id: associationId, name: "Roster" },
-        title: `The Roster has ${onRoster} ${onRoster === 1 ? "Parcel" : "Parcels"}; ${declared} were declared`,
+        title: `The Roster has ${countParcels(words, onRoster)}; ${declared} were declared`,
         due: null,
         raisedAt: null,
         occurrence: `${declared}-${onRoster}`,

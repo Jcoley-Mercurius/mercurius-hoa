@@ -1,6 +1,8 @@
 import { sql } from "kysely";
 
 import { formatInstant } from "@/lib/format";
+import { wordsFor, type Words } from "@/lib/words";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { localDate } from "@/server/clock/calendar";
 import { defineCommand } from "@/server/commands/command";
 import type { Tx } from "@/server/db/database";
@@ -8,6 +10,7 @@ import { csvCell } from "@/server/roster/csv";
 import { rosterCsv } from "@/server/roster/roster-csv";
 import { loadRoster, rosterContents } from "@/server/roster/store";
 import {
+  aboutTable,
   associationColumn,
   EXPORTED_TABLES,
   FILES_TABLE,
@@ -44,9 +47,10 @@ export const exportRecords = defineCommand<{ associationId: string; includeConta
   async execute({ tx, actor, now, associationId }, { includeContacts }) {
     const association = await tx
       .selectFrom("association")
-      .select(["legalName", "subdomain", "timeZone"])
+      .select(["legalName", "subdomain", "timeZone", "governingChapter"])
       .where("id", "=", associationId)
       .executeTakeFirstOrThrow();
+    const words = wordsFor(association.governingChapter as GoverningChapter);
 
     const tables: { spec: ExportedTable; rows: number; text: string }[] = [];
     for (const spec of EXPORTED_TABLES) {
@@ -75,15 +79,20 @@ export const exportRecords = defineCommand<{ associationId: string; includeConta
       kept.rows.map((row) => ({ ...row, path: paths.get(row.id as string) ?? "" })),
     );
 
-    const roster = rosterCsv(rosterContents(await loadRoster(tx, associationId)), { includeContacts });
+    const roster = rosterCsv(rosterContents(await loadRoster(tx, associationId)), { includeContacts, words });
     const day = localDate(now, association.timeZone);
     const readme = readmeText({
       legalName: association.legalName,
       preparedAt: formatInstant(now, association.timeZone),
       preparedBy: actor.name,
       includeContacts,
-      tables: tables.map(({ spec, rows }) => ({ path: spec.path, about: spec.about, rows })),
+      tables: tables.map(({ spec, rows }) => ({
+        path: spec.path,
+        about: aboutTable(spec, words),
+        rows,
+      })),
       files: files.length,
+      words,
     });
 
     return {
@@ -179,6 +188,7 @@ function readmeText({
   includeContacts,
   tables,
   files,
+  words,
 }: {
   legalName: string;
   preparedAt: string;
@@ -186,6 +196,7 @@ function readmeText({
   includeContacts: boolean;
   tables: { path: string; about: string; rows: number }[];
   files: number;
+  words: Words;
 }): string {
   const width = Math.max(...tables.map((t) => t.path.length), FILES_TABLE.path.length);
   const line = (path: string, about: string) => `  ${path.padEnd(width)}  ${about}`;
@@ -205,7 +216,7 @@ function readmeText({
     "",
     line("roster/roster.csv", "The Roster as it stands, in the columns its upload takes"),
     ...tables.map((t) => line(t.path, `${t.about} (${t.rows} ${t.rows === 1 ? "row" : "rows"})`)),
-    line(FILES_TABLE.path, `${FILES_TABLE.about} (${files} ${files === 1 ? "file" : "files"})`),
+    line(FILES_TABLE.path, `${aboutTable(FILES_TABLE, words)} (${files} ${files === 1 ? "file" : "files"})`),
     "",
   ].join("\r\n");
 }

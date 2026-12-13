@@ -1,6 +1,7 @@
 import { agendaStatements } from "@/lib/agenda";
 import { formatInstant } from "@/lib/format";
 import { meetingName, meetingWhen } from "@/lib/meetings";
+import type { Words } from "@/lib/words";
 import { printStylesheet } from "@/server/board-packets/document";
 import type { NoticeContent } from "./content";
 
@@ -20,6 +21,8 @@ export const PRINT_LANGUAGE = "en-US";
 
 export interface PrintableNoticeInput {
   associationName: string;
+  /** The Association's words for Parcel and Members' Meeting (D-257). */
+  words: Words;
   timeZone: string;
   content: NoticeContent;
   version: number;
@@ -34,16 +37,17 @@ export interface PrintableDocument {
 }
 
 export async function printableNotice(input: PrintableNoticeInput): Promise<PrintableDocument> {
-  const title = `Notice of ${meetingName(input.content)}: ${meetingWhen(input.content)}`;
-  const footer = `${input.associationName}: Notice of ${meetingName(input.content)}, ${meetingWhen(input.content)}`;
+  const name = meetingName(input.content, input.words);
+  const title = `Notice of ${name}: ${meetingWhen(input.content)}`;
+  const footer = `${input.associationName}: Notice of ${name}, ${meetingWhen(input.content)}`;
   return { title, language: PRINT_LANGUAGE, html: await page(title, footer, <NoticeBody {...input} />) };
 }
 
-function NoticeBody({ associationName, timeZone, content, version, firstPublishedAt, publishedAt }: PrintableNoticeInput) {
+function NoticeBody({ associationName, words, timeZone, content, version, firstPublishedAt, publishedAt }: PrintableNoticeInput) {
   return (
     <>
       <p className="kicker">{associationName}</p>
-      <h1>Notice of {meetingName(content)}</h1>
+      <h1>Notice of {meetingName(content, words)}</h1>
       <p className="meeting">{meetingWhen(content)}</p>
       <dl className="facts">
         <dt>Place</dt>
@@ -71,7 +75,7 @@ function NoticeBody({ associationName, timeZone, content, version, firstPublishe
           <li key={item.position}>
             <span className="item-title">{item.title}</span>
             {item.description && <span className="line pre">{item.description}</span>}
-            {agendaStatements({ ...item, ownerPetition: item.petitionReceivedOn !== null }).map((statement) => (
+            {agendaStatements({ ...item, ownerPetition: item.petitionReceivedOn !== null }, words).map((statement) => (
               <span key={statement.label} className="line pre">
                 <strong>{statement.label}:</strong> {statement.text}
               </span>
@@ -105,6 +109,8 @@ export interface MailingListEntry {
 
 export interface MailingListInput {
   associationName: string;
+  /** The Association's word for Parcels, heading their column (D-257). */
+  words: Words;
   /** The meeting the list is for. */
   meeting: string;
   /** Today, as the Association's calendar reads it, written out. */
@@ -121,7 +127,7 @@ export async function mailingList(input: MailingListInput): Promise<PrintableDoc
   return { title, language: PRINT_LANGUAGE, html: await page(title, MAILING_LIST_FOOTER, <MailingListBody {...input} />) };
 }
 
-function MailingListBody({ associationName, meeting, preparedOn, includeEmails, entries }: MailingListInput) {
+function MailingListBody({ associationName, words, meeting, preparedOn, includeEmails, entries }: MailingListInput) {
   return (
     <>
       <p className="kicker">{associationName}</p>
@@ -138,7 +144,7 @@ function MailingListBody({ associationName, meeting, preparedOn, includeEmails, 
           <tr>
             <th scope="col">Owner</th>
             <th scope="col">Mailing address</th>
-            <th scope="col">Parcels</th>
+            <th scope="col">{words.parcels}</th>
             {includeEmails && <th scope="col">Notice e-mail (consented)</th>}
           </tr>
         </thead>

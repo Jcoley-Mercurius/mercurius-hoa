@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { wordsFor } from "@/lib/words";
 import { addDays, localInstant } from "@/server/clock/calendar";
 import type { AgendaFlags } from "@/server/notices/deadline";
 import type { SnapshotDocuments } from "@/server/reminders/documents";
@@ -40,6 +41,7 @@ const PLAIN: AgendaFlags = { assessment: null, parcelUseRuleChange: false, petit
 function snapshot(parts: Partial<ReminderSnapshot> = {}): ReminderSnapshot {
   return {
     associationId: "assoc",
+    words: wordsFor("720"),
     timeZone: EASTERN,
     noticeSettings: { membersMeetingNoticeDays: 14, boardMeetingBylawsOwnRule: false },
     draftNotices: [],
@@ -602,6 +604,12 @@ describe("X2: the Roster's Parcel count differs from the declared count (D-070, 
         group: "later",
         noActionNeeded: true,
       },
+    ]);
+  });
+
+  it("counts a condominium's Units", () => {
+    expect(raised("X2", { parcelCounts: { declared: 40, onRoster: 1 }, words: wordsFor("718") })).toMatchObject([
+      { title: "The Roster has 1 Unit; 40 were declared" },
     ]);
   });
 

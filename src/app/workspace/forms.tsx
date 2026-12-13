@@ -5,6 +5,7 @@ import { useActionState } from "react";
 
 import { EnrolStep as SharedEnrolStep } from "@/components/enrol-step";
 import { CodeField, Field, FormProblem, SubmitButton } from "@/components/form";
+import type { Words } from "@/lib/words";
 import type { Enrolment } from "@/server/people/sign-in";
 import {
   acceptExistingLoginAction,
@@ -97,7 +98,17 @@ export function EnrolStep({ enrolment, next }: { enrolment: Enrolment; next: str
 // Accepting an invitation
 // ---------------------------------------------------------------------------
 
-export function AcceptNewLoginForm({ token, email, accepted }: { token: string; email: string; accepted: boolean }) {
+export function AcceptNewLoginForm({
+  token,
+  email,
+  accepted,
+  words,
+}: {
+  token: string;
+  email: string;
+  accepted: boolean;
+  words: Words;
+}) {
   const [state, action] = useActionState(acceptNewLoginAction.bind(null, token), EMPTY);
   if (state.enrolment) return <EnrolStep enrolment={state.enrolment} next={null} />;
   if (accepted) {
@@ -118,7 +129,7 @@ export function AcceptNewLoginForm({ token, email, accepted }: { token: string; 
       <Field label="Your name" name="name" autoComplete="name" defaultValue={state.values?.name} required />
       <Field
         label="CAM licence number"
-        hint="Recorded with your Manager role. It is never shown to parcel owners."
+        hint={`Recorded with your Manager role. It is never shown to ${words.parcelOwners.toLowerCase()}.`}
         name="camLicenceNumber"
         autoComplete="off"
         defaultValue={state.values?.camLicenceNumber}

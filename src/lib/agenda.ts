@@ -1,4 +1,5 @@
 import type { AgendaItemKind, ClosedSessionSubject } from "@/server/db/schema.generated";
+import type { Words } from "./words";
 
 /**
  * What an Agenda Item's kind and flags print on its Notice (D-076), on the
@@ -38,7 +39,7 @@ export function bidRequestItemTitle(bidRequestTitle: string): string {
 }
 
 /** The statements an item carries, in the order the Notice prints them. */
-export function agendaStatements(item: AgendaItemMarks): AgendaStatement[] {
+export function agendaStatements(item: AgendaItemMarks, words: Words): AgendaStatement[] {
   const statements: AgendaStatement[] = [];
   if (item.kind === "closed_session" && item.closedSessionSubject) {
     statements.push({ label: "Closed session", text: CLOSED_SESSION_SUBJECTS[item.closedSessionSubject] });
@@ -58,8 +59,8 @@ export function agendaStatements(item: AgendaItemMarks): AgendaStatement[] {
   }
   if (item.parcelUseRuleChange) {
     statements.push({
-      label: "Parcel-use rules",
-      text: "An amendment to rules regarding parcel use will be considered.",
+      label: `${words.parcel}-use rules`,
+      text: `An amendment to rules regarding ${words.parcel.toLowerCase()} use will be considered.`,
     });
   }
   if (item.ownerPetition) statements.push({ label: "Owner petition", text: PETITION_SPEAKING_RIGHT });

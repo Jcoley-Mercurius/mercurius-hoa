@@ -1,3 +1,4 @@
+import { wordsFor, type Words } from "@/lib/words";
 import { readCsvTable, type CsvColumn, type CsvProblem } from "@/server/roster/csv";
 import { isEmailAddress, nameKey, parcelKey } from "@/server/roster/roster-csv";
 import type { StoredRoster } from "@/server/roster/store";
@@ -16,13 +17,28 @@ import type { RosterPerson } from "./access";
  */
 
 export const BULK_INVITE_COLUMNS = [
-  { key: "parcelId", header: "Parcel ID", required: true },
+  // Either chapter's header is read (D-257).
+  { key: "parcelId", header: "Parcel ID", aliases: ["Unit ID"], required: true },
   { key: "ownerName", header: "Owner name", required: true },
   { key: "email", header: "E-mail", required: false },
 ] as const satisfies readonly CsvColumn<string>[];
 
-/** The template's header row. */
-export const BULK_INVITE_TEMPLATE = `${BULK_INVITE_COLUMNS.map((column) => column.header).join(",")}\r\n`;
+export type BulkInviteColumnKey = (typeof BULK_INVITE_COLUMNS)[number]["key"];
+
+/** The columns as an Association's template names them: "Unit ID" in a condominium (D-257). */
+export function bulkInviteColumns(words: Words): readonly CsvColumn<BulkInviteColumnKey>[] {
+  return BULK_INVITE_COLUMNS.map((column) =>
+    column.key === "parcelId" ? { ...column, header: `${words.parcel} ID`, aliases: ["Parcel ID", "Unit ID"] } : column,
+  );
+}
+
+/** The template's header row, in the chapter's words. */
+export function bulkInviteTemplate(words: Words): string {
+  return `${bulkInviteColumns(words).map((column) => column.header).join(",")}\r\n`;
+}
+
+/** Chapter 720's template header row. Either chapter reads it. */
+export const BULK_INVITE_TEMPLATE = bulkInviteTemplate(wordsFor("720"));
 
 export interface BulkInvitation {
   person: RosterPerson;
@@ -59,6 +75,8 @@ export interface BulkInviteContext {
   withLogin: ReadonlySet<string>;
   /** Keys of the people with an open invitation. */
   invitedOpen: ReadonlySet<string>;
+  /** The Association's word for a Parcel (D-257). */
+  words: Words;
 }
 
 interface Matched {
@@ -71,8 +89,8 @@ interface Matched {
   email: string | null;
 }
 
-export function readBulkInvite(csv: string, { roster, withLogin, invitedOpen }: BulkInviteContext): BulkInvitePlan {
-  const table = readCsvTable(csv, BULK_INVITE_COLUMNS);
+export function readBulkInvite(csv: string, { roster, withLogin, invitedOpen, words }: BulkInviteContext): BulkInvitePlan {
+  const table = readCsvTable(csv, bulkInviteColumns(words));
   const problems: CsvProblem[] = [...table.problems];
 
   const parcels = new Map(
@@ -83,7 +101,7 @@ export function readBulkInvite(csv: string, { roster, withLogin, invitedOpen }: 
 
   for (const { row, cells } of table.rows) {
     if (!cells.parcelId) {
-      problems.push({ row, message: "The parcel ID is missing." });
+      problems.push({ row, message: `The ${words.parcel.toLowerCase()} ID is missing.` });
       continue;
     }
     if (!cells.ownerName) {
@@ -97,7 +115,7 @@ export function readBulkInvite(csv: string, { roster, withLogin, invitedOpen }: 
     }
     const parcel = parcels.get(parcelKey(cells.parcelId));
     if (!parcel) {
-      problems.push({ row, message: `Parcel ${cells.parcelId} isn't on the Roster.` });
+      problems.push({ row, message: `${words.parcel} ${cells.parcelId} isn't on the Roster.` });
       continue;
     }
 
@@ -128,7 +146,7 @@ export function readBulkInvite(csv: string, { roster, withLogin, invitedOpen }: 
       const names = holders.flatMap((o) => (o.representatives.length > 0 ? o.representatives.map((r) => r.name) : [o.name]));
       problems.push({
         row,
-        message: `${cells.ownerName} isn't an owner of Parcel ${parcel.parcelId} on the Roster${names.length > 0 ? ` (${names.join(", ")})` : ""}.`,
+        message: `${cells.ownerName} isn't an owner of ${words.parcel} ${parcel.parcelId} on the Roster${names.length > 0 ? ` (${names.join(", ")})` : ""}.`,
       });
       continue;
     }
