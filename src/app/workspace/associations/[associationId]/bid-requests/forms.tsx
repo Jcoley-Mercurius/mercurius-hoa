@@ -47,7 +47,7 @@ export interface SavedDetails {
 
 /**
  * A Bid Request's details and the Manager's answer to "competitive Bids
- * required?", with the 10% figure beside it (D-042). Keyed on the action's round.
+ * required?", with the competitive-bid figure beside it (D-042, D-263). Keyed on the action's round.
  */
 export function DetailsFields({ state, saved, figure }: { state: FormState; saved?: SavedDetails; figure: string }) {
   return (

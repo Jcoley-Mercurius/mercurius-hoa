@@ -24,8 +24,8 @@ import { normaliseEmail } from "@/server/people/addresses";
  * with the scope and Scope Lines the Manager confirms, and the Contract's party
  * as its Incumbent.
  *
- * The Manager answers "competitive Bids required?" themselves. The 10% figure is
- * shown beside the answer and never checks it (L-4).
+ * The Manager answers "competitive Bids required?" themselves. The 10% figure (5% for a
+ * condominium, D-263) is shown beside the answer and never checks it (L-4).
  */
 
 /** What a Bid Request says about the work (D-042). */

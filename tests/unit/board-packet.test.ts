@@ -425,7 +425,7 @@ describe("the lines beside the comparison", () => {
   });
 
   it("gives the 10% figure, or says there is no budget on file", () => {
-    expect(competitiveBidsFigureForBoard({ fiscalYear: 2026, budgetCents: null, tenPercentCents: null })).toBe(
+    expect(competitiveBidsFigureForBoard({ fiscalYear: 2026, governingChapter: "720", percent: 10, budgetCents: null, thresholdCents: null })).toBe(
       "No budget is recorded for fiscal year 2026, so the 10% figure isn't shown.",
     );
     expect(competitiveBidsFigureForBoard(LANDSCAPE.competitiveBids)).toContain("($420,000), is $42,000.");

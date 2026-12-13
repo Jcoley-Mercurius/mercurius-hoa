@@ -136,7 +136,7 @@ export const LANDSCAPE: PacketBidRequestInput = {
   bidDueOn: "2026-11-13",
   desiredStartOn: "2027-01-01",
   competitiveBidsRequired: "yes",
-  competitiveBids: { fiscalYear: 2026, budgetCents: 42_000_000, tenPercentCents: 4_200_000 },
+  competitiveBids: { fiscalYear: 2026, governingChapter: "720", percent: 10, budgetCents: 42_000_000, thresholdCents: 4_200_000 },
   closed: { on: "2026-11-16", authorisingDirector: "Avery Director" },
   scopeDocuments: [{ title: "Landscape scope of work" }],
   scopeLines: SCOPE_LINES,

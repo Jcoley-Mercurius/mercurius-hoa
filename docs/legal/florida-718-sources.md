@@ -135,6 +135,7 @@ Recorded in `docs/product/decisions.md`. Product choices that touch Chapter 718 
 - A condominium under 25 units, or with timeshare units, is accepted and works the same, with a note that the website is voluntary (D-250, D-258, D-259).
 - The **Public Site** and **Owner Area** meet "website or … application" alone; there is no mobile app (D-252).
 - Bids over $500 get a **Bid Summary**, never the full **Bid** document, keeping vendor contact details off the site ((c)5.e; D-261). Bids outside a **Bid Request** go in an upload slot (D-262).
+- **Bid Summaries** are **Published** with the **Bid List**. A monthly price is measured by its annual equivalent, and a **Bid** of unit rates always gets one; both readings sit under L-35 (D-278).
 - The competitive-bid figure shows 5% and the § 718.3026(2) exceptions; it is never enforced (D-263).
 - Notice duties for physical posting, mailing and affidavits are shown and checked off, never blocking; website posting never counts as physical posting (D-264).
 - Video conference **Notices** require a link, a telephone number and a physical address; a **Notice** can't be **Published** without them (D-272), and a **Reminder** asks for the recording (D-265).

@@ -449,16 +449,20 @@ describe("the 10% figure (D-042, L-4)", () => {
     });
     expect((await detail(associationId, bidRequestId)).competitiveBids).toEqual({
       fiscalYear: 2026,
+      governingChapter: "720",
+      percent: 10,
       budgetCents: 412_000_00,
-      tenPercentCents: 41_200_00,
+      thresholdCents: 41_200_00,
     });
 
     // From 1 January 2027 in the Association's time zone, the figure follows the new year's budget.
     clock.set(new Date("2027-01-01T05:00:00Z"));
     expect(await competitiveBidsFigureNow(database, associationId, clock.now())).toEqual({
       fiscalYear: 2027,
+      governingChapter: "720",
+      percent: 10,
       budgetCents: 430_000_00,
-      tenPercentCents: 43_000_00,
+      thresholdCents: 43_000_00,
     });
   });
 
@@ -470,14 +474,18 @@ describe("the 10% figure (D-042, L-4)", () => {
     // November 2026 falls in fiscal year 2026 (July 2026 to June 2027), which has no budget yet.
     expect(await competitiveBidsFigureNow(database, associationId, R)).toEqual({
       fiscalYear: 2026,
+      governingChapter: "720",
+      percent: 10,
       budgetCents: null,
-      tenPercentCents: null,
+      thresholdCents: null,
     });
     // June 2026 falls in fiscal year 2025; 10% rounds to the nearest cent.
     expect(await competitiveBidsFigureNow(database, associationId, new Date("2026-06-15T16:00:00Z"))).toEqual({
       fiscalYear: 2025,
+      governingChapter: "720",
+      percent: 10,
       budgetCents: 250_000_05,
-      tenPercentCents: 25_000_01,
+      thresholdCents: 25_000_01,
     });
   });
 });

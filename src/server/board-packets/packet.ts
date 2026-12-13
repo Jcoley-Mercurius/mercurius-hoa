@@ -1,5 +1,11 @@
 import { agendaStatements, type AgendaStatement } from "@/lib/agenda";
-import { BID_REQUEST_STATE_NAMES, CANDIDATE_SOURCE_NAMES, COMPETITIVE_BIDS_ANSWER_NAMES } from "@/lib/bid-requests";
+import {
+  BID_REQUEST_STATE_NAMES,
+  CANDIDATE_SOURCE_NAMES,
+  COMPETITIVE_BIDS_ANSWER_NAMES,
+  CONDOMINIUM_COMPETITIVE_BIDS_EXCEPTIONS,
+  competitiveBidsFigureSentence,
+} from "@/lib/bid-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { formatDollars } from "@/lib/money";
 import { meetingName, meetingWhen } from "@/lib/meetings";
@@ -370,16 +376,17 @@ export function referralDisclosure(referred: number): string | null {
   );
 }
 
-/** The 10% figure for the Board: the figure itself, never the Manager's prompt (D-042, L-4). */
+/** The figure for the Board: the figure itself, never the Manager's prompt (D-042, D-263, L-4). */
 export function competitiveBidsFigureForBoard(figure: CompetitiveBidsFigure): string {
-  if (figure.budgetCents === null || figure.tenPercentCents === null) {
-    return `No budget is recorded for fiscal year ${figure.fiscalYear}, so the 10% figure isn't shown.`;
+  const exceptions = figure.governingChapter === "718" ? ` ${CONDOMINIUM_COMPETITIVE_BIDS_EXCEPTIONS}` : "";
+  if (figure.budgetCents === null || figure.thresholdCents === null) {
+    return `No budget is recorded for fiscal year ${figure.fiscalYear}, so the ${figure.percent}% figure isn't shown.${exceptions}`;
   }
   return (
-    `10% of the fiscal year ${figure.fiscalYear} budget, including reserves (${formatDollars(figure.budgetCents)}), ` +
-    `is ${formatDollars(figure.tenPercentCents)}. A contract that requires payment above 10% of the budget needs ` +
-    "competitive Bids (§ 720.3055(1)). Whether that is measured per year or over the whole contract is an open " +
-    "legal question (L-4), so the answer above is the Manager's; the app never checks it."
+    `${competitiveBidsFigureSentence(figure, figure.budgetCents, figure.thresholdCents)} Whether that is measured per ` +
+    "year or over the whole contract is an open legal question (L-4), so the answer above is the Manager's; the app " +
+    "never checks it." +
+    exceptions
   );
 }
 

@@ -412,7 +412,13 @@ describe("Heron Reach seed", { timeout: 60_000 }, () => {
       incumbentContractEndsOn: "2027-01-15", // R+60, when Gulfline's Contract ends
       competitiveBidsRequired: "yes",
       // 10% of the 2026 budget, $412,000.
-      competitiveBids: { fiscalYear: 2026, budgetCents: 412_000_00, tenPercentCents: 41_200_00 },
+      competitiveBids: {
+        fiscalYear: 2026,
+        governingChapter: "720",
+        percent: 10,
+        budgetCents: 412_000_00,
+        thresholdCents: 41_200_00,
+      },
     });
     expect(landscape?.scopeLines.map((line) => line.description)).toEqual([
       "Mowing, edging, blowing",

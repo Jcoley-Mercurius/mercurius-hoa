@@ -337,6 +337,7 @@ export interface BidListPublication {
   authorisingDirector: string;
   bidListVersionId: string;
   bidRequestId: string;
+  bidSummaries: Generated<boolean>;
   publishedAt: Timestamp;
   publisherId: string;
   publisherName: string;

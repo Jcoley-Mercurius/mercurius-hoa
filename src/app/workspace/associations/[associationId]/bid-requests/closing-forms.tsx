@@ -112,6 +112,7 @@ export function PublishBidListForm({
   bidListVersionId,
   version,
   correction,
+  bidSummaries,
 }: {
   associationId: string;
   bidRequestId: string;
@@ -119,6 +120,8 @@ export function PublishBidListForm({
   version: number;
   /** An earlier version is already in the Owner Area. */
   correction: boolean;
+  /** A condominium's: the Vendors whose Bids get a Bid Summary (D-261, D-278); null for Chapter 720. */
+  bidSummaries: string[] | null;
 }) {
   const [state, action] = useRoundedAction(publishBidListAction.bind(null, associationId, bidRequestId, bidListVersionId));
   return (
@@ -138,6 +141,14 @@ export function PublishBidListForm({
           ? `Owners will see version ${version} in the Owner Area, marked corrected, with the earlier version below it.`
           : `Owners will see version ${version} in the Owner Area: each Vendor, amount and date received.`}{" "}
         It stays there for 12 months after bidding closed.
+        {bidSummaries && (
+          <>
+            {" "}
+            {bidSummaries.length === 0
+              ? "No Bid on it is over $500, so it is published without Bid Summaries."
+              : `A Bid Summary of each Bid over $500 is published with it, for ${bidSummaries.join(", ")}: the amount, term, start date, date received and the Scope Lines included and excluded, never the Bid itself or the Vendor's contact details.`}
+          </>
+        )}
       </p>
       <SubmitButton>Publish version {version}</SubmitButton>
       <SavedStatus message={state.saved} />
