@@ -49,13 +49,17 @@ export function testServices({
   return { ...services, mailer };
 }
 
-export async function createTestAssociation(run: RunCommand, { demo = false } = {}) {
+export async function createTestAssociation(
+  run: RunCommand,
+  { demo = false, governingChapter }: { demo?: boolean; governingChapter?: "720" | "718" } = {},
+) {
   const subdomain = uniqueSubdomain();
   const { associationId } = await run(createAssociation, STAFF, {
-    legalName: "Test Lakes Homeowners' Association, Inc.",
+    legalName: governingChapter === "718" ? "Test Lakes Condominium Association, Inc." : "Test Lakes Homeowners' Association, Inc.",
     county: "Lee",
     subdomain,
     demo,
+    governingChapter,
   });
   return { associationId, subdomain };
 }

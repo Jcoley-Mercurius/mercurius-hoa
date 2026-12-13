@@ -2,6 +2,7 @@ import { listAssociationDocuments, type ChecklistLine } from "@/server/associati
 import { listContracts } from "@/server/contracts/queries";
 import type { Database, Tx } from "@/server/db/database";
 import { previousWebsiteAddress } from "@/server/reminders/documents";
+import type { GoverningChapter } from "./governing-chapter";
 import { siteStatus, type SiteStatus } from "./site-status";
 
 /**
@@ -10,10 +11,11 @@ import { siteStatus, type SiteStatus } from "./site-status";
  * stops a launch:
  *
  * - Homepage: the fields a launch requires (D-066, D-071).
- * - Association documents: each § 720.303(4)(b)1 section as it will stand once
- *   everything uploaded is Published, since nothing can be Published before
- *   launch. The records retention rules are (4)(c), not (4)(b)1, so they are
- *   left to the Reminders that start at launch (S2, D-139).
+ * - Association documents: each § 720.303(4)(b)1 section, or a condominium's
+ *   § 718.111(12)(g)2 sections (D-266), as it will stand once everything
+ *   uploaded is Published, since nothing can be Published before launch. The
+ *   records retention rules are (4)(c), not (4)(b)1, so they are left to the
+ *   Reminders that start at launch (S2, D-139).
  * - Contracts: L1, "Current contracts entered (including the management
  *   agreement)", which the Manager ticks (D-099, D-139).
  * - Previous website: recorded with the launch itself, as an address or "none"
@@ -23,7 +25,9 @@ export interface LaunchChecklist {
   siteStatus: SiteStatus;
   /** The homepage fields a launch requires that are empty. Launch is refused while any are. */
   homepageMissing: string[];
-  /** Each (4)(b)1 section as it will stand at launch. */
+  /** The governing chapter, whose catalog the sections are (D-266). */
+  chapter: GoverningChapter;
+  /** Each (4)(b)1 section, or a condominium's (g)2 sections, as it will stand at launch. */
   sections: ChecklistLine[];
   contracts: {
     /** How many Contracts are entered, for the Manager to judge the line by. */
@@ -66,7 +70,7 @@ export async function getLaunchChecklist(
     };
   });
   if (!facts) return null;
-  const [{ checklistAtLaunch }, { contracts }] = await Promise.all([
+  const [{ checklistAtLaunch, chapter }, { contracts }] = await Promise.all([
     listAssociationDocuments(database, associationId, now),
     listContracts(database, associationId, now),
   ]);
@@ -78,6 +82,7 @@ export async function getLaunchChecklist(
   return {
     siteStatus: facts.status,
     homepageMissing: facts.homepageMissing,
+    chapter,
     sections,
     contracts: { entered: contracts.length, ticked: facts.ticked },
     previousWebsite: facts.previousWebsite,

@@ -30,6 +30,7 @@ const LAUNCH: NonNullable<SnapshotDocuments["launch"]> = {
 /** Live since R−90, with every yearly document posted at R. */
 function documents(parts: Partial<SnapshotDocuments> = {}): SnapshotDocuments {
   return {
+    chapter: "720",
     launch: LAUNCH,
     calendar: { fiscalYearStartMonth: 1, financialReportBylawsDate: null },
     sections: [],
@@ -38,6 +39,7 @@ function documents(parts: Partial<SnapshotDocuments> = {}): SnapshotDocuments {
     policies: [],
     directors: [],
     noneConfirmed: [],
+    awaitingPosting: [],
     flaggedContracts: [],
     unsortedCount: 0,
     openDuties: [],
@@ -83,7 +85,9 @@ describe("every documents line and L1 wait for launch, and stop while offline (D
     reportYears: [],
     policies: [{ documentId: "policy", title: "Liability", expiresOn: "2026-11-20" }],
     directors: [{ id: "d", name: "Tasha Brooks", tookOfficeOn: "2026-10-07", educationOn: null, lastCertificateOn: null }],
-    noneConfirmed: [{ section: "conflict_documents", heading: "Conflict-of-interest documents", noneAsOf: "2025-11-20" }],
+    noneConfirmed: [
+      { section: "conflict_documents", heading: "Conflict-of-interest documents", noneAsOf: "2025-11-20", answer: "none_as_of" },
+    ],
     flaggedContracts: [{ id: "c", party: "Gate Co", subject: "Gate", headings: ["Director and officer contracts"], neededSince: day(-3) }],
     contractsTicked: false,
   });
@@ -123,13 +127,26 @@ describe("S1: a base governing document Missing (D-094, D-139)", () => {
 
   it.each<[string, SectionStatus]>([
     ["once Published", POSTED],
-    ["once the rules are confirmed None as of a date", { kind: "none_as_of", date: "2026-11-01" }],
+    ["once the rules are confirmed None as of a date", { kind: "none_as_of", date: "2026-11-01", answer: "none_as_of", reason: null }],
   ])("clears %s", (_, status) => {
     expect(s1("rules", status)).toEqual([]);
   });
 
   it("is raised for a–d only", () => {
     expect(raised("S1", { sections: [{ section: "insurance", heading: "Insurance policies", status: MISSING }] })).toEqual([]);
+  });
+});
+
+describe("S1 for a condominium: its approved minutes, and rules with no None (D-266)", () => {
+  const s1 = (section: "minutes" | "rules", chapter: "718" | "720" = "718") =>
+    raised("S1", { chapter, sections: [{ section, heading: "Heading", status: MISSING }] });
+
+  it("asks for the approved minutes of the past 12 months", () => {
+    expect(s1("minutes")[0]?.title).toBe("Missing: publish the approved minutes of the past 12 months");
+  });
+
+  it("asks for the rules, which a condominium can't answer as None", () => {
+    expect(s1("rules")[0]?.title).toBe("Missing: publish the rules");
   });
 });
 
@@ -302,7 +319,9 @@ describe("S6 to S8: director certifications (§ 720.3033(1)(a), L-27, D-093, D-1
 
 describe("S9: j and k “None as of” confirmed again (D-094, D-139)", () => {
   const s9 = (noneAsOf: string) =>
-    raised("S9", { noneConfirmed: [{ section: "director_officer_contracts", heading: "Director and officer contracts", noneAsOf }] });
+    raised("S9", {
+      noneConfirmed: [{ section: "director_officer_contracts", heading: "Director and officer contracts", noneAsOf, answer: "none_as_of" }],
+    });
 
   it.each<[string, string, string | null]>([
     ["11 months less a day: not yet", "2025-12-17", null],
@@ -375,6 +394,40 @@ describe("S11: documents in the Unsorted tray (D-141, D-147)", () => {
       record: { kind: "unsorted", id: "assoc", name: "Unsorted tray" },
       href: "/associations/assoc/documents#unsorted-heading",
     });
+  });
+});
+
+describe("S12: a condominium's record posted within 30 days (§ 718.111(12)(g)1., D-266, L-39)", () => {
+  const awaiting = (documentDate: string) => [{ documentId: "doc", title: "Board minutes", documentDate }];
+
+  it("is due 30 days from the record's date, and links the document", () => {
+    expect(raised("S12", { chapter: "718", awaitingPosting: awaiting("2026-11-10") })).toMatchObject([
+      {
+        key: "S12:doc",
+        title: "Publish it: a condominium posts a record within 30 days of its date, November 10, 2026",
+        record: { kind: "association_document", id: "doc", name: "Board minutes" },
+        due: date("2026-12-10"),
+        noActionNeeded: false,
+      },
+    ]);
+  });
+
+  it("is due at launch, so Overdue at once, for a record whose 30 days ran out before launch", () => {
+    expect(raised("S12", { chapter: "718", awaitingPosting: awaiting("2026-01-05") })).toMatchObject([
+      { due: instant(day(-90)), group: "overdue" },
+    ]);
+  });
+
+  it("is Overdue the day after its 30th day", () => {
+    // R is 16 November: a record of 17 October is due today, one of 16 October was due yesterday.
+    expect(groups("S12", { chapter: "718", awaitingPosting: awaiting("2026-10-17") })).toEqual(["due_soon"]);
+    expect(groups("S12", { chapter: "718", awaitingPosting: awaiting("2026-10-16") })).toEqual(["overdue"]);
+    expect(groups("S12", { chapter: "718", awaitingPosting: awaiting("2026-10-17") }, day(1))).toEqual(["overdue"]);
+  });
+
+  it("is a condominium's only, and waits for launch", () => {
+    expect(raised("S12", { chapter: "720", awaitingPosting: awaiting("2026-11-10") })).toEqual([]);
+    expect(raised("S12", { chapter: "718", launch: null, awaitingPosting: awaiting("2026-11-10") })).toEqual([]);
   });
 });
 

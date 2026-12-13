@@ -20,14 +20,14 @@ import { DOCUMENTS_CATALOGUE, type SnapshotDocuments } from "./documents";
  */
 
 /**
- * The D-139 catalogue lines, with S11 and L2 from D-147. The documents,
+ * The D-139 catalogue lines, with S11 and L2 from D-147 and S12 from D-266. The documents,
  * copy-or-notice and launch lines are in documents.ts.
  */
 export type ReminderCode =
   | "N1" | "N2" | "N3" | "N4" | "N5" | "N6"
   | "B1" | "B2" | "B3" | "B4" | "B5" | "X1"
   | "A1" | "X2"
-  | "S1" | "S2" | "S3" | "S4" | "S5" | "S6" | "S7" | "S8" | "S9" | "S10" | "S11"
+  | "S1" | "S2" | "S3" | "S4" | "S5" | "S6" | "S7" | "S8" | "S9" | "S10" | "S11" | "S12"
   | "C1" | "C2" | "C3"
   | "L1" | "L2";
 

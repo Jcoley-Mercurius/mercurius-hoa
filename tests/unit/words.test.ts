@@ -9,7 +9,6 @@ import { flagsProblem, kindProblem, placementProblem, placementRule } from "@/se
 import { bulkInviteTemplate } from "@/server/owner-area/bulk-invite-csv";
 import { accessRequestStatement } from "@/server/owner-area/access-requests";
 import { ownershipStatement } from "@/server/owner-area/statement";
-import { retentionRulesDraft } from "@/server/retention/draft";
 import { parseRoster, rosterCsv, rosterTemplate, type RosterContents } from "@/server/roster/roster-csv";
 
 /**
@@ -172,15 +171,5 @@ describe("the Association record and its records", () => {
     expect(recordFieldLabel("declaredParcelCount", CONDO)).toBe("Declared unit count");
     expect(recordFieldLabel("membersMeetingNoticeDays", HOA)).toBe("Members' Meeting notice period");
     expect(recordFieldLabel("membersMeetingNoticeDays", CONDO)).toBe("Unit Owners' Meeting notice period");
-  });
-
-  it("drafts the retention rules in the chapter's words", () => {
-    const hoa = retentionRulesDraft({ associationName: "Heron Reach", longerRetentionYears: null, words: HOA });
-    const condo = retentionRulesDraft({ associationName: "Bay Towers", longerRetentionYears: null, words: CONDO });
-    expect(hoa).toContain("minutes of all Board and members' meetings");
-    expect(hoa).toContain("made available to parcel owners");
-    expect(condo).toContain("minutes of all Board and unit owners' meetings");
-    expect(condo).toContain("made available to unit owners");
-    expect(condo).not.toMatch(/parcel|members' meeting/i);
   });
 });

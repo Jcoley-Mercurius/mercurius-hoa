@@ -26,7 +26,7 @@ export default async function SortUnsortedFilePage({ params }: Props) {
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
   const now = clock.now();
-  const [unsorted, { sections, directors }, record] = await Promise.all([
+  const [unsorted, { chapter, sections, directors }, record] = await Promise.all([
     getUnsortedFile(database, associationId, unsortedFileId),
     listAssociationDocuments(database, associationId, now),
     getAssociationRecord(database, associationId),
@@ -83,6 +83,7 @@ export default async function SortUnsortedFilePage({ params }: Props) {
         </h2>
         <SortUnsortedForm
           associationId={associationId}
+          chapter={chapter}
           unsortedFileId={unsorted.id}
           isPdf={unsorted.isPdf}
           bases={bases}

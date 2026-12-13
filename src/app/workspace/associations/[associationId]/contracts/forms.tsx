@@ -1,8 +1,9 @@
 "use client";
 
 import { CheckboxField, Field, FormProblem, RadioGroupField, SavedStatus, SubmitButton, TextAreaField } from "@/components/form";
-import { REDACTION_CHECKLIST } from "@/lib/association-documents";
-import { CONTRACT_FLAGS } from "@/lib/contracts";
+import { redactionChecklistFor, redactionChecklistLaw } from "@/lib/association-documents";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
+import { contractFlagsFor } from "@/lib/contracts";
 import { formatDollars } from "@/lib/money";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import type { FormState } from "../act";
@@ -90,10 +91,13 @@ function FirstYearValueField({ state, saved, required }: { state: FormState; sav
  */
 export function DetailFields({
   state,
+  chapter,
   saved,
   valueRequired,
 }: {
   state: FormState;
+  /** The governing chapter, which names the flags (D-266). */
+  chapter: GoverningChapter;
   saved?: Partial<SavedContract>;
   valueRequired?: boolean;
 }) {
@@ -155,7 +159,7 @@ export function DetailFields({
           published.
         </p>
         <div className="mt-3">
-          {CONTRACT_FLAGS.map(({ flag, label, hint }) => (
+          {contractFlagsFor(chapter).map(({ flag, label, hint }) => (
             <CheckboxField
               key={flag}
               label={label}
@@ -187,7 +191,7 @@ export function SignedFileField({ label = "Signed contract", hint }: { label?: s
 }
 
 /** Enters a Contract (D-099), with Save and add another (D-143). */
-export function EnterContractForm({ associationId }: { associationId: string }) {
+export function EnterContractForm({ associationId, chapter }: { associationId: string; chapter: GoverningChapter }) {
   const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
     withFile(associationId, form, { fileField: "signedFile", uploadField: "signedUploadId", what: "The signed contract" }, (sent) =>
       enterContractAction(associationId, previous, sent),
@@ -197,7 +201,7 @@ export function EnterContractForm({ associationId }: { associationId: string }) 
     <form action={action} aria-labelledby="enter-contract" noValidate>
       <FormProblem message={state.problem} />
       <div key={state.round}>
-        <DetailFields state={state} />
+        <DetailFields state={state} chapter={chapter} />
         <SignedFileField />
       </div>
       <div className="flex flex-wrap gap-4">
@@ -219,10 +223,12 @@ export function EnterContractForm({ associationId }: { associationId: string }) 
 export function CorrectContractForm({
   associationId,
   contractId,
+  chapter,
   saved,
 }: {
   associationId: string;
   contractId: string;
+  chapter: GoverningChapter;
   saved: SavedContract;
 }) {
   const [state, action] = useRoundedAction(correctContractAction.bind(null, associationId, contractId));
@@ -230,7 +236,7 @@ export function CorrectContractForm({
     <form action={action} aria-labelledby="correct-contract" noValidate>
       <FormProblem message={state.problem} />
       <div key={state.round}>
-        <DetailFields state={state} saved={saved} />
+        <DetailFields state={state} chapter={chapter} saved={saved} />
       </div>
       <SubmitButton>Save corrections</SubmitButton>
       <SavedStatus message={state.saved} />
@@ -294,33 +300,43 @@ export function RenewContractForm({
 }
 
 /** Publishes the Contract's document after the (5)(g) confirmation (D-047, D-088): the signed file, or a redacted copy. */
-export function PublishContractForm({ associationId, contractId }: { associationId: string; contractId: string }) {
+export function PublishContractForm({
+  associationId,
+  contractId,
+  chapter,
+}: {
+  associationId: string;
+  contractId: string;
+  chapter: GoverningChapter;
+}) {
   const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
     withFile(associationId, form, { fileField: "redactedFile", uploadField: "redactedUploadId", what: "The redacted copy" }, (sent) =>
       publishContractAction(associationId, contractId, previous, sent),
     ),
   );
   const ticked = new Set(typed(state, "redactionConfirmed", null).split("\n"));
+  const law = redactionChecklistLaw(chapter);
+  const list = law.name.replace(/^The /, "").replace(/ checklist$/, " list");
   return (
     <form action={action} aria-labelledby="publish-contract" noValidate>
       <FormProblem message={state.problem} />
       <div key={state.round}>
         <Field
           label="Redacted copy (optional)"
-          hint={`Only if the signed contract holds anything on the (5)(g) list: a redacted PDF of at most ${MEGABYTES} MB, posted in its place. Otherwise the signed contract is posted as it is. The app never redacts.`}
+          hint={`Only if the signed contract holds anything on the ${list}: a redacted PDF of at most ${MEGABYTES} MB, posted in its place. Otherwise the signed contract is posted as it is. The app never redacts.`}
           name="redactedFile"
           type="file"
           accept="application/pdf"
         />
         <fieldset className="mb-6" aria-describedby="contract-redaction-hint">
-          <legend className="text-lg font-semibold">The (5)(g) checklist</legend>
+          <legend className="text-lg font-semibold">{law.name}</legend>
           <p id="contract-redaction-hint" className="mt-1 max-w-prose text-muted-foreground">
-            Owners may not see these records (§ 720.303(5)(g)), so they must not be posted (§ 720.303(4)(b)4). Tick each
+            Owners may not see these records ({law.restricted}), so they must not be posted ({law.notPosted}). Tick each
             one when you have checked the copy being posted and it contains none of it, or it is redacted. Your
             confirmation is recorded with the Publish.
           </p>
           <ul className="mt-3 space-y-2">
-            {REDACTION_CHECKLIST.map((item) => (
+            {redactionChecklistFor(chapter).map((item) => (
               <li key={item}>
                 <label className="flex items-start gap-3">
                   <input

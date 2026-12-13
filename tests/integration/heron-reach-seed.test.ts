@@ -728,7 +728,7 @@ describe("Heron Reach seed", { timeout: 60_000 }, () => {
     const shown = Object.fromEntries(
       owner.map((section) => [
         section.info.section,
-        section.noneAsOf ? `None as of ${section.noneAsOf}` : section.documents.map(show),
+        section.none ? `None as of ${section.none.asOf}` : section.documents.map(show),
       ]),
     );
     const launched = "Posted 2026-08-18"; // R−90

@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 
-import { REDACTION_CHECKLIST } from "@/lib/association-documents";
 import { bidRequestItemTitle } from "@/lib/agenda";
 import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
 import { formatInstant } from "@/lib/format";
@@ -640,7 +639,7 @@ export const publishAgendaDocument = defineCommand<
           : `Version ${latest.version} of “${latest.title}” is already posted to the Owner Area.`,
       );
     }
-    const { authorisingDirector } = await publishConditions(this.name, tx, associationId, input);
+    const { authorisingDirector, redactionConfirmed } = await publishConditions(this.name, tx, associationId, input);
 
     const association = await tx
       .selectFrom("association")
@@ -674,7 +673,7 @@ export const publishAgendaDocument = defineCommand<
         publisherId: actor.id,
         publisherName: actor.name,
         authorisingDirector,
-        redactionConfirmed: [...REDACTION_CHECKLIST],
+        redactionConfirmed,
         websiteDeadline,
         late,
       })
@@ -690,7 +689,7 @@ export const publishAgendaDocument = defineCommand<
         title: latest.title,
         posted: chosePosting ? { from: false, to: true } : undefined,
         authorisingDirector,
-        redactionConfirmed: [...REDACTION_CHECKLIST],
+        redactionConfirmed,
         websiteDeadline: websiteDeadline?.toISOString() ?? null,
         late,
         lateWarningAcknowledged: late ? true : undefined,

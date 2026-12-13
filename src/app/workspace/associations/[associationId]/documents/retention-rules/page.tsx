@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { getRetentionRulesWorkspace } from "@/server/association-documents/queries";
@@ -17,16 +18,20 @@ export const metadata: Metadata = { title: "Records retention rules" };
  * draft built from § 720.303(4)(a), a starting point for the Board and its
  * counsel. The Manager edits and saves it, then, once the Board has adopted it,
  * records the day it did and the typed director confirming it. The app makes
- * the rules from the saved draft, ready to Publish on the document's page.
+ * the rules from the saved draft, ready to Publish on the document's page. Only a
+ * Chapter 720 Association has the section; for a condominium the page isn't found.
  */
 export default async function RetentionRulesPage({ params }: Props) {
   const { associationId } = await params;
   await requireManagerOf(associationId);
   const { database } = peopleServices();
-  const [{ savedDraft, appDraft, rules }, record] = await Promise.all([
+  const [workspace, record] = await Promise.all([
     getRetentionRulesWorkspace(database, associationId),
     getAssociationRecord(database, associationId),
   ]);
+  // A condominium has no retention rules section (§ 718.111(12)(g)2.).
+  if (!workspace) notFound();
+  const { savedDraft, appDraft, rules } = workspace;
   const timeZone = record?.timeZone ?? "America/New_York";
   const words = await wordsOf(associationId);
 

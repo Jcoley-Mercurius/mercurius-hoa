@@ -1,11 +1,17 @@
 /**
  * The Association documents page's fixed sections, in statutory order (D-085),
  * which of them take amendments, record an expiry date, belong to a fiscal year
- * or are filed under a director (D-087, D-093, D-094, D-098), and the (5)(g)
+ * or are filed under a director (D-087, D-093, D-094, D-098), and the redaction
  * checklist every Owner Area Publish is confirmed against (D-088). Pure and
  * shared by the Workspace, the Owner Area and the commands.
+ *
+ * Each governing chapter has its own catalog and checklist (D-249, D-266,
+ * D-268): Chapter 720's § 720.303(4)(b)1 sections and (5)(g) list, or a
+ * condominium's § 718.111(12)(g)2 sections and (c)5 list. The two share a
+ * section wherever the statutes name the same record, such as the bylaws.
  */
 
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { formatCalendarDate } from "./format";
 
 /**
@@ -26,7 +32,15 @@ export type UploadSection =
   | "director_officer_contracts"
   | "conflict_documents"
   | "retention_rules"
-  | "other_documents";
+  | "other_documents"
+  // A condominium's own sections (§ 718.111(12)(g)2.e, f, o, p, q, r; D-262).
+  | "minutes"
+  | "recordings"
+  | "other_bid_summaries"
+  | "inspection_reports"
+  | "reserve_study"
+  | "building_permits"
+  | "affidavits";
 
 export type Section = UploadSection;
 
@@ -42,13 +56,21 @@ export interface SectionInfo {
   generated: boolean;
   /** A statutory section, shown on the Workspace checklist (D-094). Other documents are voluntary. */
   required: boolean;
-  /** Having nothing to post is a lawful answer, confirmed as "None as of <date>" (D-094). */
+  /**
+   * Having nothing to post is a lawful answer: "None as of <date>" for Chapter
+   * 720 (D-094), or "None exists" or "Not applicable" with a reason for a
+   * condominium (D-266).
+   */
   noneAllowed: boolean;
   /** A short hint for the Workspace's upload form. */
   hint: string;
 }
 
-/** Every section, in the order owners see them (D-085). Managers can't add, rename or reorder them. */
+/**
+ * Chapter 720's sections, in the order owners see them (D-085): § 720.303(4)(b)1
+ * a–k, the records retention rules ((4)(c)), then other documents. Managers
+ * can't add, rename or reorder them.
+ */
 export const SECTIONS: readonly SectionInfo[] = [
   {
     section: "articles",
@@ -169,19 +191,243 @@ export const SECTIONS: readonly SectionInfo[] = [
   },
 ];
 
-/** The sections the general upload and the Unsorted tray offer, in order: every one but section e. */
-export const UPLOAD_SECTIONS = SECTIONS.filter(
-  (info): info is SectionInfo & { section: UploadSection } => !info.generated,
-);
 
-export function sectionInfo(section: Section): SectionInfo {
-  const info = SECTIONS.find((candidate) => candidate.section === section);
+/**
+ * A condominium's sections, in the order owners see them (D-266): § 718.111(12)(g)2
+ * a–l and o–r, with the "Bid summaries (other bids)" upload slot in g (D-262),
+ * then other documents. Notices (m and n) are on the Notices Page. § 718.111(12)(g)2
+ * lists no insurance policies or retention rules, so a condominium has neither
+ * section; a Manager may post a policy under Other documents.
+ */
+export const CONDOMINIUM_SECTIONS: readonly SectionInfo[] = [
+  {
+    section: "declaration",
+    heading: "Declaration of condominium",
+    citation: "§ 718.111(12)(g)2.a",
+    generated: false,
+    required: true,
+    noneAllowed: false,
+    hint: "The recorded declaration of condominium and each amendment to it.",
+  },
+  {
+    section: "bylaws",
+    heading: "Bylaws",
+    citation: "§ 718.111(12)(g)2.b",
+    generated: false,
+    required: true,
+    noneAllowed: false,
+    hint: "The recorded bylaws and each amendment to them.",
+  },
+  {
+    section: "articles",
+    heading: "Articles of incorporation",
+    citation: "§ 718.111(12)(g)2.c",
+    generated: false,
+    required: true,
+    noneAllowed: false,
+    hint: "The articles as filed with the Department of State, and each amendment to them.",
+  },
+  {
+    section: "rules",
+    heading: "Rules",
+    citation: "§ 718.111(12)(g)2.d",
+    generated: false,
+    required: true,
+    noneAllowed: false,
+    hint: "The current rules of the Association.",
+  },
+  {
+    section: "minutes",
+    heading: "Approved minutes",
+    citation: "§ 718.111(12)(g)2.e",
+    generated: false,
+    required: true,
+    noneAllowed: false,
+    hint: "The approved minutes of a Board meeting, dated the day the Board approved them. Those of the past 12 months must be posted.",
+  },
+  {
+    section: "recordings",
+    heading: "Meeting recordings",
+    citation: "§ 718.111(12)(g)2.f",
+    generated: false,
+    required: false,
+    noneAllowed: false,
+    hint: "The recording of a meeting held by video conference, dated the day of the meeting.",
+  },
+  {
+    section: "contracts_and_bids",
+    heading: "Contracts and bids",
+    citation: "§ 718.111(12)(g)2.g",
+    generated: true,
+    required: false,
+    noneAllowed: false,
+    hint: "Made by the app from Bid Lists and Contracts, with any list of bids brought across from the previous website.",
+  },
+  {
+    section: "other_bid_summaries",
+    heading: "Bid summaries (other bids)",
+    citation: "§ 718.111(12)(g)2.g",
+    generated: false,
+    required: false,
+    noneAllowed: false,
+    hint: "A summary of a bid over $500 for materials, equipment or services received outside a Bid Request, dated the day it was received. Owners see it for 1 year.",
+  },
+  {
+    section: "budgets",
+    heading: "Budgets",
+    citation: "§ 718.111(12)(g)2.h",
+    generated: false,
+    required: true,
+    noneAllowed: false,
+    hint: "The annual budget for one fiscal year, adopted or proposed.",
+  },
+  {
+    section: "financial_reports",
+    heading: "Financial reports",
+    citation: "§ 718.111(12)(g)2.i",
+    generated: false,
+    required: true,
+    noneAllowed: false,
+    hint: "The annual financial report for one fiscal year.",
+  },
+  {
+    section: "director_certifications",
+    heading: "Director certifications",
+    citation: "§ 718.111(12)(g)2.j",
+    generated: false,
+    required: true,
+    noneAllowed: false,
+    hint: "Each director's certification, added from the director's entry.",
+  },
+  {
+    section: "director_officer_contracts",
+    heading: "Director and officer contracts",
+    citation: "§ 718.111(12)(g)2.k",
+    generated: false,
+    required: true,
+    noneAllowed: true,
+    hint: "Contracts or transactions with a director or officer, or with an entity in which a director is a director or officer and has a financial interest.",
+  },
+  {
+    section: "conflict_documents",
+    heading: "Conflict-of-interest documents",
+    citation: "§ 718.111(12)(g)2.l",
+    generated: false,
+    required: true,
+    noneAllowed: true,
+    hint: "Contracts or documents about a conflict of interest under §§ 468.4335, 468.436(2)(b)6. and 718.3027(3).",
+  },
+  {
+    section: "inspection_reports",
+    heading: "Inspection reports",
+    citation: "§ 718.111(12)(g)2.o",
+    generated: false,
+    required: true,
+    noneAllowed: true,
+    hint: "Milestone inspection reports and any other structural or life safety inspection report, dated the day the report was received.",
+  },
+  {
+    section: "reserve_study",
+    heading: "Structural integrity reserve study",
+    citation: "§ 718.111(12)(g)2.p",
+    generated: false,
+    required: true,
+    noneAllowed: true,
+    hint: "The most recent structural integrity reserve study, dated the day it was completed. Replace it with each new study.",
+  },
+  {
+    section: "building_permits",
+    heading: "Building permits",
+    citation: "§ 718.111(12)(g)2.q",
+    generated: false,
+    required: true,
+    noneAllowed: true,
+    hint: "Each building permit issued for ongoing or planned construction, dated the day it was issued.",
+  },
+  {
+    section: "affidavits",
+    heading: "Affidavits",
+    citation: "§ 718.111(12)(g)2.r",
+    generated: false,
+    required: false,
+    noneAllowed: false,
+    hint: "Each affidavit Chapter 718 requires, such as an affidavit of notice or of financial report delivery, dated the day it was signed.",
+  },
+  {
+    section: "other_documents",
+    heading: "Other documents",
+    citation: null,
+    generated: false,
+    required: false,
+    noneAllowed: false,
+    hint: "Anything else the Association chooses to post, such as newsletters, forms or insurance policies.",
+  },
+];
+
+/** The governing chapter's sections, in the order owners see them. */
+export function sectionsFor(chapter: GoverningChapter): readonly SectionInfo[] {
+  return chapter === "718" ? CONDOMINIUM_SECTIONS : SECTIONS;
+}
+
+/** The sections the general upload and the Unsorted tray offer, in order: every one but the generated one. */
+export function uploadSectionsFor(chapter: GoverningChapter): (SectionInfo & { section: UploadSection })[] {
+  return sectionsFor(chapter).filter((info): info is SectionInfo & { section: UploadSection } => !info.generated);
+}
+
+/** Whether the chapter's catalog has the section. */
+export function inCatalog(section: Section, chapter: GoverningChapter): boolean {
+  return sectionsFor(chapter).some((info) => info.section === section);
+}
+
+/**
+ * A section's heading, citation and rules under the chapter. A document filed
+ * under the other chapter, before staff corrected it (D-260), keeps that
+ * chapter's heading.
+ */
+export function sectionInfo(section: Section, chapter: GoverningChapter): SectionInfo {
+  const info =
+    sectionsFor(chapter).find((candidate) => candidate.section === section) ??
+    sectionsFor(chapter === "718" ? "720" : "718").find((candidate) => candidate.section === section);
   if (!info) throw new Error(`No such section: ${section}`);
   return info;
 }
 
-export function isUploadSection(value: string): value is UploadSection {
-  return UPLOAD_SECTIONS.some((info) => info.section === value);
+export function isUploadSection(value: string, chapter: GoverningChapter): value is UploadSection {
+  return uploadSectionsFor(chapter).some((info) => info.section === value);
+}
+
+/** How a Manager says a section has nothing to post (D-094, D-266). */
+export type NoneAnswer = "none_as_of" | "none_exists" | "not_applicable";
+
+/** The answers the chapter offers: "None as of" for Chapter 720; "None exists" or "Not applicable", with a reason, for a condominium. */
+export function noneAnswersFor(chapter: GoverningChapter): readonly NoneAnswer[] {
+  return chapter === "718" ? ["none_exists", "not_applicable"] : ["none_as_of"];
+}
+
+export function isNoneAnswer(value: unknown): value is NoneAnswer {
+  return value === "none_as_of" || value === "none_exists" || value === "not_applicable";
+}
+
+/** A condominium's answers carry a reason; Chapter 720's "None as of" doesn't (D-266). */
+export function noneNeedsReason(answer: NoneAnswer): boolean {
+  return answer !== "none_as_of";
+}
+
+export function noneAnswerLabel(answer: NoneAnswer): string {
+  switch (answer) {
+    case "none_as_of":
+      return "None as of";
+    case "none_exists":
+      return "None exists";
+    case "not_applicable":
+      return "Not applicable";
+  }
+}
+
+/** A standing confirmation in words: "None as of 1 March 2027", or "None exists as of 1 March 2027: <reason>". */
+export function describeNone({ answer, asOf, reason }: { answer: NoneAnswer; asOf: string; reason: string | null }): string {
+  const base = answer === "none_as_of" ? `None as of ${formatCalendarDate(asOf)}` : `${noneAnswerLabel(answer)} as of ${formatCalendarDate(asOf)}`;
+  return reason ? `${base}: ${reason}` : base;
 }
 
 /** The title a list of bids from the previous website is posted under (D-145), from the date bidding closed. */
@@ -230,9 +476,9 @@ export function certificateKindLabel(kind: CertificateKind): string {
 }
 
 /**
- * The (5)(g) list as a checklist (D-088; § 720.303(4)(b)4, (5)(g)). The Manager
- * confirms, for the posted copy, that each is absent or redacted. Every item is
- * recorded with the Publish, in these words.
+ * Chapter 720's (5)(g) list as a checklist (D-088; § 720.303(4)(b)4, (5)(g)).
+ * The Manager confirms, for the posted copy, that each is absent or redacted.
+ * Every item is recorded with the Publish, in these words.
  */
 export const REDACTION_CHECKLIST = [
   "Social security, driver licence and credit card numbers",
@@ -244,3 +490,69 @@ export const REDACTION_CHECKLIST = [
   "Personnel and medical records",
   "§ 720.3085 acknowledgments",
 ] as const;
+
+/**
+ * A condominium's (c)5 list as a checklist (D-268; § 718.111(12)(c)5.a–h,
+ * (g)3.), confirmed and recorded as Chapter 720's is. Item e is split as
+ * Chapter 720's personal information is.
+ */
+export const CONDOMINIUM_REDACTION_CHECKLIST = [
+  "Privileged attorney material",
+  "Lease, sale and transfer-approval information",
+  "Personnel records",
+  "Unit owners' medical records",
+  "Social security, driver licence and credit card numbers",
+  "E-mail addresses, telephone and fax numbers",
+  "Emergency contacts",
+  "Other personal identifying information, except name, unit designation, mailing address, property address and notice address",
+  "Electronic security measures, such as passwords",
+  "Software and operating systems",
+  "§ 718.121(4)(c) acknowledgments",
+] as const;
+
+/** The checklist every Owner Area Publish of the chapter is confirmed against. */
+export function redactionChecklistFor(chapter: GoverningChapter): readonly string[] {
+  return chapter === "718" ? CONDOMINIUM_REDACTION_CHECKLIST : REDACTION_CHECKLIST;
+}
+
+/** The checklist's name and the law behind it, for its legend and hint. */
+export function redactionChecklistLaw(chapter: GoverningChapter): { name: string; restricted: string; notPosted: string } {
+  return chapter === "718"
+    ? { name: "The (c)5 checklist", restricted: "§ 718.111(12)(c)5", notPosted: "§ 718.111(12)(g)3" }
+    : { name: "The (5)(g) checklist", restricted: "§ 720.303(5)(g)", notPosted: "§ 720.303(4)(b)4" };
+}
+
+/**
+ * The day a document's 12 months in the Owner Area count from, for a document
+ * owners see for a year only: a list of bids from the previous website, from the
+ * day bidding closed (D-145), and a condominium's summary of another bid, from
+ * the day it was received, its own date (§ 718.111(12)(g)2.g, D-262). Null for
+ * any other document.
+ */
+export function shownForAYearFrom(document: { section: Section; biddingClosedOn: string | null; documentDate: string }): string | null {
+  if (document.biddingClosedOn !== null) return document.biddingClosedOn;
+  return document.section === "other_bid_summaries" ? document.documentDate : null;
+}
+
+/** What a document's own date is, as owners read it beside the date: "Dated" unless the section says more. */
+export function documentDateLabel(section: Section): string {
+  switch (section) {
+    case "retention_rules":
+      return "Adopted by the Board";
+    case "minutes":
+      return "Approved by the Board";
+    case "recordings":
+      return "Meeting held";
+    case "other_bid_summaries":
+    case "inspection_reports":
+      return "Received";
+    case "reserve_study":
+      return "Completed";
+    case "building_permits":
+      return "Issued";
+    case "affidavits":
+      return "Signed";
+    default:
+      return "Dated";
+  }
+}

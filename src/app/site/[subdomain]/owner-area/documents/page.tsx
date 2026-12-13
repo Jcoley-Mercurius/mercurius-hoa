@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { formatCalendarDate, formatFileSize } from "@/lib/format";
 import type { Words } from "@/lib/words";
-import { certificateKindLabel } from "@/lib/association-documents";
+import { certificateKindLabel, describeNone, documentDateLabel } from "@/lib/association-documents";
 import {
   ownerAssociationDocuments,
   type OwnerDocument,
@@ -28,11 +28,13 @@ type Props = { params: Promise<{ subdomain: string }> };
  * insurance policy is marked "Expired <date>". Budgets and financial reports go
  * by fiscal year, the leading year first and then "Earlier years" back 7 years,
  * with a proposed budget as "Proposed <year>" (D-098). Director certifications
- * go by director (D-093). Contracts and bids (e) leads to the current contracts
+ * go by director (D-093). Contracts and bids leads to the current contracts
  * and the Bid Lists, and lists any list of bids from the previous website (D-145);
- * a Contract flagged j or k is listed in that section too (D-096).
- * An empty section says "None as of <date>" or "Not yet posted". Never who
- * published or authorised a document.
+ * a Contract flagged for director and officer contracts or conflict-of-interest
+ * documents is listed in that section too (D-096). The sections are the
+ * governing chapter's catalog (D-266). An empty section says "None as of
+ * <date>", a condominium's "None exists" or "Not applicable" with its reason,
+ * or "Not yet posted". Never who published or authorised a document.
  */
 export default async function AssociationDocumentsPage({ params }: Props) {
   const { subdomain } = await params;
@@ -46,8 +48,9 @@ export default async function AssociationDocumentsPage({ params }: Props) {
     <OwnerAreaFrame subdomain={subdomain} site={site} visitor={visitor} current="/owner-area/documents">
       <h1 className="text-3xl font-semibold">Association documents</h1>
       <p className="mt-4 max-w-prose">
-        The documents Florida law requires {site.displayName} to post for {site.words.parcelOwners} (§ 720.303(4)(b)), in the order
-        the law lists them, followed by other documents the Association chooses to post.
+        The documents Florida law requires {site.displayName} to post for {site.words.parcelOwners} (
+        {site.chapter === "718" ? "§ 718.111(12)(g)" : "§ 720.303(4)(b)"}), in the order the law lists them, followed by other
+        documents the Association chooses to post.
       </p>
       {sections.map((section) => (
         <DocumentSection key={section.info.section} section={section} words={site.words} />
@@ -57,7 +60,7 @@ export default async function AssociationDocumentsPage({ params }: Props) {
 }
 
 function DocumentSection({
-  section: { info, documents, noneAsOf, bidListCount, contractCount, contracts, fiscalYears, directors },
+  section: { info, documents, none, bidListCount, contractCount, contracts, fiscalYears, directors },
   words,
 }: {
   section: OwnerDocumentSection;
@@ -118,7 +121,7 @@ function DocumentSection({
         <ul className="mt-3 space-y-4">
           {documents.map((document) => (
             <li key={document.documentVersionId}>
-              <PostedDocument document={document} dated={info.section === "retention_rules" ? "Adopted by the Board" : "Dated"} />
+              <PostedDocument document={document} dated={documentDateLabel(info.section)} />
               {document.amendments.length > 0 && (
                 <>
                   <p className="mt-3 font-semibold" id={`amendments-${document.documentVersionId}`}>
@@ -140,7 +143,7 @@ function DocumentSection({
           ))}
         </ul>
       ) : (
-        <p className="mt-3">{noneAsOf ? `None as of ${formatCalendarDate(noneAsOf)}.` : "Not yet posted."}</p>
+        <p className="mt-3">{none ? `${describeNone(none)}.` : "Not yet posted."}</p>
       )}
       {contracts && contracts.length > 0 && documents.length > 0 && <FlaggedContracts contracts={contracts} />}
     </section>
@@ -229,7 +232,7 @@ function PostedDocument({
   dated = "Dated",
 }: {
   document: OwnerDocument;
-  dated?: "Dated" | "Completed" | "Adopted by the Board" | "Bidding closed";
+  dated?: string;
 }) {
   return (
     <>

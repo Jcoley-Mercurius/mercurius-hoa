@@ -25,7 +25,7 @@ import { CheckboxField, SubmitButton } from "@/components/form";
 import { peopleServices } from "@/server/people/runtime";
 import { listReminders } from "@/server/reminders/queries";
 import { remindersOn } from "@/server/reminders/reminders";
-import { requireManagerOf, wordsOf } from "../../../../session";
+import { chapterOf, requireManagerOf, wordsOf } from "../../../../session";
 import { RecordReminders } from "../../reminders";
 import {
   AffidavitForm,
@@ -491,6 +491,7 @@ export default async function NoticePage({ params }: Props) {
                 meetingDate: notice.meetingDate,
                 timeZone,
                 words,
+                chapter: await chapterOf(associationId),
                 bidRequests: bidRequests.map(({ id, title, state }) => ({ id, title, state })),
                 publishedItemIds: current?.agenda.map((item) => item.id) ?? null,
                 siteLive: notice.siteStatus === "live",

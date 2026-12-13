@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { CheckboxField, Field, FormProblem, RadioGroupField, SavedStatus, SubmitButton, TextAreaField } from "@/components/form";
 import { formatDollars } from "@/lib/money";
 import type { FormState } from "../act";
@@ -152,12 +153,15 @@ export function UndoSelectionForm({ associationId, bidRequestId }: { association
 export function AttachContractForm({
   associationId,
   bidRequestId,
+  chapter,
   party,
   subject,
   firstYearValueCents,
 }: {
   associationId: string;
   bidRequestId: string;
+  /** The governing chapter, which names the Contract's flags (D-266). */
+  chapter: GoverningChapter;
   /** The selected Vendor. */
   party: string;
   /** The Bid Request's title. */
@@ -185,7 +189,7 @@ export function AttachContractForm({
         anything the signed Contract says differently.
       </p>
       <div key={state.round}>
-        <DetailFields state={state} saved={{ party, subject, firstYearValueCents }} valueRequired />
+        <DetailFields state={state} chapter={chapter} saved={{ party, subject, firstYearValueCents }} valueRequired />
         <SignedFileField />
       </div>
       <p className="mb-6 max-w-prose">

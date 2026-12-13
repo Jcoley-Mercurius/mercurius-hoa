@@ -238,7 +238,7 @@ describe("the owner page", () => {
     ]);
     expect(SECTIONS).toHaveLength(13);
     for (const section of await owners(associationId)) {
-      expect(section).toMatchObject({ documents: [], noneAsOf: null });
+      expect(section).toMatchObject({ documents: [], none: null });
     }
 
     const base = await add("articles", "Articles of Incorporation", ARTICLES, { documentDate: "2004-03-15" });
@@ -280,7 +280,7 @@ describe("the owner page", () => {
         certificateKind: null,
       },
     ]);
-    expect(bylaws).toMatchObject({ documents: [], noneAsOf: null });
+    expect(bylaws).toMatchObject({ documents: [], none: null });
 
     // The posted copy downloads; the original, and anything not Published, never does.
     const downloaded = await ownerDocumentFile(database, files, associationId, amendment.documentVersionId, clock.now());
@@ -298,6 +298,8 @@ describe("the owner page", () => {
     clock.set(UPLOADED);
     expect(await run(confirmNoneAsOf, manager, { associationId, section: "conflict_documents" })).toEqual({
       noneAsOf: "2026-12-02",
+      answer: "none_as_of",
+      reason: null,
     });
     expect(await refusal(run(confirmNoneAsOf, manager, { associationId, section: "conflict_documents" }))).toBe(
       "Conflict-of-interest documents is already confirmed as none today.",
@@ -307,18 +309,20 @@ describe("the owner page", () => {
     );
 
     const sectionOf = async (section: string) => (await owners(associationId)).find((s) => s.info.section === section)!;
-    expect(await sectionOf("conflict_documents")).toMatchObject({ documents: [], noneAsOf: "2026-12-02" });
+    expect(await sectionOf("conflict_documents")).toMatchObject({ documents: [], none: { asOf: "2026-12-02" } });
     const checklist = async () => (await listAssociationDocuments(database, associationId, clock.now())).checklist;
     expect((await checklist()).find((item) => item.section === "conflict_documents")!.status).toEqual({
       kind: "none_as_of",
       date: "2026-12-02",
+      answer: "none_as_of",
+      reason: null,
     });
     expect((await checklist()).find((item) => item.section === "articles")!.status).toEqual({ kind: "missing" });
 
     clock.set(PUBLISHED);
     const { documentId } = await add("conflict_documents", "Disclosure of interest", ARTICLES);
     await publish({ type: "association_document", documentId });
-    expect(await sectionOf("conflict_documents")).toMatchObject({ noneAsOf: null, documents: [{ title: "Disclosure of interest" }] });
+    expect(await sectionOf("conflict_documents")).toMatchObject({ none: null, documents: [{ title: "Disclosure of interest" }] });
     expect((await checklist()).find((item) => item.section === "conflict_documents")!.status).toEqual({ kind: "posted" });
     expect(await refusal(run(confirmNoneAsOf, manager, { associationId, section: "conflict_documents" }))).toBe(
       "Conflict-of-interest documents has a document posted, so it isn't empty.",
@@ -461,7 +465,7 @@ describe("keeping documents current (D-087)", () => {
     });
 
     // Owners no longer see it or download it; the earlier "None as of" doesn't come back.
-    expect(await ownerSection(associationId, "conflict_documents")).toMatchObject({ documents: [], noneAsOf: null });
+    expect(await ownerSection(associationId, "conflict_documents")).toMatchObject({ documents: [], none: null });
     expect(await ownerDocumentFile(database, files, associationId, disclosure.documentVersionId, clock.now())).toBeNull();
     expect(await statusOf(associationId, "conflict_documents")).toEqual({ kind: "missing" });
     expect(JSON.stringify(await owners(associationId))).not.toMatch(/wrong section/);

@@ -92,14 +92,14 @@ const retentionStatus = async (associationId: string) =>
 describe("the app's draft (D-090)", () => {
   it("is built from § 720.303(4)(a) with the Association's name and its longer retention", async () => {
     const { associationId, manager } = await association();
-    const { savedDraft, appDraft, rules } = await getRetentionRulesWorkspace(database, associationId);
+    const { savedDraft, appDraft, rules } = (await getRetentionRulesWorkspace(database, associationId))!;
     expect(savedDraft).toBeNull();
     expect(rules).toBeNull();
     expect(appDraft).toContain("for at least 7 years after it stops being current");
     expect(appDraft).toContain("Bids received by the Association for work to be performed are kept for at least 1 year from the close of bidding.");
 
     await run(editAssociationRecord, manager, { associationId, changes: { longerRetentionYears: 10 } });
-    expect((await getRetentionRulesWorkspace(database, associationId)).appDraft).toContain(
+    expect((await getRetentionRulesWorkspace(database, associationId))!.appDraft).toContain(
       "for at least 10 years, the period the Association's governing documents require, after it stops being current",
     );
   });
@@ -111,7 +111,7 @@ describe("the app's draft (D-090)", () => {
     expect(await refusal(saveDraft("First draft.\n"))).toBe("The draft hasn't changed since it was last saved.");
     const { draftId } = await saveDraft("Second draft.\n\nWith two paragraphs.");
 
-    const { savedDraft } = await getRetentionRulesWorkspace(database, associationId);
+    const { savedDraft } = (await getRetentionRulesWorkspace(database, associationId))!;
     expect(savedDraft).toMatchObject({ id: draftId, body: "Second draft.\n\nWith two paragraphs.", savedByName: "Dana Whitfield" });
     const saved = (await listAuditEntries(database, associationId)).filter((entry) => entry.command === "retention_rules.save_draft");
     expect(saved.map((entry) => entry.detail)).toEqual([

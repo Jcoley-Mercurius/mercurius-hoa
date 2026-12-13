@@ -1,6 +1,7 @@
 import { CONTRACT_FLAGS, isFlaggedFor, type ContractFlags } from "@/lib/contracts";
 import type { UploadSection } from "@/lib/association-documents";
 import { localDate } from "@/server/clock/calendar";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import type { Database, Tx } from "@/server/db/database";
 import type { BidRequestState, ContractChange } from "@/server/db/schema.generated";
 import { accessibilityWarning } from "@/server/files/pdf-accessibility";
@@ -215,10 +216,15 @@ export async function lastFlaggedPublishes(tx: Tx): Promise<Map<UploadSection, D
 async function associationToday(tx: Tx, associationId: string, now: Date) {
   const association = await tx
     .selectFrom("association")
-    .select(["timeZone", "longerRetentionYears"])
+    .select(["timeZone", "longerRetentionYears", "governingChapter"])
     .where("id", "=", associationId)
     .executeTakeFirstOrThrow();
-  return { timeZone: association.timeZone, today: localDate(now, association.timeZone), longerRetentionYears: association.longerRetentionYears };
+  return {
+    timeZone: association.timeZone,
+    today: localDate(now, association.timeZone),
+    longerRetentionYears: association.longerRetentionYears,
+    chapter: association.governingChapter as GoverningChapter,
+  };
 }
 
 export async function listContracts(
@@ -287,6 +293,13 @@ const FIELD_NAMES = {
   conflictOfInterest: "conflict of interest (k)",
 } as const;
 
+/** A field's name, with the flags lettered as the chapter's catalog letters them: a condominium's are k and l. */
+function fieldName(field: keyof typeof FIELD_NAMES, chapter: GoverningChapter): string {
+  if (chapter === "718" && field === "directorOfficerInterest") return "director or officer interest (k)";
+  if (chapter === "718" && field === "conflictOfInterest") return "conflict of interest (l)";
+  return FIELD_NAMES[field];
+}
+
 export async function getContract(
   database: Database,
   associationId: string,
@@ -295,7 +308,7 @@ export async function getContract(
 ): Promise<ContractDetail | null> {
   if (!isId(contractId)) return null;
   return database.inAssociation(associationId, async (tx) => {
-    const { today, timeZone, longerRetentionYears } = await associationToday(tx, associationId, now);
+    const { today, timeZone, longerRetentionYears, chapter } = await associationToday(tx, associationId, now);
     const contract = (await contractsAsTheyStand(tx)).find((candidate) => candidate.contractId === contractId);
     if (!contract) return null;
 
@@ -314,7 +327,7 @@ export async function getContract(
           row.change === "corrected" && before
             ? (Object.keys(FIELD_NAMES) as (keyof typeof FIELD_NAMES)[])
                 .filter((field) => String(row[field]) !== String(before[field]))
-                .map((field) => FIELD_NAMES[field])
+                .map((field) => fieldName(field, chapter))
             : [];
         return {
           version: row.version,

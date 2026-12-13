@@ -1,3 +1,4 @@
+import { describeNone, type NoneAnswer } from "@/lib/association-documents";
 import { addCalendarDays, addCalendarYears } from "@/lib/calendar-date";
 import { formatCalendarDate } from "@/lib/format";
 import type { CopyOrNoticeKind } from "@/server/association-documents/copy-or-notice";
@@ -15,13 +16,16 @@ import {
   fiscalYearOfDate,
   fiscalYearStartsOn,
 } from "@/server/associations/fiscal-year";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { localDate } from "@/server/clock/calendar";
 import type { CatalogueLine, RaisedReminder, ReminderRecord, ReminderSnapshot } from "./reminders";
 
 /**
  * The D-139 catalogue lines for Association documents (S1–S10, plus S11 from
- * D-147), copy-or-notice duties (C1–C3) and launch (L1, L2), pure. The Reminders
- * module runs them with the rest of the catalogue.
+ * D-147 and a condominium's S12 from D-266), copy-or-notice duties (C1–C3) and
+ * launch (L1, L2), pure. The Reminders module runs them with the rest of the
+ * catalogue. The documents lines read the sections of the Association's own
+ * catalog, so a condominium has no S2 or S5 (D-266).
  *
  * The documents lines and the launch lines start at launch and stand while the
  * site is live (D-138, D-139). Before launch, or while the site is offline,
@@ -52,6 +56,8 @@ export interface SnapshotDirector {
 
 /** What the documents, copy-or-notice and launch lines look at. */
 export interface SnapshotDocuments {
+  /** The Association's governing chapter (D-258). */
+  chapter: GoverningChapter;
   /** The launch the site is live from; null before launch and while it is offline (D-071). */
   launch: {
     /** The launch's site status event. */
@@ -72,8 +78,19 @@ export interface SnapshotDocuments {
   /** Each insurance policy as owners see it, with its expiry date. */
   policies: readonly { documentId: string; title: string; expiresOn: string }[];
   directors: readonly SnapshotDirector[];
-  /** j and k where nothing counts as posted and a "None as of" confirmation stands (D-094). */
-  noneConfirmed: readonly { section: ChecklistSection; heading: string; noneAsOf: string }[];
+  /**
+   * The sections confirmed again every 12 months where nothing counts as posted
+   * and a confirmation stands: Chapter 720's j and k (D-094), a condominium's k,
+   * l, o, p and q (D-266).
+   */
+  noneConfirmed: readonly { section: ChecklistSection; heading: string; noneAsOf: string; answer: NoneAnswer }[];
+  /**
+   * A condominium's documents whose latest version isn't Published, in its
+   * catalog's statutory sections (D-266). Each is to be posted within 30 days of
+   * its own date: received, created or, for minutes, approved (§ 718.111(12)(g)1.;
+   * L-39).
+   */
+  awaitingPosting: readonly { documentId: string; title: string; documentDate: string }[];
   /** Contracts flagged j or k, on the executory-contracts list today, whose current document isn't Published (D-096). */
   flaggedContracts: readonly {
     id: string;
@@ -127,9 +144,10 @@ const BASE_DOCUMENT_SECTIONS: readonly ChecklistSection[] = ["articles", "bylaws
 
 /**
  * S1: a base governing document (a–d) Missing: nothing counting for the section
- * is in the Owner Area, and, for the rules, no "None as of" stands (D-094). It
- * appears at launch and is due then, so it is Overdue at once; it clears once
- * Published.
+ * is in the Owner Area, and, for Chapter 720's rules, no "None as of" stands
+ * (D-094). A condominium's approved minutes count too: those of the past 12
+ * months are required (D-266). It appears at launch and is due then, so it is
+ * Overdue at once; it clears once Published.
  */
 const S1: CatalogueLine = {
   code: "S1",
@@ -137,18 +155,27 @@ const S1: CatalogueLine = {
   noActionNeeded: false,
   raise: whileLive(({ documents }, _now, launchedAt) =>
     documents.sections
-      .filter(({ section, status }) => BASE_DOCUMENT_SECTIONS.includes(section) && status.kind === "missing")
+      .filter(
+        ({ section, status }) =>
+          (BASE_DOCUMENT_SECTIONS.includes(section) || (documents.chapter === "718" && section === "minutes")) &&
+          status.kind === "missing",
+      )
       .map(({ section, heading }) => ({
         record: sectionRecord(section, heading),
-        title:
-          section === "rules"
-            ? "Missing: publish the rules, or confirm there are none"
-            : "Missing: publish the base document",
+        title: missingTitle(section, documents.chapter),
         due: { kind: "instant", at: launchedAt },
         raisedAt: launchedAt,
       })),
   ),
 };
+
+function missingTitle(section: ChecklistSection, chapter: GoverningChapter): string {
+  if (section === "minutes") return "Missing: publish the approved minutes of the past 12 months";
+  if (section === "rules") {
+    return chapter === "718" ? "Missing: publish the rules" : "Missing: publish the rules, or confirm there are none";
+  }
+  return "Missing: publish the base document";
+}
 
 /** S2: no records retention rules in the Owner Area (§ 720.303(4)(c)). It appears at launch, with no deadline. */
 const S2: CatalogueLine = {
@@ -335,7 +362,8 @@ const S8: CatalogueLine = {
 
 /**
  * S9: j or k confirmed "None as of" a date that is 12 months old within 30 days,
- * or older (D-094). Due 12 months after the confirmation; it clears once
+ * or older (D-094); for a condominium, k, l, o, p or q answered "None exists" or
+ * "Not applicable" (D-266). Due 12 months after the confirmation; it clears once
  * confirmed again, or once something is Published there.
  */
 const S9: CatalogueLine = {
@@ -343,13 +371,13 @@ const S9: CatalogueLine = {
   kind: "condition",
   noActionNeeded: false,
   raise: whileLive((snapshot, now) =>
-    snapshot.documents.noneConfirmed.flatMap(({ section, heading, noneAsOf }) => {
+    snapshot.documents.noneConfirmed.flatMap(({ section, heading, noneAsOf, answer }) => {
       const dueOn = noneStandsUntil(noneAsOf);
       if (!hasAppeared(dueOn, today(snapshot, now))) return [];
       return [
         {
           record: sectionRecord(section, heading),
-          title: `Confirm again that there is nothing to post: “None as of ${formatCalendarDate(noneAsOf)}” lasts 12 months`,
+          title: `Confirm again that there is nothing to post: “${describeNone({ answer, asOf: noneAsOf, reason: null })}” lasts 12 months`,
           due: { kind: "date", on: dueOn },
           raisedAt: null,
         },
@@ -396,6 +424,36 @@ const S11: CatalogueLine = {
       },
     ];
   },
+};
+
+/** A condominium posts a record within this many days of receiving or creating it (§ 718.111(12)(g)1.). */
+export const POSTING_DAYS = 30;
+
+/**
+ * S12: a condominium's document not yet Published, due 30 days after its own
+ * date: when the record was received or created, or, for minutes, approved
+ * (§ 718.111(12)(g)1.; D-266, L-39). It stands while the site is live: one added
+ * before launch is due at launch if its 30 days had already run, so Overdue at
+ * once, as S1 is. It clears once Published.
+ */
+const S12: CatalogueLine = {
+  code: "S12",
+  kind: "condition",
+  noActionNeeded: false,
+  raise: whileLive(({ documents, timeZone }, _now, launchedAt) =>
+    documents.chapter !== "718"
+      ? []
+      : documents.awaitingPosting.map((document) => {
+          const dueOn = addCalendarDays(document.documentDate, POSTING_DAYS);
+          const beforeLaunch = dueOn < localDate(launchedAt, timeZone);
+          return {
+            record: { kind: "association_document", id: document.documentId, name: document.title },
+            title: `Publish it: a condominium posts a record within ${POSTING_DAYS} days of its date, ${formatCalendarDate(document.documentDate)}`,
+            due: beforeLaunch ? { kind: "instant", at: launchedAt } : { kind: "date", on: dueOn },
+            raisedAt: beforeLaunch ? launchedAt : null,
+          };
+        }),
+  ),
 };
 
 /**
@@ -480,9 +538,9 @@ const L2: CatalogueLine = {
 };
 
 /** The documents, copy-or-notice and launch lines, in the order D-139 and D-147 list them. */
-export const DOCUMENTS_CATALOGUE: readonly CatalogueLine[] = [S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, C1, C2, C3, L1, L2];
+export const DOCUMENTS_CATALOGUE: readonly CatalogueLine[] = [S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, C1, C2, C3, L1, L2];
 
-/** The documents and copy-or-notice lines (S1–S11, C1–C3), which the Association documents page gathers. */
+/** The documents and copy-or-notice lines (S1–S12, C1–C3), which the Association documents page gathers. */
 export function isDocumentsLine(code: string): boolean {
   return /^[SC]\d+$/.test(code);
 }

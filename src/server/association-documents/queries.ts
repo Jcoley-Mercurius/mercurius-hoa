@@ -2,9 +2,11 @@ import {
   hasExpiry,
   hasFiscalYear,
   isDirectorCertifications,
-  SECTIONS,
+  sectionsFor,
+  shownForAYearFrom,
   takesAmendments,
   type CertificateKind,
+  type NoneAnswer,
   type SectionInfo,
   type UploadSection,
 } from "@/lib/association-documents";
@@ -13,14 +15,13 @@ import { flaggedContractsShown, lastFlaggedPublishes, type ContractAsItStands } 
 import { isShown, lastDayShown } from "@/server/owner-area/visibility";
 import type { Database, Tx } from "@/server/db/database";
 import { accessibilityWarning } from "@/server/files/pdf-accessibility";
-import { documentStopsBeingCurrentOn, recordDisposal, type DisposalDate } from "@/server/retention/disposal-dates";
+import { documentDisposal, type DisposalDate } from "@/server/retention/disposal-dates";
 import { retentionRulesDraft } from "@/server/retention/draft";
-import { wordsFor } from "@/lib/words";
 import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { copyOrNoticeDuty, type CopyOrNoticeKind } from "./copy-or-notice";
 import {
   certificateDueOn,
-  CHECKLIST_SECTIONS,
+  checklistSectionsFor,
   renewalDueOn,
   sectionStatus,
   type ChecklistSection,
@@ -46,7 +47,11 @@ import {
  * (D-093). Amendments, adopted budgets and financial reports each carry a
  * copy-or-notice duty (D-097). Each version of the retention rules records the
  * Board's adoption (D-090), and every version carries its earliest lawful
- * disposal date, for information only (D-089).
+ * disposal date, for information only (D-089, D-266).
+ *
+ * The sections, checklist and retention follow the Association's governing
+ * chapter (D-249, D-266). A document filed under the other chapter, before staff
+ * corrected it (D-260), is still listed, under its own section's heading.
  */
 
 export interface WorkspaceDocumentFile {
@@ -100,7 +105,11 @@ export type OwnerAreaState =
   | ({ kind: "removed"; version: number } & WorkspaceRemoval)
   /** A certificate that left the Owner Area when its director stopped serving (D-093). */
   | { kind: "director_left"; version: number; leftOn: string }
-  /** A list of bids from the previous website, gone from the day after its last day: 12 months after bidding closed (D-145). */
+  /**
+   * Gone from the day after its last day, 12 months on: a list of bids from the
+   * previous website after bidding closed (D-145), or a condominium's summary of
+   * another bid after it was received (D-262).
+   */
   | { kind: "past_year"; version: number; lastDayShown: string };
 
 /** A copy-or-notice duty (D-097), on the checklist until ticked done. */
@@ -184,6 +193,8 @@ export interface UnsortedFile {
 }
 
 export interface WorkspaceDocuments {
+  /** The Association's governing chapter, which chose the sections and the checklist. */
+  chapter: GoverningChapter;
   /** The Unsorted tray, oldest first: files uploaded with Upload several and not yet sorted. */
   unsorted: UnsortedFile[];
   /**
@@ -253,7 +264,8 @@ export interface PostedDocument {
  * Every document in the Owner Area on `today`, the Association's calendar date,
  * with the version owners see (D-087). A certificate of a director no longer
  * serving isn't among them (D-093), nor a list of bids from the previous website
- * more than 12 months after bidding closed (D-145).
+ * more than 12 months after bidding closed (D-145), nor a summary of another bid
+ * more than 12 months after it was received (D-262).
  */
 export async function postedDocuments(tx: Tx, today: string): Promise<PostedDocument[]> {
   const rows = await tx
@@ -289,9 +301,7 @@ export async function postedDocuments(tx: Tx, today: string): Promise<PostedDocu
 
   const byDocument = Map.groupBy(rows, (row) => row.documentId);
   return [...byDocument.values()].flatMap(([latest, ...earlier]) =>
-    !latest ||
-    latest.removedAt !== null ||
-    (latest.biddingClosedOn !== null && !isShown({ kind: "bid_list", closedOn: latest.biddingClosedOn }, today))
+    !latest || latest.removedAt !== null || pastItsYear(latest, today)
       ? []
       : [
           {
@@ -317,18 +327,40 @@ export async function postedDocuments(tx: Tx, today: string): Promise<PostedDocu
   );
 }
 
+/** A document owners see for a year only, whose year has gone by today (D-145, D-262). */
+function pastItsYear(
+  document: { section: UploadSection; biddingClosedOn: string | null; documentDate: string },
+  today: string,
+): boolean {
+  const from = shownForAYearFrom(document);
+  return from !== null && !isShown({ kind: "bid_list", closedOn: from }, today);
+}
+
+/** What the document queries read of the Association record. */
+export interface AssociationCalendar {
+  timeZone: string;
+  today: string;
+  calendar: FiscalCalendar;
+  longerRetentionYears: number | null;
+  chapter: GoverningChapter;
+}
+
 /**
  * The Association's time zone, today on its calendar, its fiscal calendar
- * (D-069) and the longer retention its governing documents require (D-089).
+ * (D-069), the longer retention its governing documents require (D-089) and its
+ * governing chapter (D-258).
  */
-export async function associationCalendar(
-  tx: Tx,
-  associationId: string,
-  now: Date,
-): Promise<{ timeZone: string; today: string; calendar: FiscalCalendar; longerRetentionYears: number | null }> {
+export async function associationCalendar(tx: Tx, associationId: string, now: Date): Promise<AssociationCalendar> {
   const record = await tx
     .selectFrom("association")
-    .select(["timeZone", "fiscalYearStartMonth", "financialReportBylawsMonth", "financialReportBylawsDay", "longerRetentionYears"])
+    .select([
+      "timeZone",
+      "fiscalYearStartMonth",
+      "financialReportBylawsMonth",
+      "financialReportBylawsDay",
+      "longerRetentionYears",
+      "governingChapter",
+    ])
     .where("id", "=", associationId)
     .executeTakeFirstOrThrow();
   const { financialReportBylawsMonth: month, financialReportBylawsDay: day } = record;
@@ -340,6 +372,7 @@ export async function associationCalendar(
       financialReportBylawsDate: month !== null && day !== null ? { month, day } : null,
     },
     longerRetentionYears: record.longerRetentionYears,
+    chapter: record.governingChapter as GoverningChapter,
   };
 }
 
@@ -350,15 +383,24 @@ export async function postedDocumentCounts(tx: Tx, today: string): Promise<Map<U
   return counts;
 }
 
+/** A standing confirmation that a section has nothing to post (D-094, D-266). */
+export interface StandingNone {
+  /** YYYY-MM-DD: the day it was confirmed. */
+  asOf: string;
+  answer: NoneAnswer;
+  /** A condominium's reason; null for Chapter 720's "None as of". */
+  reason: string | null;
+}
+
 /**
- * Each section's standing "None as of" date: its latest confirmation, if made
- * after anything was last Published there. A later Publish ends it, and so does
- * a later Publish of a Contract's document flagged for j or k (D-096).
+ * Each section's standing "None as of" confirmation: its latest, if made after
+ * anything was last Published there. A later Publish ends it, and so does a
+ * later Publish of a Contract's document flagged for j or k (D-096).
  */
-export async function standingNoneConfirmations(tx: Tx): Promise<Map<UploadSection, string>> {
+export async function standingNoneConfirmations(tx: Tx): Promise<Map<UploadSection, StandingNone>> {
   const confirmations = await tx
     .selectFrom("associationDocumentNone")
-    .select(["section", "noneAsOf", "confirmedAt"])
+    .select(["section", "noneAsOf", "answer", "reason", "confirmedAt"])
     .orderBy("confirmedAt", "desc")
     .execute();
   const lastPublished = await tx
@@ -375,12 +417,14 @@ export async function standingNoneConfirmations(tx: Tx): Promise<Map<UploadSecti
 
   // Newest first, so the first confirmation seen for a section is its latest.
   const seen = new Set<UploadSection>();
-  const standing = new Map<UploadSection, string>();
-  for (const { section, noneAsOf, confirmedAt } of confirmations) {
+  const standing = new Map<UploadSection, StandingNone>();
+  for (const { section, noneAsOf, answer, reason, confirmedAt } of confirmations) {
     if (seen.has(section)) continue;
     seen.add(section);
     const lastPublishedAt = published.get(section);
-    if (!lastPublishedAt || confirmedAt > lastPublishedAt) standing.set(section, noneAsOf);
+    if (!lastPublishedAt || confirmedAt > lastPublishedAt) {
+      standing.set(section, { asOf: noneAsOf, answer: answer as NoneAnswer, reason });
+    }
   }
   return standing;
 }
@@ -397,7 +441,7 @@ export async function listAssociationDocuments(
 /** Association documents as the Workspace sees them, read in the caller's transaction. */
 export async function associationDocumentsIn(tx: Tx, associationId: string, now: Date): Promise<WorkspaceDocuments> {
   const association = await associationCalendar(tx, associationId, now);
-  const { today, calendar } = association;
+  const { today, calendar, chapter } = association;
   const documents = await workspaceDocuments(tx, association);
   const posted = await postedDocuments(tx, today);
   const none = await standingNoneConfirmations(tx);
@@ -417,11 +461,13 @@ export async function associationDocumentsIn(tx: Tx, associationId: string, now:
       (document) =>
         (!takesAmendments(section) || document.amendsDocumentId === null) && !document.proposed,
     );
+    const standingNone = none.get(section);
     return sectionStatus(
       section,
       {
         postedCount: counting.length,
-        noneAsOf: none.get(section) ?? null,
+        noneAsOf: standingNone?.asOf ?? null,
+        noneAnswer: standingNone && { answer: standingNone.answer, reason: standingNone.reason },
         policies: hasExpiry(section)
           ? inSection.map((document) => ({ title: document.title, expiresOn: document.expiresOn! }))
           : undefined,
@@ -447,10 +493,19 @@ export async function associationDocumentsIn(tx: Tx, associationId: string, now:
         })),
       },
       today,
+      chapter,
     );
   };
-  // Every section, section e too: it holds any list of bids from the previous website (D-145).
-  const sections = SECTIONS.map(
+  // Every section of the chapter's catalog, the generated one too: it holds any
+  // list of bids from the previous website (D-145). A document filed under the
+  // other chapter's catalog, before staff corrected the chapter (D-260), is
+  // listed under its own section after the catalog's.
+  const catalog = sectionsFor(chapter);
+  const strays = sectionsFor(chapter === "718" ? "720" : "718").filter(
+    (info) =>
+      !catalog.some((own) => own.section === info.section) && documents.some((document) => document.section === info.section),
+  );
+  const sections = [...catalog, ...strays.map((info) => ({ ...info, required: false, noneAllowed: false }))].map(
     (info) => ({
       info,
       documents: withAmendmentsUnderBase(documents.filter((document) => document.section === info.section)),
@@ -458,9 +513,11 @@ export async function associationDocumentsIn(tx: Tx, associationId: string, now:
       flaggedContracts: flagged.get(info.section) ?? [],
     }),
   );
-  const checklist = CHECKLIST_SECTIONS.map((section) => ({
+  const checklistSections = checklistSectionsFor(chapter);
+  const headingOf = (section: ChecklistSection) => catalog.find((info) => info.section === section)!.heading;
+  const checklist = checklistSections.map((section) => ({
     section,
-    heading: SECTIONS.find((info) => info.section === section)!.heading,
+    heading: headingOf(section),
     status: statusOf(section),
   }));
   // Nothing can be Published before launch, so the launch checklist counts an
@@ -471,9 +528,9 @@ export async function associationDocumentsIn(tx: Tx, associationId: string, now:
       document.ownerArea.kind === "not_published" &&
       (document.directorEntryId === null || serving.has(document.directorEntryId)),
   );
-  const checklistAtLaunch = CHECKLIST_SECTIONS.map((section) => ({
+  const checklistAtLaunch = checklistSections.map((section) => ({
     section,
-    heading: SECTIONS.find((info) => info.section === section)!.heading,
+    heading: headingOf(section),
     status: statusOf(section, [...posted, ...waiting]),
   }));
   const duties = (await copyOrNoticeDuties(tx, documents, calendar)).toSorted(
@@ -485,7 +542,16 @@ export async function associationDocumentsIn(tx: Tx, associationId: string, now:
       (document) => document.publication === null,
     ),
   );
-  return { unsorted: await unsortedFiles(tx), waitingToPublish, sections, checklist, checklistAtLaunch, directors, duties };
+  return {
+    chapter,
+    unsorted: await unsortedFiles(tx),
+    waitingToPublish,
+    sections,
+    checklist,
+    checklistAtLaunch,
+    directors,
+    duties,
+  };
 }
 
 /** A copy-or-notice duty is closed once ticked done or closed as Not done (D-135). */
@@ -551,7 +617,10 @@ export async function getDirectorEntry(
   });
 }
 
-/** The retention rules' draft page (D-090): the draft to edit, and the rules document if there is one. */
+/**
+ * The retention rules' draft page (D-090): the draft to edit, and the rules
+ * document if there is one. Only a Chapter 720 Association has the section.
+ */
 export interface RetentionRulesWorkspace {
   /** The latest saved draft, or null while the app's own draft hasn't been saved. */
   savedDraft: { id: string; body: string; savedAt: Date; savedByName: string } | null;
@@ -561,15 +630,17 @@ export interface RetentionRulesWorkspace {
   rules: WorkspaceDocument | null;
 }
 
+/** The retention rules' draft page, or null for a condominium, which has no retention rules section. */
 export async function getRetentionRulesWorkspace(
   database: Database,
   associationId: string,
-): Promise<RetentionRulesWorkspace> {
+): Promise<RetentionRulesWorkspace | null> {
   return database.inAssociation(associationId, async (tx) => {
     const association = await associationCalendar(tx, associationId, new Date());
-    const { legalName, governingChapter } = await tx
+    if (!sectionsFor(association.chapter).some((info) => info.section === "retention_rules")) return null;
+    const { legalName } = await tx
       .selectFrom("association")
-      .select(["legalName", "governingChapter"])
+      .select(["legalName"])
       .where("id", "=", associationId)
       .executeTakeFirstOrThrow();
     const savedDraft =
@@ -585,7 +656,6 @@ export async function getRetentionRulesWorkspace(
       appDraft: retentionRulesDraft({
         associationName: legalName,
         longerRetentionYears: association.longerRetentionYears,
-        words: wordsFor(governingChapter as GoverningChapter),
       }),
       rules: documents.find((document) => document.section === "retention_rules") ?? null,
     };
@@ -768,12 +838,7 @@ function withAmendmentsUnderBase(documents: WorkspaceDocument[]): WorkspaceDocum
  */
 async function workspaceDocuments(
   tx: Tx,
-  {
-    timeZone,
-    today,
-    calendar,
-    longerRetentionYears,
-  }: { timeZone: string; today: string; calendar: FiscalCalendar; longerRetentionYears: number | null },
+  { timeZone, today, calendar, longerRetentionYears, chapter }: AssociationCalendar,
 ): Promise<WorkspaceDocument[]> {
   const rows = await tx
     .selectFrom("associationDocumentVersion as version")
@@ -825,18 +890,22 @@ async function workspaceDocuments(
     .orderBy("version.version", "desc")
     .execute();
 
-  // A version stops being current when the next one is added, or with its own end (L-25).
+  // A version stops being current when the next one is added, or with its own
+  // end (L-25); a condominium's minutes, studies, reports, recordings and other
+  // bid summaries count otherwise (D-266).
   const disposal = (row: (typeof rows)[number], next: (typeof rows)[number] | undefined): DisposalDate =>
-    recordDisposal(
-      documentStopsBeingCurrentOn({
-        addedOn: localDate(row.addedAt, timeZone),
-        replacedOn: next ? localDate(next.addedAt, timeZone) : null,
-        expiresOn: row.expiresOn,
-        fiscalYear: row.fiscalYear === null ? null : { year: row.fiscalYear, startMonth: calendar.fiscalYearStartMonth },
-        directorLeftOn: row.directorLeftOn,
-      }),
+    documentDisposal({
+      chapter,
+      section: row.section,
+      documentDate: row.documentDate,
+      publishedOn: row.publishedAt === null ? null : localDate(row.publishedAt, timeZone),
       longerRetentionYears,
-    );
+      addedOn: localDate(row.addedAt, timeZone),
+      replacedOn: next ? localDate(next.addedAt, timeZone) : null,
+      expiresOn: row.expiresOn,
+      fiscalYear: row.fiscalYear === null ? null : { year: row.fiscalYear, startMonth: calendar.fiscalYearStartMonth },
+      directorLeftOn: row.directorLeftOn,
+    });
   // Rows come newest first, so a version's successor is the row before it.
   const toVersion = (row: (typeof rows)[number], index: number, documentRows: (typeof rows)[number][]): WorkspaceDocumentVersion => ({
     id: row.versionId,
@@ -896,7 +965,7 @@ async function workspaceDocuments(
         biddingClosedOn: first!.biddingClosedOn,
         addedOn: localDate(first!.createdAt, timeZone),
         versionId,
-        ownerArea: ownerAreaState(versions, first!.directorLeftOn, first!.biddingClosedOn, today),
+        ownerArea: ownerAreaState(versions, first!.directorLeftOn, first!, today),
         versions,
       };
     })
@@ -911,21 +980,22 @@ async function workspaceDocuments(
 
 /**
  * Owners see the latest Published version, unless it was removed, its director
- * no longer serves, or it is a list of bids from the previous website more than
- * 12 months after bidding closed (D-087, D-093, D-145). Versions come newest first.
+ * no longer serves, or it is shown for a year only and the year has gone by
+ * (D-087, D-093, D-145, D-262). Versions come newest first.
  */
 function ownerAreaState(
   versions: WorkspaceDocumentVersion[],
   directorLeftOn: string | null,
-  biddingClosedOn: string | null,
+  document: { section: UploadSection; biddingClosedOn: string | null },
   today: string,
 ): OwnerAreaState {
   const [shown, ...earlier] = versions.filter((version) => version.publication !== null);
   if (!shown) return { kind: "not_published" };
+  const yearFrom = shownForAYearFrom({ ...document, documentDate: shown.documentDate });
   if (shown.removal) return { kind: "removed", version: shown.version, ...shown.removal };
   if (directorLeftOn !== null) return { kind: "director_left", version: shown.version, leftOn: directorLeftOn };
-  if (biddingClosedOn !== null && !isShown({ kind: "bid_list", closedOn: biddingClosedOn }, today)) {
-    return { kind: "past_year", version: shown.version, lastDayShown: lastDayShown({ kind: "bid_list", closedOn: biddingClosedOn })! };
+  if (yearFrom !== null && !isShown({ kind: "bid_list", closedOn: yearFrom }, today)) {
+    return { kind: "past_year", version: shown.version, lastDayShown: lastDayShown({ kind: "bid_list", closedOn: yearFrom })! };
   }
   return { kind: "shown", version: shown.version, publishedAt: shown.publication!.publishedAt, updated: earlier.length > 0 };
 }

@@ -264,7 +264,7 @@ describe("a Contract flagged j or k (D-094, D-096)", { timeout: 30_000 }, () => 
     const sections = await ownerAssociationDocuments(database, associationId, clock.now());
     const j = sections.find((section) => section.info.section === "director_officer_contracts")!;
     expect(j.contracts?.map((c) => [c.party, c.document !== null])).toEqual([["Keane Paving LLC", true]]);
-    expect(j.noneAsOf).toBeNull();
+    expect(j.none).toBeNull();
     const e = sections.find((section) => section.info.section === "contracts_and_bids")!;
     expect(e.contractCount).toBe(1);
   });
