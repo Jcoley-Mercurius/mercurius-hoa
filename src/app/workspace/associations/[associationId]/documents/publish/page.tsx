@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { certificateKindLabel, sectionInfo } from "@/lib/association-documents";
 import { listAssociationDocuments, type WorkspaceDocument } from "@/server/association-documents/queries";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { getAssociationRecord } from "@/server/associations/queries";
 import { peopleServices } from "@/server/people/runtime";
 import { requireManagerOf } from "../../../../session";
@@ -14,7 +15,7 @@ export const metadata: Metadata = { title: "Publish several documents" };
 
 /**
  * Batch Publish (D-142): every document waiting to be published, by title and
- * section, each ticked until the Manager unticks it. One (5)(g) confirmation and
+ * section, each ticked until the Manager unticks it. One redaction confirmation and
  * one authorising director cover the ticked ones, and each is recorded and
  * audited on its own (§ 720.303(4)(b)4). Unsorted files are never listed: they
  * aren't documents until sorted (D-141).
@@ -23,7 +24,7 @@ export default async function PublishSeveralPage({ params }: Props) {
   const { associationId } = await params;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
-  const [{ waitingToPublish, sections, directors, unsorted }, record] = await Promise.all([
+  const [{ chapter, waitingToPublish, sections, directors, unsorted }, record] = await Promise.all([
     listAssociationDocuments(database, associationId, clock.now()),
     getAssociationRecord(database, associationId),
   ]);
@@ -33,7 +34,7 @@ export default async function PublishSeveralPage({ params }: Props) {
     (document): BatchDocument => ({
       id: document.id,
       title: document.title,
-      where: describeWhere(document, titles, directorNames),
+      where: describeWhere(document, titles, directorNames, chapter),
       versionNote:
         document.ownerArea.kind === "shown"
           ? `Version ${document.version}: owners see version ${document.ownerArea.version} until it is published, then only this one, marked “Updated”.`
@@ -56,7 +57,7 @@ export default async function PublishSeveralPage({ params }: Props) {
         Publish several documents
       </h1>
       <p className="mt-4 max-w-prose">
-        One (5)(g) confirmation covers every document you leave ticked. Check each one&apos;s posted copy first. The
+        One {chapter === "718" ? "(c)5" : "(5)(g)"} confirmation covers every document you leave ticked. Check each one&apos;s posted copy first. The
         confirmation, you as publisher and the authorising director are recorded with each document, never shown to
         owners.
       </p>
@@ -76,7 +77,7 @@ export default async function PublishSeveralPage({ params }: Props) {
         ) : documents.length === 0 ? (
           <p>Nothing is waiting to be published.</p>
         ) : (
-          <PublishBatchForm associationId={associationId} documents={documents} />
+          <PublishBatchForm associationId={associationId} chapter={chapter} documents={documents} />
         )}
       </div>
     </main>
@@ -84,8 +85,13 @@ export default async function PublishSeveralPage({ params }: Props) {
 }
 
 /** A document's section and what places it there, as one line. */
-function describeWhere(document: WorkspaceDocument, titles: Map<string, string>, directors: Map<string, string>): string {
-  const { heading, citation } = sectionInfo(document.section);
+function describeWhere(
+  document: WorkspaceDocument,
+  titles: Map<string, string>,
+  directors: Map<string, string>,
+  chapter: GoverningChapter,
+): string {
+  const { heading, citation } = sectionInfo(document.section, chapter);
   const section = citation ? `${heading} (${citation})` : heading;
   if (document.amendsDocumentId) {
     const base = titles.get(document.amendsDocumentId);

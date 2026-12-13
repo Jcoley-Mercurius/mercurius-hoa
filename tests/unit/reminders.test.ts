@@ -60,6 +60,7 @@ function snapshot(parts: Partial<ReminderSnapshot> = {}): ReminderSnapshot {
 /** Association documents with nothing to remind about, before launch unless a test says otherwise. */
 function documents(parts: Partial<SnapshotDocuments> = {}): SnapshotDocuments {
   return {
+    chapter: "720",
     launch: null,
     calendar: { fiscalYearStartMonth: 1, financialReportBylawsDate: null },
     sections: [],
@@ -68,6 +69,7 @@ function documents(parts: Partial<SnapshotDocuments> = {}): SnapshotDocuments {
     policies: [],
     directors: [],
     noneConfirmed: [],
+    awaitingPosting: [],
     flaggedContracts: [],
     unsortedCount: 0,
     openDuties: [],

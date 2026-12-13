@@ -19,10 +19,13 @@ import {
   isDirectorCertifications,
   sectionInfo,
   takesAmendments,
-  UPLOAD_SECTIONS,
+  noneAnswerLabel,
+  noneAnswersFor,
+  uploadSectionsFor,
   type CertificateKind,
   type UploadSection,
 } from "@/lib/association-documents";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
 import type { FormState } from "../act";
 import { RedactionChecklist } from "../redaction-checklist";
@@ -50,10 +53,11 @@ import {
 } from "./actions";
 
 /**
- * Uploading an Association document, Publishing it after the (5)(g)
+ * Uploading an Association document, Publishing it after the redaction
  * confirmation, keeping it current with Replace, Add amendment and Remove from
  * Owner Area, and confirming "None as of" for an empty section (D-085, D-087,
- * D-088, D-094, D-100). Budgets and financial reports are uploaded for a fiscal
+ * D-088, D-094, D-100), or a condominium's "None exists" or "Not applicable"
+ * with a reason (D-266). The sections and checklist follow the chapter. Budgets and financial reports are uploaded for a fiscal
  * year (D-098); director certificates are added from a director's entry
  * (D-093); copy-or-notice duties are ticked done (D-097). The retention rules
  * record the Board's adoption, whether uploaded or made from the app's draft
@@ -213,11 +217,13 @@ function VersionFields({
 
 export function UploadDocumentForm({
   associationId,
+  chapter,
   section,
   fiscalYears,
   currentFiscalYear,
 }: {
   associationId: string;
+  chapter: GoverningChapter;
   section?: UploadSection;
   /** The fiscal years a budget or financial report can be for, newest first, labelled with their months. */
   fiscalYears: readonly { value: string; label: string }[];
@@ -240,7 +246,7 @@ export function UploadDocumentForm({
           onChange={(event) => setChosen(event.target.value)}
           options={[
             { value: "", label: "Choose a section" },
-            ...UPLOAD_SECTIONS.filter((info) => !isDirectorCertifications(info.section)).map((info) => ({
+            ...uploadSectionsFor(chapter).filter((info) => !isDirectorCertifications(info.section)).map((info) => ({
               value: info.section,
               label: info.citation ? `${info.heading} (${info.citation})` : info.heading,
             })),
@@ -419,13 +425,21 @@ function AuthorisingDirectorField({ state }: { state: FormState }) {
   );
 }
 
-export function PublishDocumentForm({ associationId, documentId }: { associationId: string; documentId: string }) {
+export function PublishDocumentForm({
+  associationId,
+  documentId,
+  chapter,
+}: {
+  associationId: string;
+  documentId: string;
+  chapter: GoverningChapter;
+}) {
   const [state, action] = useRoundedAction(publishDocumentAction.bind(null, associationId, documentId));
   return (
     <form action={action} aria-label="Publish to the Owner Area" noValidate>
       <FormProblem message={state.problem} />
       <div key={state.round}>
-        <RedactionChecklist state={state} />
+        <RedactionChecklist state={state} chapter={chapter} />
         <AuthorisingDirectorField state={state} />
       </div>
       <SubmitButton>Publish to the Owner Area</SubmitButton>
@@ -436,22 +450,55 @@ export function PublishDocumentForm({ associationId, documentId }: { association
 
 export function ConfirmNoneForm({
   associationId,
+  chapter,
   section,
   heading,
 }: {
   associationId: string;
+  chapter: GoverningChapter;
   section: UploadSection;
   heading: string;
 }) {
-  const [state, action] = useActionState(confirmNoneAction.bind(null, associationId, section), EMPTY);
+  const [state, action] = useRoundedAction(confirmNoneAction.bind(null, associationId, section));
+  if (chapter !== "718") {
+    return (
+      <form action={action} aria-label={`Confirm none for ${heading}`} noValidate className="mt-3">
+        <FormProblem message={state.problem} />
+        <p className="mb-3 max-w-prose text-muted-foreground">
+          If the Association has nothing to post here, confirm it: owners see “None as of” today&apos;s date instead of
+          “Not yet posted”.
+        </p>
+        <SubmitButton className="px-4 py-2 text-base">Confirm none as of today</SubmitButton>
+        <SavedStatus message={state.saved} />
+      </form>
+    );
+  }
+  // A condominium answers "None exists" or "Not applicable", with a reason (D-266).
   return (
-    <form action={action} aria-label={`Confirm none for ${heading}`} noValidate className="mt-3">
+    <form action={action} aria-label={`Nothing to post in ${heading}`} noValidate className="mt-3">
       <FormProblem message={state.problem} />
       <p className="mb-3 max-w-prose text-muted-foreground">
-        If the Association has nothing to post here, confirm it: owners see “None as of” today&apos;s date instead of
-        “Not yet posted”.
+        If the Association has nothing to post here, say why: owners see your answer and reason, with today&apos;s date,
+        instead of “Not yet posted”. Confirm it again every 12 months.
       </p>
-      <SubmitButton className="px-4 py-2 text-base">Confirm none as of today</SubmitButton>
+      <div key={state.round}>
+        <RadioGroupField
+          legend="Answer"
+          name="answer"
+          defaultValue={typed(state, "answer", null)}
+          options={noneAnswersFor(chapter).map((answer) => ({ value: answer, label: noneAnswerLabel(answer) }))}
+          required
+        />
+        <TextAreaField
+          label="Reason"
+          hint="Shown to owners, such as “No construction is ongoing or planned” or “The buildings are under three stories”."
+          name="reason"
+          defaultValue={typed(state, "reason", null)}
+          rows={2}
+          required
+        />
+      </div>
+      <SubmitButton className="px-4 py-2 text-base">Confirm as of today</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
   );
@@ -735,6 +782,7 @@ export interface BaseChoice {
  */
 export function SortUnsortedForm({
   associationId,
+  chapter,
   unsortedFileId,
   isPdf,
   bases,
@@ -743,6 +791,7 @@ export function SortUnsortedForm({
   currentFiscalYear,
 }: {
   associationId: string;
+  chapter: GoverningChapter;
   unsortedFileId: string;
   isPdf: boolean;
   bases: readonly BaseChoice[];
@@ -772,7 +821,7 @@ export function SortUnsortedForm({
           onChange={(event) => setChosen(event.target.value)}
           options={[
             { value: "", label: "Choose a section" },
-            ...UPLOAD_SECTIONS.map((info) => ({
+            ...uploadSectionsFor(chapter).map((info) => ({
               value: info.section,
               label: info.citation ? `${info.heading} (${info.citation})` : info.heading,
             })),
@@ -787,7 +836,7 @@ export function SortUnsortedForm({
               defaultValue={typed(state, "kind", "base")}
               onChange={(value) => setKind(value)}
               options={[
-                { value: "base", label: `The ${sectionInfo(section).heading.toLowerCase()} itself` },
+                { value: "base", label: `The ${sectionInfo(section, chapter).heading.toLowerCase()} itself` },
                 { value: "amendment", label: "An amendment to it" },
               ]}
               required
@@ -795,7 +844,7 @@ export function SortUnsortedForm({
             {kind === "amendment" &&
               (sectionBases.length === 0 ? (
                 <p className="mb-5 max-w-prose font-semibold text-problem">
-                  There is no base document in {sectionInfo(section).heading} yet. Sort or upload it first, then file the
+                  There is no base document in {sectionInfo(section, chapter).heading} yet. Sort or upload it first, then file the
                   amendment under it.
                 </p>
               ) : (
@@ -897,7 +946,15 @@ export interface BatchDocument {
  * ticked until the Manager unticks it, with one (5)(g) confirmation and the
  * authorising director for all of them.
  */
-export function PublishBatchForm({ associationId, documents }: { associationId: string; documents: readonly BatchDocument[] }) {
+export function PublishBatchForm({
+  associationId,
+  chapter,
+  documents,
+}: {
+  associationId: string;
+  chapter: GoverningChapter;
+  documents: readonly BatchDocument[];
+}) {
   const [state, action] = useRoundedAction(publishBatchAction.bind(null, associationId));
   const typedDocuments = state.values?.documentId;
   const ticked = typedDocuments === undefined ? null : new Set(typedDocuments.split("\n"));
@@ -937,7 +994,7 @@ export function PublishBatchForm({ associationId, documents }: { associationId: 
             ))}
           </ul>
         </fieldset>
-        <RedactionChecklist state={state} batch />
+        <RedactionChecklist state={state} chapter={chapter} batch />
         <AuthorisingDirectorField state={state} />
       </div>
       <SubmitButton>Publish the ticked documents</SubmitButton>

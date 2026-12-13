@@ -20,6 +20,8 @@ export interface PublicSite {
   /** The homepage photo, served at /photo/<fileId>, with what a screen reader says in its place. */
   photo: { fileId: string; altText: string } | null;
   demo: boolean;
+  /** Its governing chapter (D-258), which chooses its document catalog (D-266). */
+  chapter: GoverningChapter;
   /** The words its copy uses for Parcel, Parcel Owner and Members' Meeting (D-257). */
   words: Words;
   firm: {
@@ -52,6 +54,7 @@ export async function loadPublicSite(database: Database, subdomain: string): Pro
           ? { fileId: row.homepagePhotoFileId, altText: row.homepagePhotoAltText }
           : null,
       demo: row.demo,
+      chapter: row.governingChapter as GoverningChapter,
       words: wordsFor(row.governingChapter as GoverningChapter),
       firm: { name: row.firmName, address: row.firmAddress, phone: row.firmPhone, email: row.firmEmail },
     };

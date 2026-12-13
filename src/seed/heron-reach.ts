@@ -732,7 +732,7 @@ export async function seedHeronReach({
   const adoptRetentionRules = async () => {
     const { draftId } = await run(saveRetentionRulesDraft, DANA_WHITFIELD, {
       associationId,
-      body: retentionRulesDraft({ associationName: HERON_REACH.legalName, longerRetentionYears: null, words: wordsFor("720") }),
+      body: retentionRulesDraft({ associationName: HERON_REACH.legalName, longerRetentionYears: null }),
     });
     const { documentId } = await run(adoptRetentionRulesDraft, DANA_WHITFIELD, {
       associationId,

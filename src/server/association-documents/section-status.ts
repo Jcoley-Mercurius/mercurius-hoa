@@ -1,4 +1,4 @@
-import { SECTIONS, type UploadSection } from "@/lib/association-documents";
+import { noneAnswerLabel, sectionInfo, sectionsFor, type NoneAnswer, type UploadSection } from "@/lib/association-documents";
 import { addCalendarDays, addCalendarYears } from "@/lib/calendar-date";
 import { formatCalendarDate } from "@/lib/format";
 import {
@@ -7,6 +7,7 @@ import {
   fiscalYearStartsOn,
   type MonthDay,
 } from "@/server/associations/fiscal-year";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 
 /**
  * The section status module (pure, no I/O): where each statutory section of
@@ -19,7 +20,9 @@ import {
  *   budget: a proposed one doesn't count. For j and k, a Contract flagged for
  *   the section whose document is Published counts too (D-096).
  * - None as of <date>: nothing is posted, and the Manager confirmed there is
- *   nothing to post (rules, j and k only) since anything was last posted there.
+ *   nothing to post since anything was last posted there: "None as of" for the
+ *   rules, j and k under Chapter 720 (D-094); "None exists" or "Not
+ *   applicable", with a reason, for a condominium's k, l, o, p and q (D-266).
  * - Missing: nothing is posted and nothing is confirmed; or, for j and k, a
  *   flagged Contract on the executory-contracts list has no Published document,
  *   naming it.
@@ -35,24 +38,36 @@ import {
  *     certificate is more than 4 years old (§ 720.3033(1)(a)).
  *   - j and k: a flagged Contract's document isn't Published while something
  *     else is (D-096); or "None as of" was confirmed more than 12 months ago
- *     and hasn't been confirmed again (D-094).
+ *     and hasn't been confirmed again (D-094). A condominium's answers are
+ *     confirmed again every 12 months in the same way.
  *
- * Contracts and bids (e) is generated, so it is never missing; Other documents
- * are voluntary. Neither is on the checklist.
+ * Each chapter's checklist is its own catalog's required sections. Contracts
+ * and bids is generated, so it is never missing; Other documents are voluntary.
+ * Neither is on the checklist, nor are a condominium's recordings, other bid
+ * summaries and affidavits, which exist only when there is something to post.
  */
 
 export type SectionStatus =
   | { kind: "posted" }
-  | { kind: "none_as_of"; date: string }
+  | { kind: "none_as_of"; date: string; answer: NoneAnswer; reason: string | null }
   | { kind: "missing"; reason?: string }
   | { kind: "out_of_date"; reason: string };
 
-/** A section on the checklist: every statutory upload section. */
+/** A section on the checklist: a statutory upload section. */
 export type ChecklistSection = Exclude<UploadSection, "other_documents">;
 
-export const CHECKLIST_SECTIONS = SECTIONS.filter((info) => info.required).map(
-  (info) => info.section as ChecklistSection,
-);
+/** The chapter's checklist: its catalog's required sections, in order. */
+export function checklistSectionsFor(chapter: GoverningChapter): ChecklistSection[] {
+  return sectionsFor(chapter)
+    .filter((info) => info.required)
+    .map((info) => info.section as ChecklistSection);
+}
+
+/** Chapter 720's checklist. */
+export const CHECKLIST_SECTIONS = checklistSectionsFor("720");
+
+/** Every section either chapter puts on its checklist. */
+export const ALL_CHECKLIST_SECTIONS = [...new Set([...checklistSectionsFor("720"), ...checklistSectionsFor("718")])];
 
 /** A posted insurance policy, for the expiry rule. */
 export interface PostedPolicy {
@@ -100,6 +115,8 @@ export interface SectionFacts {
    * last Published in the section. YYYY-MM-DD, or null.
    */
   noneAsOf: string | null;
+  /** A condominium's answer for that confirmation, with its reason (D-266). Absent for Chapter 720's "None as of". */
+  noneAnswer?: { answer: NoneAnswer; reason: string | null };
   /** Insurance only: each policy in the Owner Area, with its expiry date. */
   policies?: readonly PostedPolicy[];
   /** Budgets and financial reports only: the fiscal years of those in the Owner Area, and the calendar. */
@@ -110,8 +127,12 @@ export interface SectionFacts {
   flaggedContracts?: readonly FlaggedContract[];
 }
 
-/** The sections whose "None as of" is confirmed again every 12 months (D-094): j and k. */
-export function reconfirmsNone(section: ChecklistSection): boolean {
+/**
+ * The sections whose "None as of" is confirmed again every 12 months: j and k
+ * under Chapter 720 (D-094), and all five of a condominium's (D-266).
+ */
+export function reconfirmsNone(section: ChecklistSection, chapter: GoverningChapter): boolean {
+  if (chapter === "718") return sectionInfo(section, chapter).noneAllowed;
   return section === "director_officer_contracts" || section === "conflict_documents";
 }
 
@@ -150,8 +171,13 @@ export function renewalDueOn(certifiedOn: string): string {
   return addCalendarYears(certifiedOn, 4);
 }
 
-/** Where a section stands today (YYYY-MM-DD, on the Association's calendar). */
-export function sectionStatus(section: ChecklistSection, facts: SectionFacts, today: string): SectionStatus {
+/** Where a section stands today (YYYY-MM-DD, on the Association's calendar), under the chapter's catalog. */
+export function sectionStatus(
+  section: ChecklistSection,
+  facts: SectionFacts,
+  today: string,
+  chapter: GoverningChapter,
+): SectionStatus {
   const flagged = facts.flaggedContracts ?? [];
   const unpublished = flagged.filter((contract) => !contract.published);
   if (facts.postedCount + flagged.length - unpublished.length > 0) {
@@ -159,15 +185,15 @@ export function sectionStatus(section: ChecklistSection, facts: SectionFacts, to
     return reasons.length > 0 ? { kind: "out_of_date", reason: reasons.join("; ") } : { kind: "posted" };
   }
   if (unpublished.length > 0) return { kind: "missing", reason: unpublished.map(unpublishedReason).join("; ") };
-  const noneAllowed = SECTIONS.find((info) => info.section === section)?.noneAllowed ?? false;
-  if (noneAllowed && facts.noneAsOf !== null) {
-    if (reconfirmsNone(section) && noneStandsUntil(facts.noneAsOf) < today) {
+  if (sectionInfo(section, chapter).noneAllowed && facts.noneAsOf !== null) {
+    const { answer, reason } = facts.noneAnswer ?? { answer: "none_as_of" as const, reason: null };
+    if (reconfirmsNone(section, chapter) && noneStandsUntil(facts.noneAsOf) < today) {
       return {
         kind: "out_of_date",
-        reason: `“None as of ${formatCalendarDate(facts.noneAsOf)}” is more than 12 months old: confirm it again`,
+        reason: `“${noneAnswerLabel(answer)}${answer === "none_as_of" ? "" : ", as of"} ${formatCalendarDate(facts.noneAsOf)}” is more than 12 months old: confirm it again`,
       };
     }
-    return { kind: "none_as_of", date: facts.noneAsOf };
+    return { kind: "none_as_of", date: facts.noneAsOf, answer, reason };
   }
   return { kind: "missing" };
 }

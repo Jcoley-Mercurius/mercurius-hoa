@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 
-import { REDACTION_CHECKLIST } from "@/lib/association-documents";
 import { RENEWAL_WITHOUT_CANCELLATION_WARNING } from "@/lib/contracts";
 import { publishConditions, type DocumentUpload } from "@/server/association-documents/commands";
 import { CommandRefused, defineCommand, type AuditDetail, type CommandContext } from "@/server/commands/command";
@@ -224,7 +223,7 @@ export const publishContractDocument = defineCommand<
       .where("signedFileId", "=", current.signedFileId)
       .executeTakeFirst();
     if (already) throw new CommandRefused(this.name, `${current.party}'s contract document is already published to the Owner Area.`);
-    const { authorisingDirector } = await publishConditions(this.name, tx, associationId, input);
+    const { authorisingDirector, redactionConfirmed } = await publishConditions(this.name, tx, associationId, input);
 
     const posted = input.redactedCopy?.uploadId
       ? await keepSignedFile(this.name, context, input.redactedCopy, "The redacted copy")
@@ -244,7 +243,7 @@ export const publishContractDocument = defineCommand<
         publisherId: actor.id,
         publisherName: actor.name,
         authorisingDirector,
-        redactionConfirmed: [...REDACTION_CHECKLIST],
+        redactionConfirmed,
       })
       .execute();
     return {
@@ -259,7 +258,7 @@ export const publishContractDocument = defineCommand<
         postedHasTextLayer: posted.accessibility.hasTextLayer,
         postedIsTagged: posted.accessibility.tagged,
         authorisingDirector,
-        redactionConfirmed: [...REDACTION_CHECKLIST],
+        redactionConfirmed,
       },
     };
   },

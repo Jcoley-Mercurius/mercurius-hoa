@@ -11,7 +11,7 @@ import { peopleServices } from "@/server/people/runtime";
 import { describeDisposal } from "@/server/retention/disposal-dates";
 import { listReminders } from "@/server/reminders/queries";
 import { remindersOn } from "@/server/reminders/reminders";
-import { requireManagerOf } from "../../../../session";
+import { chapterOf, requireManagerOf } from "../../../../session";
 import { RecordReminders } from "../../reminders";
 import { CorrectContractForm, PublishContractForm, RenewContractForm } from "../forms";
 
@@ -39,9 +39,10 @@ export default async function ContractPage({ params }: Props) {
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
   const now = clock.now();
-  const [detail, reminders] = await Promise.all([
+  const [detail, reminders, chapter] = await Promise.all([
     getContract(database, associationId, contractId, now),
     listReminders(database, associationId, now),
+    chapterOf(associationId),
   ]);
   if (!detail) notFound();
   const { contract, history, publications, rebids, fromBidRequest, referralFee, disposal, today, timeZone } = detail;
@@ -74,7 +75,7 @@ export default async function ContractPage({ params }: Props) {
       {referralFee && <p className="mt-2">{CONTRACT_REFERRAL_FEE_LINE}</p>}
       {contract.flaggedSections.map((section) => (
         <p key={section} className="mt-2 w-fit rounded-md bg-notice px-2 py-1 text-notice-foreground">
-          Flagged: also listed under {sectionInfo(section).heading} ({sectionInfo(section).citation}).
+          Flagged: also listed under {sectionInfo(section, chapter).heading} ({sectionInfo(section, chapter).citation}).
         </p>
       ))}
 
@@ -130,7 +131,7 @@ export default async function ContractPage({ params }: Props) {
             <h3 id="publish-contract" className="mb-4 mt-6 text-xl font-semibold">
               Publish the document
             </h3>
-            <PublishContractForm associationId={associationId} contractId={contract.contractId} />
+            <PublishContractForm associationId={associationId} contractId={contract.contractId} chapter={chapter} />
           </>
         )}
         {publications.filter((publication) => publication.publicationId !== contract.publication?.publicationId).length > 0 && (
@@ -207,11 +208,12 @@ export default async function ContractPage({ params }: Props) {
           Correct the details
         </h2>
         <p className="mb-6 max-w-prose text-muted-foreground">
-          Including the j and k flags. Each correction is kept in the history; the signed file stays.
+          Including the {chapter === "718" ? "k and l" : "j and k"} flags. Each correction is kept in the history; the signed file stays.
         </p>
         <CorrectContractForm
           associationId={associationId}
           contractId={contract.contractId}
+          chapter={chapter}
           saved={{
             party: contract.party,
             subject: contract.subject,

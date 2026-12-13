@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   bidDisposal,
   describeDisposal,
+  documentDisposal,
   documentStopsBeingCurrentOn,
   recordDisposal,
   retentionYears,
   type DocumentVersionCurrency,
+  type DocumentVersionRetention,
 } from "@/server/retention/disposal-dates";
 
 /**
@@ -111,6 +113,69 @@ describe("the Workspace's words", () => {
     [recordDisposal("2026-12-07", 10), "December 7, 2036, 10 years after it stops being current on December 7, 2026"],
     [recordDisposal(null, null), "7 years after it stops being current"],
   ] as const)("%o", (disposal, words) => {
+    expect(describeDisposal(disposal, "2026-11-16")).toBe(words);
+  });
+});
+
+describe("a condominium's records (§ 718.111(12); D-266, D-089)", () => {
+  const condo = (facts: Partial<DocumentVersionRetention>): DocumentVersionRetention => ({
+    chapter: "718",
+    section: "declaration",
+    documentDate: "2026-03-10",
+    publishedOn: null,
+    longerRetentionYears: null,
+    addedOn: "2026-04-01",
+    replacedOn: null,
+    expiresOn: null,
+    fiscalYear: null,
+    directorLeftOn: null,
+    ...facts,
+  });
+
+  it("keeps approved minutes permanently", () => {
+    expect(documentDisposal(condo({ section: "minutes" }))).toEqual({ kind: "permanent" });
+    expect(describeDisposal({ kind: "permanent" }, "2026-11-16")).toBe("Never: kept permanently");
+  });
+
+  it.each(["reserve_study", "inspection_reports"] as const)("keeps the %s 15 years from its date, or longer", (section) => {
+    expect(documentDisposal(condo({ section }))).toEqual({
+      kind: "on",
+      date: "2041-03-10",
+      from: "2026-03-10",
+      years: 15,
+      counts: "from_document_date",
+    });
+    expect(documentDisposal(condo({ section, longerRetentionYears: 20 }))).toMatchObject({ date: "2046-03-10", years: 20 });
+  });
+
+  it("keeps a recording 1 year from its posting", () => {
+    expect(documentDisposal(condo({ section: "recordings" }))).toEqual({ kind: "after_posting", years: 1 });
+    expect(documentDisposal(condo({ section: "recordings", publishedOn: "2026-04-02" }))).toEqual({
+      kind: "on",
+      date: "2027-04-02",
+      from: "2026-04-02",
+      years: 1,
+      counts: "from_posting",
+    });
+  });
+
+  it("keeps a bid summary 1 year from its date", () => {
+    expect(documentDisposal(condo({ section: "other_bid_summaries" }))).toMatchObject({ date: "2027-03-10", years: 1 });
+  });
+
+  it("keeps everything else 7 years from when it stops being current, as Chapter 720 does", () => {
+    expect(documentDisposal(condo({ replacedOn: "2026-10-05" }))).toEqual(recordDisposal("2026-10-05", null));
+    expect(documentDisposal(condo({ section: "minutes", chapter: "720" }))).toEqual(recordDisposal(null, null));
+  });
+
+  it.each([
+    [{ kind: "after_posting", years: 1 } as const, "1 year after it is posted"],
+    [documentDisposal(condo({ section: "reserve_study" })), "March 10, 2041, 15 years after its date, March 10, 2026"],
+    [
+      documentDisposal(condo({ section: "recordings", publishedOn: "2026-04-02" })),
+      "April 2, 2027, 1 year after it was posted on April 2, 2026",
+    ],
+  ])("says %o", (disposal, words) => {
     expect(describeDisposal(disposal, "2026-11-16")).toBe(words);
   });
 });

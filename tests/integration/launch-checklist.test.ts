@@ -97,7 +97,7 @@ describe("the launch checklist", () => {
 
     const lines = new Map((await checklist()).sections.map((line) => [line.section, line.status]));
     expect(lines.get("articles")).toEqual({ kind: "posted" });
-    expect(lines.get("conflict_documents")).toEqual({ kind: "none_as_of", date: "2026-12-02" });
+    expect(lines.get("conflict_documents")).toEqual({ kind: "none_as_of", date: "2026-12-02", answer: "none_as_of", reason: null });
     expect(lines.get("bylaws")).toEqual({ kind: "missing" });
 
     // The documents page's own checklist is about the Owner Area now: nothing is posted yet.

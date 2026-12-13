@@ -17,6 +17,7 @@ import { localDate } from "@/server/clock/calendar";
 import { peopleServices } from "@/server/people/runtime";
 import { listReminders } from "@/server/reminders/queries";
 import { remindersOn } from "@/server/reminders/reminders";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { describeDisposal } from "@/server/retention/disposal-dates";
 import { requireManagerOf } from "../../../../session";
 import { RecordReminders } from "../../reminders";
@@ -64,7 +65,8 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
   const { document, base, amendments, director, duty } = detail;
   const timeZone = record?.timeZone ?? "America/New_York";
   const today = localDate(now, timeZone);
-  const section = sectionInfo(document.section);
+  const chapter = record?.governingChapter ?? "720";
+  const section = sectionInfo(document.section, chapter);
   const documentLink = (id: string) => `/associations/${associationId}/documents/${id}`;
   const fileLink = (file: WorkspaceDocumentFile) => `/associations/${associationId}/files/${file.id}`;
   const { ownerArea } = document;
@@ -207,7 +209,7 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
         <h2 id="owner-area-heading" className="mb-4 text-2xl font-semibold">
           Owner Area
         </h2>
-        <OwnerAreaSummary document={document} timeZone={timeZone} />
+        <OwnerAreaSummary document={document} timeZone={timeZone} chapter={chapter} />
         {ownerArea.kind === "director_left" || director?.departure ? (
           <p className="mt-4 max-w-prose">
             {director?.directorName} is no longer serving, so this certificate isn&apos;t posted. It stays here.
@@ -219,7 +221,7 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
                 ? `Version ${document.version} isn't published. Owners still see version ${ownerArea.version} until you publish it; then they see only version ${document.version}, marked “Updated” with today's date.`
                 : `Not published. Owners will see it under ${section.heading}, with its title, its date, “Posted” with today's date and a download of the posted copy.`}
             </p>
-            <PublishDocumentForm associationId={associationId} documentId={document.id} />
+            <PublishDocumentForm associationId={associationId} documentId={document.id} chapter={chapter} />
           </div>
         ) : latestUnpublished ? (
           <div className="mt-6">
@@ -227,7 +229,7 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
               Version {document.version} isn&apos;t published. Publishing it puts the document back in the Owner Area,
               marked &ldquo;Updated&rdquo;.
             </p>
-            <PublishDocumentForm associationId={associationId} documentId={document.id} />
+            <PublishDocumentForm associationId={associationId} documentId={document.id} chapter={chapter} />
           </div>
         ) : ownerArea.kind === "removed" ? (
           <p className="mt-4 max-w-prose">To post it again, replace it with a new version below and publish that.</p>
@@ -400,7 +402,15 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
   );
 }
 
-function OwnerAreaSummary({ document, timeZone }: { document: WorkspaceDocument; timeZone: string }) {
+function OwnerAreaSummary({
+  document,
+  timeZone,
+  chapter,
+}: {
+  document: WorkspaceDocument;
+  timeZone: string;
+  chapter: GoverningChapter;
+}) {
   const { ownerArea } = document;
   if (ownerArea.kind === "not_published") return null;
   const version = document.versions.find((candidate) => candidate.version === ownerArea.version)!;
@@ -409,7 +419,7 @@ function OwnerAreaSummary({ document, timeZone }: { document: WorkspaceDocument;
     <>
       Version {version.version} was published {formatInstant(publication.publishedAt, timeZone)} by{" "}
       {publication.publisherName}, authorised by {publication.authorisingDirector}, after confirming the posted copy
-      against each item of the (5)(g) checklist.
+      against each item of the {chapter === "718" ? "(c)5" : "(5)(g)"} checklist.
     </>
   );
   if (ownerArea.kind === "director_left") {
@@ -425,8 +435,11 @@ function OwnerAreaSummary({ document, timeZone }: { document: WorkspaceDocument;
       <>
         <p className="font-semibold">Left the Owner Area after {formatCalendarDate(ownerArea.lastDayShown)}.</p>
         <p className="mt-2 max-w-prose">
-          {published} A list of bids is posted for 12 months after bidding closed (§ 720.303(4)(b)1.e), so owners no
-          longer see it. It stays here.
+          {published}{" "}
+          {document.section === "other_bid_summaries"
+            ? "A summary of a bid is posted for 12 months after the bid was received (§ 718.111(12)(g)2.g)"
+            : `A list of bids is posted for 12 months after bidding closed (${sectionInfo("contracts_and_bids", chapter).citation})`}
+          , so owners no longer see it. It stays here.
         </p>
       </>
     );

@@ -5,16 +5,23 @@ import {
   hasExpiry,
   hasFiscalYear,
   isDirectorCertifications,
+  isNoneAnswer,
   isUploadSection,
+  noneAnswersFor,
+  noneAnswerLabel,
   previousWebsiteBidListTitle,
-  REDACTION_CHECKLIST,
+  redactionChecklistFor,
+  redactionChecklistLaw,
   sectionInfo,
+  shownForAYearFrom,
   takesAmendments,
   type CertificateKind,
+  type NoneAnswer,
   type UploadSection,
 } from "@/lib/association-documents";
 import { formatCalendarDate } from "@/lib/format";
 import { fiscalYearOfDate } from "@/server/associations/fiscal-year";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { siteStatus } from "@/server/associations/site-status";
 import { localDate } from "@/server/clock/calendar";
 import { CommandRefused, defineCommand, type AuditDetail, type CommandContext } from "@/server/commands/command";
@@ -41,14 +48,17 @@ import { certificateDueOn } from "./section-status";
  *   type and stays in the Workspace. The app never redacts.
  * - The posted copy is checked for a text layer and tags. A failure is kept as a
  *   warning on the document; it never blocks a Publish and owners never see it.
- * - Every Owner Area Publish needs the (5)(g) confirmation: each item on the
- *   checklist is absent from the posted copy or redacted (§ 720.303(4)(b)4). It
+ * - Every Owner Area Publish needs the redaction confirmation: each item on the
+ *   chapter's checklist is absent from the posted copy or redacted ((5)(g),
+ *   § 720.303(4)(b)4; or (c)5 for a condominium, § 718.111(12)(g)3., D-268). It
  *   is recorded with the publisher, the time and the typed authorising director
  *   (D-010), none of which owners see. Nothing is Published while the site isn't
  *   live (D-075).
+ * - A document goes only into a section of its Association's catalog (D-266).
  * - The records D-092 and D-144 name are refused by name, with no override.
  * - For the rules, j and k, the Manager may confirm "None as of <today>" while
- *   nothing is posted there.
+ *   nothing is posted there. A condominium's Manager answers "None exists" or
+ *   "Not applicable", with a reason, for k, l, o, p and q (D-266).
  * - An insurance policy records the date it expires; nothing else does (D-094).
  * - Keeping the set current (D-087): Add amendment files an amendment as its own
  *   document under a base document in a–c. Replace adds a new version, which is
@@ -157,7 +167,8 @@ async function place(command: string, context: CommandContext, placement: Placem
   switch (placement.kind) {
     case "document": {
       const { section } = placement;
-      if (!isUploadSection(section)) throw new CommandRefused(command, "Choose the section the document belongs in.");
+      const { chapter } = await associationCalendar(tx, context.associationId, context.now);
+      if (!isUploadSection(section, chapter)) throw new CommandRefused(command, "Choose the section the document belongs in.");
       if (isDirectorCertifications(section)) {
         throw new CommandRefused(command, "Add a director certificate from the director's entry under Director certifications.");
       }
@@ -451,30 +462,41 @@ function unsortedRefusal(fileName: string | null): string {
 }
 
 /**
- * What a Publish needs whatever it covers, an Association document or a
- * Contract's document: a live site, every (5)(g) item confirmed and the
- * authorising director.
+ * What a Publish needs whatever it covers, an Association document, a
+ * Contract's document or a meeting document: a live site, every item of the
+ * chapter's redaction checklist confirmed (D-088, D-268) and the authorising
+ * director. Returns the checklist as confirmed, to record with the Publish.
  */
 export async function publishConditions(
   command: string,
   tx: Tx,
   associationId: string,
   input: { authorisingDirector: string; redactionConfirmed: readonly string[] },
-): Promise<{ authorisingDirector: string }> {
+): Promise<{ authorisingDirector: string; redactionConfirmed: string[] }> {
   const status = await siteStatus(tx, associationId);
   if (status === "not_launched") {
     throw new CommandRefused(command, "The Public Site hasn't launched yet, so nothing can be published.");
   }
   if (status === "offline") throw new CommandRefused(command, "The Public Site is offline, so nothing can be published.");
 
+  const { governingChapter } = await tx
+    .selectFrom("association")
+    .select("governingChapter")
+    .where("id", "=", associationId)
+    .executeTakeFirstOrThrow();
+  const chapter = governingChapter as GoverningChapter;
+  const checklist = redactionChecklistFor(chapter);
   const confirmed = new Set(input.redactionConfirmed);
-  if (!REDACTION_CHECKLIST.every((item) => confirmed.has(item))) {
+  if (!checklist.every((item) => confirmed.has(item))) {
     throw new CommandRefused(
       command,
-      "Confirm every item on the (5)(g) checklist: the posted copy contains none of them, or they are redacted.",
+      `Confirm every item on the ${redactionChecklistLaw(chapter).name.replace(/^The /, "")}: the posted copy contains none of them, or they are redacted.`,
     );
   }
-  return { authorisingDirector: requiredText(command, "The authorising director", input.authorisingDirector) };
+  return {
+    authorisingDirector: requiredText(command, "The authorising director", input.authorisingDirector),
+    redactionConfirmed: [...checklist],
+  };
 }
 
 /** A document's latest version, refused unless it can be Published now. An unsorted file never can be (D-141). */
@@ -497,6 +519,7 @@ async function publishableVersion(command: string, tx: Tx, documentId: string, t
           "associationDocumentVersion.title",
           "associationDocument.section",
           "associationDocument.biddingClosedOn",
+          "associationDocumentVersion.documentDate",
           "associationDocumentPublication.publishedAt",
           "associationDocumentRemoval.removedAt",
           "directorEntry.directorName",
@@ -528,15 +551,22 @@ async function publishableVersion(command: string, tx: Tx, documentId: string, t
       `“${latest.title}” is more than 12 months after bidding closed, so it is no longer posted (§ 720.303(4)(b)1.e).`,
     );
   }
+  const yearFrom = latest.biddingClosedOn ? null : shownForAYearFrom(latest);
+  if (yearFrom && !isShown({ kind: "bid_list", closedOn: yearFrom }, today)) {
+    throw new CommandRefused(
+      command,
+      `“${latest.title}” is more than 12 months after the bid was received, so it is no longer posted (§ 718.111(12)(g)2.g).`,
+    );
+  }
   return latest;
 }
 
-/** Records a document's latest version as Published, with the (5)(g) confirmation, in a batch or on its own. */
+/** Records a document's latest version as Published, with the redaction confirmation, in a batch or on its own. */
 async function insertPublication(
   { tx, now, actor, associationId }: CommandContext,
   documentId: string,
   latest: { id: string; version: number; section: UploadSection; title: string },
-  authorisingDirector: string,
+  { authorisingDirector, redactionConfirmed }: { authorisingDirector: string; redactionConfirmed: string[] },
   batch: { batchId: string; batchSize: number } | null,
 ): Promise<AuditDetail> {
   await tx
@@ -549,7 +579,7 @@ async function insertPublication(
       publisherId: actor.id,
       publisherName: actor.name,
       authorisingDirector,
-      redactionConfirmed: [...REDACTION_CHECKLIST],
+      redactionConfirmed,
       batchId: batch?.batchId ?? null,
     })
     .execute();
@@ -560,7 +590,7 @@ async function insertPublication(
     section: latest.section,
     title: latest.title,
     authorisingDirector,
-    redactionConfirmed: [...REDACTION_CHECKLIST],
+    redactionConfirmed,
     batchId: batch?.batchId,
     batchSize: batch?.batchSize,
   };
@@ -590,8 +620,8 @@ export const publishToOwnerArea = defineCommand<
 
     const { today } = await associationCalendar(context.tx, context.associationId, context.now);
     const latest = await publishableVersion(this.name, context.tx, record.documentId, today);
-    const { authorisingDirector } = await publishConditions(this.name, context.tx, context.associationId, input);
-    const audit = await insertPublication(context, record.documentId, latest, authorisingDirector, null);
+    const conditions = await publishConditions(this.name, context.tx, context.associationId, input);
+    const audit = await insertPublication(context, record.documentId, latest, conditions, null);
     return { output: { documentVersionId: latest.id, version: latest.version }, audit };
   },
 });
@@ -625,12 +655,12 @@ export const publishBatchToOwnerArea = defineCommand<
     for (const documentId of documentIds) {
       latest.push({ documentId, version: await publishableVersion(this.name, context.tx, documentId, today) });
     }
-    const { authorisingDirector } = await publishConditions(this.name, context.tx, context.associationId, input);
+    const conditions = await publishConditions(this.name, context.tx, context.associationId, input);
 
     const batch = { batchId: randomUUID(), batchSize: documentIds.length };
     const audit: AuditDetail[] = [];
     for (const { documentId, version } of latest) {
-      audit.push(await insertPublication(context, documentId, version, authorisingDirector, batch));
+      audit.push(await insertPublication(context, documentId, version, conditions, batch));
     }
     return {
       output: {
@@ -838,27 +868,47 @@ export const removeFromOwnerArea = defineCommand<
 });
 
 export const confirmNoneAsOf = defineCommand<
-  { associationId: string; section: UploadSection },
-  { noneAsOf: string }
+  {
+    associationId: string;
+    section: UploadSection;
+    /** A condominium's answer, "None exists" or "Not applicable" (D-266). Chapter 720 always confirms "None as of". */
+    answer?: NoneAnswer;
+    /** A condominium's reason, required with its answer. */
+    reason?: string;
+  },
+  { noneAsOf: string; answer: NoneAnswer; reason: string | null }
 >({
   name: "association_document.confirm_none",
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx, now, actor, associationId }, input) {
-    if (!isUploadSection(input.section) || !sectionInfo(input.section).noneAllowed) {
-      throw new CommandRefused(this.name, "Only the rules and the j and k sections can be confirmed as having nothing to post.");
+    const { today, chapter } = await associationCalendar(tx, associationId, now);
+    if (!isUploadSection(input.section, chapter) || !sectionInfo(input.section, chapter).noneAllowed) {
+      throw new CommandRefused(
+        this.name,
+        chapter === "718"
+          ? "Only director and officer contracts, conflict-of-interest documents, inspection reports, the structural integrity reserve study and building permits can be answered as having nothing to post."
+          : "Only the rules and the j and k sections can be confirmed as having nothing to post.",
+      );
     }
-    const heading = sectionInfo(input.section).heading;
-    const { today } = await associationCalendar(tx, associationId, now);
+    const heading = sectionInfo(input.section, chapter).heading;
+    const answers = noneAnswersFor(chapter);
+    const answer = input.answer ?? (answers.length === 1 ? answers[0]! : undefined);
+    if (!isNoneAnswer(answer) || !answers.includes(answer)) {
+      throw new CommandRefused(this.name, `Choose ${answers.map((one) => `“${noneAnswerLabel(one)}”`).join(" or ")}.`);
+    }
+    let reason: string | null = null;
+    if (answer === "none_as_of") {
+      if (input.reason?.trim()) throw new CommandRefused(this.name, "“None as of” takes no reason.");
+    } else {
+      reason = requiredText(this.name, "The reason", input.reason ?? "");
+      if (reason.length > 500) throw new CommandRefused(this.name, "Keep the reason to 500 characters.");
+    }
+
     const posted = (await postedDocumentCounts(tx, today)).get(input.section) ?? 0;
     if (posted > 0) throw new CommandRefused(this.name, `${heading} has a document posted, so it isn't empty.`);
 
-    const { timeZone } = await tx
-      .selectFrom("association")
-      .select("timeZone")
-      .where("id", "=", associationId)
-      .executeTakeFirstOrThrow();
-    const noneAsOf = localDate(now, timeZone);
+    const noneAsOf = today;
     const [flagged] = await flaggedContractsShown(tx, input.section, noneAsOf);
     if (flagged) {
       throw new CommandRefused(
@@ -868,12 +918,14 @@ export const confirmNoneAsOf = defineCommand<
     }
     const latest = await tx
       .selectFrom("associationDocumentNone")
-      .select("noneAsOf")
+      .select(["noneAsOf", "answer", "reason"])
       .where("section", "=", input.section)
       .orderBy("confirmedAt", "desc")
       .limit(1)
       .executeTakeFirst();
-    if (latest?.noneAsOf === noneAsOf) throw new CommandRefused(this.name, `${heading} is already confirmed as none today.`);
+    if (latest?.noneAsOf === noneAsOf && latest.answer === answer && latest.reason === reason) {
+      throw new CommandRefused(this.name, `${heading} is already confirmed as none today.`);
+    }
 
     await tx
       .insertInto("associationDocumentNone")
@@ -882,12 +934,17 @@ export const confirmNoneAsOf = defineCommand<
         associationId,
         section: input.section,
         noneAsOf,
+        answer,
+        reason,
         confirmedAt: now,
         confirmedById: actor.id,
         confirmedByName: actor.name,
       })
       .execute();
-    return { output: { noneAsOf }, audit: { section: input.section, noneAsOf } };
+    return {
+      output: { noneAsOf, answer, reason },
+      audit: { section: input.section, noneAsOf, answer: answer === "none_as_of" ? undefined : answer, reason: reason ?? undefined },
+    };
   },
 });
 
@@ -1140,6 +1197,14 @@ async function openDuty(command: string, tx: Tx, associationId: string, document
   return { document, dueOn, today };
 }
 
+/** Only a Chapter 720 Association has a retention rules section; Chapter 718 asks a condominium to post none. */
+async function refuseUnlessRetentionRules(command: string, tx: Tx, associationId: string, now: Date): Promise<void> {
+  const { chapter } = await associationCalendar(tx, associationId, now);
+  if (!isUploadSection("retention_rules", chapter)) {
+    throw new CommandRefused(command, "A condominium has no records retention rules section (§ 718.111(12)(g)2.).");
+  }
+}
+
 /** The most a saved draft of the retention rules may hold, in characters, as the database allows. */
 const MAX_DRAFT_LENGTH = 50_000;
 
@@ -1148,6 +1213,7 @@ export const saveRetentionRulesDraft = defineCommand<{ associationId: string; bo
   actors: ["manager"],
   associationId: (input) => input.associationId,
   async execute({ tx, now, actor, associationId }, input) {
+    await refuseUnlessRetentionRules(this.name, tx, associationId, now);
     const body = input.body.replace(/\r\n/g, "\n").trim();
     if (rulesParagraphs(body).length === 0) throw new CommandRefused(this.name, "Write the retention rules before saving the draft.");
     if (body.length > MAX_DRAFT_LENGTH) {
@@ -1182,6 +1248,7 @@ export const adoptRetentionRulesDraft = defineCommand<
   associationId: (input) => input.associationId,
   async execute(context, input) {
     const { tx, now, associationId, keepMade } = context;
+    await refuseUnlessRetentionRules(this.name, tx, associationId, now);
     const draft = await latestRetentionRulesDraft(tx);
     if (!draft) throw new CommandRefused(this.name, "Save the draft before recording the Board's adoption of it.");
     if (draft.id !== input.draftId) {

@@ -3,7 +3,7 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 
-import type { CertificateKind, UploadSection } from "@/lib/association-documents";
+import { describeNone, isNoneAnswer, type CertificateKind, type UploadSection } from "@/lib/association-documents";
 import { formatCalendarDate } from "@/lib/format";
 import {
   addAmendment,
@@ -184,16 +184,32 @@ export async function publishDocumentAction(
   return { problem: null, saved: "Published to the Owner Area." };
 }
 
-/** Confirms that a section has nothing to post, as of today. */
-export async function confirmNoneAction(associationId: string, section: UploadSection): Promise<FormState> {
+/**
+ * Confirms that a section has nothing to post, as of today: "None as of" for
+ * Chapter 720, or a condominium's "None exists" or "Not applicable" with a
+ * reason (D-266).
+ */
+export async function confirmNoneAction(
+  associationId: string,
+  section: UploadSection,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
   const actor = await managerActor(associationId);
-  let noneAsOf = "";
+  const answer = text(form, "answer");
+  let saved = "";
   const refused = await attempt(async () => {
-    ({ noneAsOf } = await peopleServices().run(confirmNoneAsOf, actor, { associationId, section }));
-  });
+    const result = await peopleServices().run(confirmNoneAsOf, actor, {
+      associationId,
+      section,
+      answer: isNoneAnswer(answer) ? answer : undefined,
+      reason: form.has("reason") ? text(form, "reason") : undefined,
+    });
+    saved = describeNone({ answer: result.answer, asOf: result.noneAsOf, reason: null });
+  }, typedValues(form));
   if (refused) return refused;
   refresh();
-  return { problem: null, saved: `Confirmed: none as of ${formatCalendarDate(noneAsOf)}.` };
+  return { problem: null, saved: `Confirmed: ${saved.charAt(0).toLowerCase()}${saved.slice(1)}.` };
 }
 
 /** Adds a director's entry to Director certifications, then opens it (D-093). */

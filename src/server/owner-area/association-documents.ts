@@ -1,9 +1,10 @@
-import { hasFiscalYear, SECTIONS, type CertificateKind, type Section, type SectionInfo } from "@/lib/association-documents";
+import { hasFiscalYear, sectionsFor, type CertificateKind, type Section, type SectionInfo } from "@/lib/association-documents";
 import {
   associationCalendar,
   postedDocuments,
   standingNoneConfirmations,
   type PostedDocument,
+  type StandingNone,
 } from "@/server/association-documents/queries";
 import { isExpired } from "@/server/association-documents/section-status";
 import { fiscalYearMonths } from "@/server/associations/fiscal-year";
@@ -16,11 +17,14 @@ import { arrangeFiscalYears, type FiscalYearEntry } from "./fiscal-years";
 
 /**
  * The Association documents page of the Owner Area (D-085, D-087, D-095, D-100):
- * every section heading, always, in statutory order. A section shows its
- * documents in the Owner Area, each with its title, its own date, "Posted
- * <date>" or, once a later version replaced it, "Updated <date>", and a
- * download; otherwise "None as of <date>" when the Manager confirmed it, or "Not
- * yet posted". Amendments are listed under their base document, in date order.
+ * every section heading of the governing chapter's catalog, always, in
+ * statutory order (D-266). A section shows its documents in the Owner Area,
+ * each with its title, its own date, "Posted <date>" or, once a later version
+ * replaced it, "Updated <date>", and a download; otherwise "None as of <date>",
+ * or a condominium's "None exists" or "Not applicable" with its reason, when the
+ * Manager confirmed it, or "Not yet posted". A document Published under the
+ * other chapter's catalog, before staff corrected the chapter, stays shown
+ * under its own heading, after the catalog's sections (D-260). Amendments are listed under their base document, in date order.
  * An insurance policy past its expiry stays, marked "Expired <date>", until a
  * renewal replaces it. Contracts and bids (e) is generated: here it points to
  * the executory-contracts list and the Bid Lists, and lists any list of bids
@@ -72,8 +76,8 @@ export interface OwnerDocumentSection {
   fiscalYears?: { current: OwnerFiscalYear[]; earlier: OwnerFiscalYear[] };
   /** Director certifications: each serving director with a certificate posted, by name (D-093). */
   directors?: { name: string; certificates: OwnerDocument[] }[];
-  /** YYYY-MM-DD when nothing is posted and the Manager confirmed none; otherwise null. */
-  noneAsOf: string | null;
+  /** The Manager's standing confirmation when nothing is posted; otherwise null. */
+  none: StandingNone | null;
   /** Contracts and bids only: how many Bid Lists the Owner Area shows today. */
   bidListCount?: number;
   /** Contracts and bids only: how many Contracts the executory-contracts list shows today. */
@@ -90,7 +94,7 @@ export async function ownerAssociationDocuments(
   const bidListCount = (await ownerBidLists(database, associationId, now)).length;
   const contracts = await ownerContracts(database, associationId, now);
   return database.inAssociation(associationId, async (tx) => {
-    const { timeZone, today, calendar } = await associationCalendar(tx, associationId, now);
+    const { timeZone, today, calendar, chapter } = await associationCalendar(tx, associationId, now);
     const posted = await postedDocuments(tx, today);
     const none = await standingNoneConfirmations(tx);
     const directorNames = new Map(
@@ -154,9 +158,14 @@ export async function ownerAssociationDocuments(
       return { documents: directors.flatMap((director) => director.certificates), directors };
     };
 
-    return SECTIONS.map((info): OwnerDocumentSection => {
+    const catalog = sectionsFor(chapter);
+    const strays = sectionsFor(chapter === "718" ? "720" : "718").filter(
+      (info) =>
+        !catalog.some((own) => own.section === info.section) && posted.some((document) => document.section === info.section),
+    );
+    return [...catalog, ...strays.map((info) => ({ ...info, noneAllowed: false }))].map((info): OwnerDocumentSection => {
       if (info.section === "contracts_and_bids") {
-        return { info, documents: documentsIn(info.section), noneAsOf: null, bidListCount, contractCount: contracts.length };
+        return { info, documents: documentsIn(info.section), none: null, bidListCount, contractCount: contracts.length };
       }
       const shown = hasFiscalYear(info.section)
         ? byFiscalYear(info.section)
@@ -171,7 +180,7 @@ export async function ownerAssociationDocuments(
         info,
         ...shown,
         contracts: flagged,
-        noneAsOf: empty && info.noneAllowed ? (none.get(info.section) ?? null) : null,
+        none: empty && info.noneAllowed ? (none.get(info.section) ?? null) : null,
       };
     });
   });

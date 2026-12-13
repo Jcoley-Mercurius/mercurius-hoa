@@ -15,7 +15,7 @@ export type AgendaItemKind = "bid_request" | "business" | "closed_session" | "go
 
 export type AssessmentKind = "regular" | "special";
 
-export type AssociationDocumentSection = "articles" | "budgets" | "bylaws" | "conflict_documents" | "contracts_and_bids" | "declaration" | "director_certifications" | "director_officer_contracts" | "financial_reports" | "insurance" | "other_documents" | "retention_rules" | "rules";
+export type AssociationDocumentSection = "affidavits" | "articles" | "budgets" | "building_permits" | "bylaws" | "conflict_documents" | "contracts_and_bids" | "declaration" | "director_certifications" | "director_officer_contracts" | "financial_reports" | "inspection_reports" | "insurance" | "minutes" | "other_bid_summaries" | "other_documents" | "recordings" | "reserve_study" | "retention_rules" | "rules";
 
 export type BidChannel = "email" | "other" | "paper";
 
@@ -230,12 +230,14 @@ export interface AssociationDocument {
 }
 
 export interface AssociationDocumentNone {
+  answer: Generated<string>;
   associationId: string;
   confirmedAt: Timestamp;
   confirmedById: string;
   confirmedByName: string;
   id: string;
   noneAsOf: string;
+  reason: string | null;
   section: AssociationDocumentSection;
 }
 

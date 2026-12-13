@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 
 import { wordsFor, type Words } from "@/lib/words";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { getGoverningChapter } from "@/server/associations/queries";
 import { currentReplacement } from "@/server/demo/reset";
 import { managedAssociations, type ManagedAssociation } from "@/server/people/invitations";
@@ -56,8 +57,11 @@ export async function requireManagerOf(
  * Meeting, from the governing chapter of the Association it covers (D-257).
  * Read once per request.
  */
-export const wordsOf = cache(async (associationId: string): Promise<Words> => {
+/** The Association's governing chapter (D-258), read once per request. */
+export const chapterOf = cache(async (associationId: string): Promise<GoverningChapter> => {
   const chapter = await getGoverningChapter(peopleServices().database, associationId);
   if (!chapter) notFound();
-  return wordsFor(chapter);
+  return chapter;
 });
+
+export const wordsOf = cache(async (associationId: string): Promise<Words> => wordsFor(await chapterOf(associationId)));

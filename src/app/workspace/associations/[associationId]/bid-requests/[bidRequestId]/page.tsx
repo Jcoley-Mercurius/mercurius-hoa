@@ -22,9 +22,10 @@ import {
 import { peopleServices } from "@/server/people/runtime";
 import { getReferralSide, type ReferralSide } from "@/server/referrals/referral-requests";
 import { NOT_RESPONDED } from "@/server/referrals/response";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { bidDisposal, describeDisposal } from "@/server/retention/disposal-dates";
 import { openRecord } from "@/server/reminders/commands";
-import { requireManagerOf } from "../../../../session";
+import { chapterOf, requireManagerOf } from "../../../../session";
 import { RecordReminders } from "../../reminders";
 import { AttachScopeDocumentForm } from "../bid-forms";
 import { CancelBidRequestForm, CloseBiddingForm, PublishBidListForm, ReopenBiddingForm } from "../closing-forms";
@@ -53,6 +54,7 @@ export default async function BidRequestPage({ params }: Props) {
   const { database, clock } = services;
   const request = await getBidRequest(database, associationId, bidRequestId, clock.now());
   if (!request) notFound();
+  const chapter = await chapterOf(associationId);
   const referrals = await getReferralSide(database, associationId, bidRequestId, clock.now());
   if (!referrals) notFound();
   // Opening it clears a new Referral or "No Marketplace Vendor fits" to review (B3, D-135).
@@ -100,7 +102,7 @@ export default async function BidRequestPage({ params }: Props) {
       <MercuriusReferrals associationId={associationId} request={request} referrals={referrals} />
       {(!open || request.bidLists.length > 0) && <BidList associationId={associationId} request={request} />}
       {request.state !== "cancelled" || request.selections.length > 0 ? (
-        <Selection associationId={associationId} request={request} />
+        <Selection associationId={associationId} request={request} chapter={chapter} />
       ) : null}
 
       <section aria-labelledby="details-heading" className="mt-12 border-t border-border pt-8">
@@ -430,7 +432,15 @@ function HistoryEntry({ event, timeZone }: { event: BiddingEventView; timeZone: 
  * attach the signed Contract and the form to undo it; and every Selection
  * recorded, undone ones included.
  */
-function Selection({ associationId, request }: { associationId: string; request: BidRequestDetail }) {
+function Selection({
+  associationId,
+  request,
+  chapter,
+}: {
+  associationId: string;
+  request: BidRequestDetail;
+  chapter: GoverningChapter;
+}) {
   const standing = request.selections.findLast((selection) => selection.undone === null);
   const selectable = request.candidates.flatMap((candidate) =>
     candidate.bid
@@ -502,6 +512,7 @@ function Selection({ associationId, request }: { associationId: string; request:
           <AttachContractForm
             associationId={associationId}
             bidRequestId={request.id}
+            chapter={chapter}
             party={standing.vendor}
             subject={request.title}
             firstYearValueCents={standing.firstYearValueCents}

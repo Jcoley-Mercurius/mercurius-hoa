@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { formatCalendarDate, formatInstant } from "@/lib/format";
+import { describeNone } from "@/lib/association-documents";
+import { formatInstant } from "@/lib/format";
 import type { SectionStatus } from "@/server/association-documents/section-status";
 import { getLaunchChecklist, type LaunchChecklist } from "@/server/associations/launch-checklist";
 import { getAssociationRecord, getDeparture } from "@/server/associations/queries";
@@ -116,7 +117,7 @@ function LaunchChecklistSection({
 
         <h3 className="mb-2 text-xl font-semibold">Association documents</h3>
         <p className="mb-4 max-w-prose text-muted-foreground">
-          Each section § 720.303(4)(b)1 requires on the website. Nothing can be published before launch, so a document
+          Each section {checklist.chapter === "718" ? "§ 718.111(12)(g)2" : "§ 720.303(4)(b)1"} requires on the website. Nothing can be published before launch, so a document
           uploaded and waiting to be published counts as ready: publish it straight after launch.
         </p>
         <table className="mb-6 w-full max-w-3xl border-collapse text-left">
@@ -201,7 +202,7 @@ function describeStatus(status: SectionStatus): string {
     case "posted":
       return "Ready";
     case "none_as_of":
-      return `None as of ${formatCalendarDate(status.date)}`;
+      return describeNone({ answer: status.answer, asOf: status.date, reason: status.reason });
     case "missing":
       return status.reason ? `Missing: ${status.reason}` : "Missing";
     case "out_of_date":

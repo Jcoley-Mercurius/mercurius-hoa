@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { certificateKindLabel, isDirectorCertifications } from "@/lib/association-documents";
+import { certificateKindLabel, describeNone, isDirectorCertifications } from "@/lib/association-documents";
 import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
 import { MAX_UNSORTED_FILES } from "@/server/association-documents/commands";
 import {
@@ -47,7 +47,7 @@ export const metadata: Metadata = { title: "Association documents" };
  * director (D-093). The retention rules section leads to the app's draft (D-090).
  * Upload several puts files in the Unsorted tray, each sorted from its own page
  * (D-141), and the documents waiting to be published can be published together
- * with one (5)(g) confirmation (D-142). The documents and copy-or-notice
+ * with one redaction confirmation (D-142). The documents and copy-or-notice
  * Reminders head the page, each naming its section, document or director (D-134).
  * Section e is made from Contracts and Bid Lists; the one document uploaded there
  * is a list of bids brought across from the previous website (D-145).
@@ -57,7 +57,7 @@ export default async function AssociationDocumentsPage({ params }: Props) {
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
   const now = clock.now();
-  const [{ sections, checklist, directors, duties, unsorted, waitingToPublish }, record, reminders] = await Promise.all([
+  const [{ chapter, sections, checklist, directors, duties, unsorted, waitingToPublish }, record, reminders] = await Promise.all([
     listAssociationDocuments(database, associationId, now),
     getAssociationRecord(database, associationId),
     listReminders(database, associationId, now),
@@ -147,7 +147,7 @@ export default async function AssociationDocumentsPage({ params }: Props) {
             <Link href={`/associations/${associationId}/documents/publish`} prefetch={false}>
               publish several at once
             </Link>{" "}
-            with one (5)(g) confirmation.
+            with one {chapter === "718" ? "(c)5" : "(5)(g)"} confirmation.
           </p>
         </section>
       )}
@@ -171,7 +171,12 @@ export default async function AssociationDocumentsPage({ params }: Props) {
         <h2 id="upload-heading" className="mb-4 text-2xl font-semibold">
           Upload a document
         </h2>
-        <UploadDocumentForm associationId={associationId} fiscalYears={fiscalYears} currentFiscalYear={currentFiscalYear} />
+        <UploadDocumentForm
+          associationId={associationId}
+          chapter={chapter}
+          fiscalYears={fiscalYears}
+          currentFiscalYear={currentFiscalYear}
+        />
       </section>
 
       <section aria-labelledby="upload-several-heading" className="mt-12 border-t border-border pt-8">
@@ -278,7 +283,7 @@ export default async function AssociationDocumentsPage({ params }: Props) {
                   </h4>
                   <p className="mt-1 mb-4 max-w-prose">
                     A list of bids received within the past year, from the Association&apos;s previous website, goes here
-                    so it doesn&apos;t lapse at cut-over (§ 720.303(4)(b)1.e). It isn&apos;t a Bid List: no Bid Request,
+                    so it doesn&apos;t lapse at cut-over ({info.citation}). It isn&apos;t a Bid List: no Bid Request,
                     Candidate or Bid is made from it. It leaves the Owner Area 12 months after bidding closed.
                   </p>
                   <PreviousWebsiteBidListForm associationId={associationId} today={today} />
@@ -294,7 +299,7 @@ export default async function AssociationDocumentsPage({ params }: Props) {
                 </p>
               )}
               {info.noneAllowed && status?.kind !== "posted" && flaggedContracts.length === 0 && (
-                <ConfirmNoneForm associationId={associationId} section={info.section} heading={info.heading} />
+                <ConfirmNoneForm associationId={associationId} chapter={chapter} section={info.section} heading={info.heading} />
               )}
             </section>
           );
@@ -501,7 +506,7 @@ function describeStatus(status: SectionStatus): string {
     case "posted":
       return "Posted";
     case "none_as_of":
-      return `None as of ${formatCalendarDate(status.date)}`;
+      return describeNone({ answer: status.answer, asOf: status.date, reason: status.reason });
     case "missing":
       return status.reason ? `Missing: ${status.reason}` : "Missing";
     case "out_of_date":

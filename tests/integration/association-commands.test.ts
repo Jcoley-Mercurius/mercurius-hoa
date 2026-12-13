@@ -262,6 +262,7 @@ describe("launch and the Public Site", () => {
       description: "A test community.",
       photo: null,
       demo: false,
+      chapter: "720",
       words: wordsFor("720"),
       firm: { name: "Test Management", address: null, phone: "(239) 555-0100", email: null },
     });

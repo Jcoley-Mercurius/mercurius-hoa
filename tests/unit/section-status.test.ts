@@ -4,6 +4,7 @@ import {
   budgetRequiredYear,
   certificateDueOn,
   CHECKLIST_SECTIONS,
+  checklistSectionsFor,
   financialReportRequiredYear,
   isExpired,
   renewalDueOn,
@@ -47,26 +48,28 @@ describe("sectionStatus", () => {
   const noneNotAllowed = CHECKLIST_SECTIONS.filter((section) => !noneAllowed.includes(section));
 
   it.each(CHECKLIST_SECTIONS)("%s is Posted when a document is in the Owner Area", (section) => {
-    expect(sectionStatus(section, { postedCount: 1, noneAsOf: null }, TODAY)).toEqual({ kind: "posted" });
+    expect(sectionStatus(section, { postedCount: 1, noneAsOf: null }, TODAY, "720")).toEqual({ kind: "posted" });
   });
 
   it.each(CHECKLIST_SECTIONS)("%s is Missing with nothing posted and nothing confirmed", (section) => {
-    expect(sectionStatus(section, { postedCount: 0, noneAsOf: null }, TODAY)).toEqual({ kind: "missing" });
+    expect(sectionStatus(section, { postedCount: 0, noneAsOf: null }, TODAY, "720")).toEqual({ kind: "missing" });
   });
 
   it.each(noneAllowed)("%s is None as of the confirmed date with nothing posted", (section) => {
-    expect(sectionStatus(section, { postedCount: 0, noneAsOf: "2026-08-26" }, TODAY)).toEqual({
+    expect(sectionStatus(section, { postedCount: 0, noneAsOf: "2026-08-26" }, TODAY, "720")).toEqual({
       kind: "none_as_of",
       date: "2026-08-26",
+      answer: "none_as_of",
+      reason: null,
     });
   });
 
   it.each(noneNotAllowed)("%s can't be None: a confirmation leaves it Missing", (section) => {
-    expect(sectionStatus(section, { postedCount: 0, noneAsOf: "2026-08-26" }, TODAY)).toEqual({ kind: "missing" });
+    expect(sectionStatus(section, { postedCount: 0, noneAsOf: "2026-08-26" }, TODAY, "720")).toEqual({ kind: "missing" });
   });
 
   it("is Posted, not None, once something is posted", () => {
-    expect(sectionStatus("conflict_documents", { postedCount: 2, noneAsOf: "2026-08-26" }, TODAY)).toEqual({ kind: "posted" });
+    expect(sectionStatus("conflict_documents", { postedCount: 2, noneAsOf: "2026-08-26" }, TODAY, "720")).toEqual({ kind: "posted" });
   });
 });
 
@@ -74,7 +77,7 @@ describe("insurance expiry (D-094)", () => {
   const liability = { title: "Commercial general liability policy", expiresOn: "2026-12-24" };
   const directors = { title: "Directors and officers liability policy", expiresOn: "2027-06-22" };
   const insurance = (today: string, policies = [liability, directors]) =>
-    sectionStatus("insurance", { postedCount: policies.length, noneAsOf: null, policies }, today);
+    sectionStatus("insurance", { postedCount: policies.length, noneAsOf: null, policies }, today, "720");
 
   it("covers through its expiry date and is past it the day after", () => {
     expect(isExpired("2026-12-24", "2026-12-23")).toBe(false);
@@ -102,7 +105,7 @@ describe("insurance expiry (D-094)", () => {
   });
 
   it("is Missing, not Out of date, with nothing posted", () => {
-    expect(sectionStatus("insurance", { postedCount: 0, noneAsOf: null, policies: [] }, "2027-07-01")).toEqual({
+    expect(sectionStatus("insurance", { postedCount: 0, noneAsOf: null, policies: [] }, "2027-07-01", "720")).toEqual({
       kind: "missing",
     });
   });
@@ -123,7 +126,7 @@ describe("the budget's fiscal year (D-094)", () => {
   });
 
   const budgets = (posted: number[], today: string, calendar = CALENDAR_YEAR) =>
-    sectionStatus("budgets", { postedCount: posted.length, noneAsOf: null, fiscalYears: { posted, calendar } }, today);
+    sectionStatus("budgets", { postedCount: posted.length, noneAsOf: null, fiscalYears: { posted, calendar } }, today, "720");
 
   it("is Posted while the current fiscal year's budget is posted", () => {
     expect(budgets([2025, 2026], "2026-12-31")).toEqual({ kind: "posted" });
@@ -167,7 +170,7 @@ describe("the financial report's fiscal year (D-094; § 720.303(7))", () => {
   });
 
   const reports = (posted: number[], today: string, calendar = CALENDAR_YEAR) =>
-    sectionStatus("financial_reports", { postedCount: posted.length, noneAsOf: null, fiscalYears: { posted, calendar } }, today);
+    sectionStatus("financial_reports", { postedCount: posted.length, noneAsOf: null, fiscalYears: { posted, calendar } }, today, "720");
 
   it("is Posted until the next report's 90-day date has passed", () => {
     expect(reports([2024], "2026-03-31")).toEqual({ kind: "posted" });
@@ -210,7 +213,7 @@ describe("director certificates (D-093, D-094; § 720.3033(1)(a))", () => {
   });
 
   const certifications = (directors: ServingDirector[], today: string, postedCount = 1) =>
-    sectionStatus("director_certifications", { postedCount, noneAsOf: null, directors }, today);
+    sectionStatus("director_certifications", { postedCount, noneAsOf: null, directors }, today, "720");
   const certified = { name: "Marjorie Keane", tookOfficeOn: "2023-03-09", certifiedOn: "2023-05-10" };
   const pending = { name: "Tasha Brooks", tookOfficeOn: "2026-10-07", certifiedOn: null };
 
@@ -261,13 +264,13 @@ describe("flagged Contracts and the j/k re-confirmation (D-094, D-096)", () => {
 
   it("is posted by a flagged Contract whose document is Published", () => {
     expect(
-      sectionStatus("director_officer_contracts", { postedCount: 0, noneAsOf: null, flaggedContracts: [flagged(true)] }, TODAY),
+      sectionStatus("director_officer_contracts", { postedCount: 0, noneAsOf: null, flaggedContracts: [flagged(true)] }, TODAY, "720"),
     ).toEqual({ kind: "posted" });
   });
 
   it("is missing, naming it, when a flagged Contract's document isn't Published, even with a standing None as of", () => {
     expect(
-      sectionStatus("conflict_documents", { postedCount: 0, noneAsOf: "2026-06-01", flaggedContracts: [flagged(false)] }, TODAY),
+      sectionStatus("conflict_documents", { postedCount: 0, noneAsOf: "2026-06-01", flaggedContracts: [flagged(false)] }, TODAY, "720"),
     ).toEqual({
       kind: "missing",
       reason: "Keane Paving LLC's contract (Driveway apron repairs) is flagged here, and its document isn't published",
@@ -276,7 +279,7 @@ describe("flagged Contracts and the j/k re-confirmation (D-094, D-096)", () => {
 
   it("is out of date when something is posted but a flagged Contract's document isn't", () => {
     expect(
-      sectionStatus("director_officer_contracts", { postedCount: 1, noneAsOf: null, flaggedContracts: [flagged(false)] }, TODAY),
+      sectionStatus("director_officer_contracts", { postedCount: 1, noneAsOf: null, flaggedContracts: [flagged(false)] }, TODAY, "720"),
     ).toEqual({
       kind: "out_of_date",
       reason: "Keane Paving LLC's contract (Driveway apron repairs) is flagged here, and its document isn't published",
@@ -284,17 +287,70 @@ describe("flagged Contracts and the j/k re-confirmation (D-094, D-096)", () => {
   });
 
   it.each([
-    ["2025-12-04", { kind: "none_as_of", date: "2025-12-04" }],
+    ["2025-12-04", { kind: "none_as_of", date: "2025-12-04", answer: "none_as_of", reason: null }],
     [
       "2025-12-03",
       { kind: "out_of_date", reason: "“None as of December 3, 2025” is more than 12 months old: confirm it again" },
     ],
   ])("j's None as of %s stands for 12 months, through the same date a year later", (noneAsOf, status) => {
-    expect(sectionStatus("director_officer_contracts", { postedCount: 0, noneAsOf }, TODAY)).toEqual(status);
-    expect(sectionStatus("conflict_documents", { postedCount: 0, noneAsOf }, TODAY)).toEqual(status);
+    expect(sectionStatus("director_officer_contracts", { postedCount: 0, noneAsOf }, TODAY, "720")).toEqual(status);
+    expect(sectionStatus("conflict_documents", { postedCount: 0, noneAsOf }, TODAY, "720")).toEqual(status);
   });
 
   it("doesn't ask the rules' None as of to be confirmed again", () => {
-    expect(sectionStatus("rules", { postedCount: 0, noneAsOf: "2020-01-01" }, TODAY)).toEqual({ kind: "none_as_of", date: "2020-01-01" });
+    expect(sectionStatus("rules", { postedCount: 0, noneAsOf: "2020-01-01" }, TODAY, "720")).toEqual({
+      kind: "none_as_of",
+      date: "2020-01-01",
+      answer: "none_as_of",
+      reason: null,
+    });
+  });
+});
+
+describe("a condominium's sections (D-266)", () => {
+  it("checks a–e and h–l, o, p and q: not the recordings, bids, affidavits or Other documents", () => {
+    expect(checklistSectionsFor("718")).toEqual([
+      "declaration",
+      "bylaws",
+      "articles",
+      "rules",
+      "minutes",
+      "budgets",
+      "financial_reports",
+      "director_certifications",
+      "director_officer_contracts",
+      "conflict_documents",
+      "inspection_reports",
+      "reserve_study",
+      "building_permits",
+    ]);
+  });
+
+  it.each(["director_officer_contracts", "conflict_documents", "inspection_reports", "reserve_study", "building_permits"] as const)(
+    "%s stands as None exists or Not applicable, with its reason",
+    (section) => {
+      const noneAnswer = { answer: "not_applicable" as const, reason: "No elevator." };
+      expect(sectionStatus(section, { postedCount: 0, noneAsOf: "2026-08-26", noneAnswer }, TODAY, "718")).toEqual({
+        kind: "none_as_of",
+        date: "2026-08-26",
+        answer: "not_applicable",
+        reason: "No elevator.",
+      });
+    },
+  );
+
+  it.each(["rules", "minutes", "declaration"] as const)("%s can't be None: a confirmation leaves it Missing", (section) => {
+    const noneAnswer = { answer: "none_exists" as const, reason: "None." };
+    expect(sectionStatus(section, { postedCount: 0, noneAsOf: "2026-08-26", noneAnswer }, TODAY, "718")).toEqual({
+      kind: "missing",
+    });
+  });
+
+  it("asks for each answer to be confirmed again after 12 months", () => {
+    const noneAnswer = { answer: "none_exists" as const, reason: "Never done." };
+    expect(sectionStatus("reserve_study", { postedCount: 0, noneAsOf: "2025-12-03", noneAnswer }, TODAY, "718")).toEqual({
+      kind: "out_of_date",
+      reason: "“None exists, as of December 3, 2025” is more than 12 months old: confirm it again",
+    });
   });
 });

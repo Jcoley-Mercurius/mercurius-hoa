@@ -1,6 +1,8 @@
+import type { Section } from "@/lib/association-documents";
 import { addCalendarDays, addCalendarYears, laterDate } from "@/lib/calendar-date";
 import { formatCalendarDate } from "@/lib/format";
 import { fiscalYearStartsOn } from "@/server/associations/fiscal-year";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 
 /**
  * The disposal dates module (pure, no I/O): each record's earliest lawful
@@ -25,21 +27,49 @@ import { fiscalYearStartsOn } from "@/server/associations/fiscal-year";
  * - A director certificate ends when its director leaves the Board.
  * - Anything else (the governing documents, rules, retention rules and other
  *   documents) is current until it is replaced.
+ *
+ * A condominium's documents follow § 718.111(12)(a)–(b) instead (D-266):
+ *
+ * - Approved minutes are kept permanently.
+ * - A structural integrity reserve study is kept 15 years from its completion
+ *   ((a)11.d), and an inspection report 15 years from its receipt ((a)15): from
+ *   the document's own date, or the governing documents' longer period.
+ * - A meeting recording is kept 1 year after it is posted ((a)6).
+ * - A summary of another bid is kept as a Bid is: 1 year from its receipt, the
+ *   document's own date ((b); D-262).
+ * - Everything else is kept 7 years, or the governing documents' longer
+ *   period, from when it stops being current, as above ((b); L-25).
  */
 
 /** § 720.303(4)(a): official records are kept at least 7 years. */
 export const MINIMUM_RETENTION_YEARS = 7;
 
-/** § 720.303(4)(a)9: Bids are kept 1 year. */
+/** § 720.303(4)(a)9, § 718.111(12)(b): Bids are kept 1 year. */
 export const BID_RETENTION_YEARS = 1;
+
+/** § 718.111(12)(a)11.d, (a)15: a condominium's structural integrity reserve study and inspection reports are kept 15 years. */
+export const STUDY_RETENTION_YEARS = 15;
+
+/** § 718.111(12)(a)6: a condominium's meeting recording is kept 1 year after it is posted. */
+export const RECORDING_RETENTION_YEARS = 1;
 
 export type DisposalDate =
   /** The earliest day it may be disposed of: `years` after `from`. */
-  | { kind: "on"; date: string; from: string; years: number; counts: "from_close_of_bidding" | "from_end_of_currency" }
+  | {
+      kind: "on";
+      date: string;
+      from: string;
+      years: number;
+      counts: "from_close_of_bidding" | "from_end_of_currency" | "from_document_date" | "from_posting";
+    }
   /** A Bid whose bidding hasn't closed: its year hasn't started. */
   | { kind: "after_bidding_closes"; years: number }
   /** A record still current: its years haven't started. */
-  | { kind: "after_currency_ends"; years: number };
+  | { kind: "after_currency_ends"; years: number }
+  /** A condominium's recording not yet posted: its year hasn't started. */
+  | { kind: "after_posting"; years: number }
+  /** A condominium's approved minutes: never. */
+  | { kind: "permanent" };
 
 /** How long a record other than a Bid is kept: 7 years, or the governing documents' longer period. */
 export function retentionYears(longerRetentionYears: number | null): number {
@@ -69,6 +99,43 @@ export function recordDisposal(stoppedBeingCurrentOn: string | null, longerReten
     years,
     counts: "from_end_of_currency",
   };
+}
+
+/** One version of an Association document, for its earliest disposal date. Dates are YYYY-MM-DD. */
+export interface DocumentVersionRetention extends DocumentVersionCurrency {
+  chapter: GoverningChapter;
+  section: Section;
+  /** The document's own date: completed, received or issued. */
+  documentDate: string;
+  /** The day this version was Published, or null. */
+  publishedOn: string | null;
+  /** "Governing documents require longer retention: __ years", from the Association record. */
+  longerRetentionYears: number | null;
+}
+
+/** A version's earliest disposal date under its Association's chapter. */
+export function documentDisposal(facts: DocumentVersionRetention): DisposalDate {
+  const { chapter, section, documentDate, publishedOn, longerRetentionYears } = facts;
+  if (chapter === "718") {
+    switch (section) {
+      case "minutes":
+        return { kind: "permanent" };
+      case "reserve_study":
+      case "inspection_reports":
+        return onDate(documentDate, Math.max(STUDY_RETENTION_YEARS, longerRetentionYears ?? 0), "from_document_date");
+      case "recordings":
+        return publishedOn === null
+          ? { kind: "after_posting", years: RECORDING_RETENTION_YEARS }
+          : onDate(publishedOn, RECORDING_RETENTION_YEARS, "from_posting");
+      case "other_bid_summaries":
+        return onDate(documentDate, BID_RETENTION_YEARS, "from_document_date");
+    }
+  }
+  return recordDisposal(documentStopsBeingCurrentOn(facts), longerRetentionYears);
+}
+
+function onDate(from: string, years: number, counts: "from_document_date" | "from_posting"): DisposalDate {
+  return { kind: "on", date: addCalendarYears(from, years), from, years, counts };
 }
 
 /** What decides when one version of an Association document stops being current. Dates are YYYY-MM-DD. */
@@ -108,9 +175,19 @@ export function describeDisposal(disposal: DisposalDate, today: string): string 
       return `${years(disposal.years)} after bidding closes`;
     case "after_currency_ends":
       return `${years(disposal.years)} after it stops being current`;
+    case "after_posting":
+      return `${years(disposal.years)} after it is posted`;
+    case "permanent":
+      return "Never: kept permanently";
     case "on":
       if (disposal.counts === "from_close_of_bidding") {
         return `${formatCalendarDate(disposal.date)}, ${years(disposal.years)} after bidding closed on ${formatCalendarDate(disposal.from)}`;
+      }
+      if (disposal.counts === "from_document_date") {
+        return `${formatCalendarDate(disposal.date)}, ${years(disposal.years)} after its date, ${formatCalendarDate(disposal.from)}`;
+      }
+      if (disposal.counts === "from_posting") {
+        return `${formatCalendarDate(disposal.date)}, ${years(disposal.years)} after it was posted on ${formatCalendarDate(disposal.from)}`;
       }
       return `${formatCalendarDate(disposal.date)}, ${years(disposal.years)} after it ${disposal.from <= today ? "stopped" : "stops"} being current on ${formatCalendarDate(disposal.from)}`;
   }

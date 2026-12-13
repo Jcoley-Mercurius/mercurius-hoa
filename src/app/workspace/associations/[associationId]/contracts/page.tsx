@@ -9,7 +9,8 @@ import { listContracts, type ContractStanding, type WorkspaceContract } from "@/
 import { peopleServices } from "@/server/people/runtime";
 import { listReminders } from "@/server/reminders/queries";
 import { remindersOn } from "@/server/reminders/reminders";
-import { requireManagerOf, wordsOf } from "../../../session";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
+import { chapterOf, requireManagerOf, wordsOf } from "../../../session";
 import { RecordReminders } from "../reminders";
 import { TickLaunchContractsForm } from "../site-forms";
 import { EnterContractForm } from "./forms";
@@ -36,11 +37,12 @@ export default async function ContractsPage({ params }: Props) {
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
   const now = clock.now();
-  const [{ contracts }, record, reminders, words] = await Promise.all([
+  const [{ contracts }, record, reminders, words, chapter] = await Promise.all([
     listContracts(database, associationId, now),
     getAssociationRecord(database, associationId),
     listReminders(database, associationId, now),
     wordsOf(associationId),
+    chapterOf(associationId),
   ]);
   const onList = remindersOn(reminders, { kind: "contracts", id: associationId });
 
@@ -70,7 +72,7 @@ export default async function ContractsPage({ params }: Props) {
             {inGroup.length === 0 ? (
               <p>{empty}</p>
             ) : (
-              <ContractTable associationId={associationId} contracts={inGroup} caption={heading} />
+              <ContractTable associationId={associationId} chapter={chapter} contracts={inGroup} caption={heading} />
             )}
           </section>
         );
@@ -83,7 +85,7 @@ export default async function ContractsPage({ params }: Props) {
         <p className="mb-6 max-w-prose text-muted-foreground">
           One at a time, including the management agreement. Use Save and add another to enter the next straight away.
         </p>
-        <EnterContractForm associationId={associationId} />
+        <EnterContractForm associationId={associationId} chapter={chapter} />
       </section>
     </main>
   );
@@ -91,10 +93,12 @@ export default async function ContractsPage({ params }: Props) {
 
 function ContractTable({
   associationId,
+  chapter,
   contracts,
   caption,
 }: {
   associationId: string;
+  chapter: GoverningChapter;
   contracts: WorkspaceContract[];
   caption: string;
 }) {
@@ -127,7 +131,7 @@ function ContractTable({
               <span className="block">{contract.subject}</span>
               {contract.flaggedSections.map((section) => (
                 <span key={section} className="mt-1 block w-fit rounded-md bg-notice px-2 py-1 text-notice-foreground">
-                  Flagged: {sectionInfo(section).heading}
+                  Flagged: {sectionInfo(section, chapter).heading}
                 </span>
               ))}
             </th>

@@ -17,6 +17,7 @@ import { bidRequestItemTitle } from "@/lib/agenda";
 import { BID_REQUEST_STATE_NAMES } from "@/lib/bid-requests";
 import { formatCalendarDate, formatInstant } from "@/lib/format";
 import type { Words } from "@/lib/words";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import type { BidRequestState, MeetingType, NoticeDuty } from "@/server/db/schema.generated";
 import { DEFAULT_SHARE_LINK_EXPIRY, SHARE_LINK_EXPIRIES } from "@/server/board-packets/share-link";
 import { MAX_FILE_BYTES } from "@/server/files/file-types";
@@ -340,6 +341,8 @@ export interface AgendaContext {
   timeZone: string;
   /** The Association's words for Parcel and Members' Meeting (D-257). */
   words: Words;
+  /** The governing chapter, whose redaction checklist a document's Publish confirms (D-268). */
+  chapter: GoverningChapter;
   /** Every Bid Request; an item may newly name only an Open or Bidding closed one. */
   bidRequests: BidRequestChoice[];
   /** The items on the Notice as published, or null while it is a draft. */
@@ -1044,7 +1047,7 @@ function PublishDocumentForm({
             />
           </div>
         )}
-        <RedactionChecklist state={state} />
+        <RedactionChecklist state={state} chapter={context.chapter} />
         <Field
           label="Authorising director"
           hint="The director who authorised posting it, typed as they sign. It is recorded with the Publish and never shown to owners."

@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 
+import { inCatalog } from "@/lib/association-documents";
 import { wordsFor } from "@/lib/words";
 import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import {
@@ -9,7 +10,7 @@ import {
   standingNoneConfirmations,
   type WorkspaceDocument,
 } from "@/server/association-documents/queries";
-import { CHECKLIST_SECTIONS, type ChecklistSection } from "@/server/association-documents/section-status";
+import { ALL_CHECKLIST_SECTIONS, reconfirmsNone, type ChecklistSection } from "@/server/association-documents/section-status";
 import { contractsTicked, liveLaunch } from "@/server/associations/launch-checklist";
 import { bidListAwaitsPublish } from "@/server/bid-requests/bid-list";
 import { localInstant } from "@/server/clock/calendar";
@@ -94,10 +95,11 @@ export async function loadSnapshot(tx: Tx, associationId: string, now: Date): Pr
       ...documents.flaggedContracts.map((c) => c.id),
     ])),
     ...(await lastManagerActions(tx, associationId, "accessRequestId", "access_request", accessRequests.map((a) => a.id))),
-    ...(await lastManagerActions(tx, associationId, "section", "document_section", CHECKLIST_SECTIONS)),
+    ...(await lastManagerActions(tx, associationId, "section", "document_section", ALL_CHECKLIST_SECTIONS)),
     ...(await lastManagerActions(tx, associationId, "documentId", "association_document", [
       ...documents.policies.map((p) => p.documentId),
       ...documents.openDuties.map((d) => d.documentId),
+      ...documents.awaitingPosting.map((d) => d.documentId),
     ])),
     ...(await lastManagerActions(tx, associationId, "directorEntryId", "director", documents.directors.map((d) => d.id))),
     ...(await lastManagerCommand(tx, associationId, `roster:${associationId}`, ["roster.%"], ["roster.export"])),
@@ -474,7 +476,10 @@ async function loadDocuments(tx: Tx, associationId: string, now: Date, timeZone:
     }
   }
 
+  const { chapter } = listing;
+  const serving = new Set(listing.directors.filter((director) => director.departure === null).map((director) => director.id));
   return {
+    chapter,
     launch: launch && { ...launch, previousWebsiteClosed },
     calendar,
     sections: listing.checklist,
@@ -499,13 +504,33 @@ async function loadDocuments(tx: Tx, associationId: string, now: Date, timeZone:
           null,
         ),
       })),
-    noneConfirmed: (["director_officer_contracts", "conflict_documents"] as const).flatMap((section) => {
+    noneConfirmed: listing.checklist.flatMap(({ section }) => {
+      if (!reconfirmsNone(section, chapter)) return [];
       const line = inSection(section);
-      const noneAsOf = none.get(section);
+      const standing = none.get(section);
       const nothingPosted =
         shownIn(section).length === 0 && (line?.flaggedContracts ?? []).every((contract) => contract.publication === null);
-      return line && noneAsOf && nothingPosted ? [{ section, heading: line.info.heading, noneAsOf }] : [];
+      return line && standing && nothingPosted
+        ? [{ section, heading: line.info.heading, noneAsOf: standing.asOf, answer: standing.answer }]
+        : [];
     }),
+    // A condominium's statutory sections: every one but Other documents, and
+    // only those of its own catalog (D-266).
+    awaitingPosting:
+      chapter !== "718"
+        ? []
+        : listing.sections
+            .filter(({ info }) => info.section !== "other_documents" && !info.generated && inCatalog(info.section, chapter))
+            .flatMap(({ documents: inSection }) =>
+              inSection
+                .filter(
+                  (document) =>
+                    document.publication === null &&
+                    document.ownerArea.kind !== "past_year" &&
+                    (document.directorEntryId === null || serving.has(document.directorEntryId)),
+                )
+                .map((document) => ({ documentId: document.id, title: document.title, documentDate: document.documentDate })),
+            ),
     flaggedContracts: [...flaggedContracts.values()],
     unsortedCount: listing.unsorted.length,
     openDuties: listing.duties
