@@ -13,6 +13,7 @@ import {
   previousWebsiteBidListTitle,
   redactionChecklistFor,
   redactionChecklistLaw,
+  refileSectionsFor,
   sectionInfo,
   shownForAYearFrom,
   takesAmendments,
@@ -951,6 +952,47 @@ export const removeFromOwnerArea = defineCommand<
         title: shown.title,
         reason,
       },
+    };
+  },
+});
+
+/**
+ * Re-files a document filed in a section its Association's catalog doesn't
+ * have, before staff corrected the governing chapter, into one the catalog has
+ * (D-260). Only the section changes: every version, publication and removal
+ * stays, so a Published document stays Published and owners see it under its
+ * new heading.
+ */
+export const refileAssociationDocument = defineCommand<
+  { associationId: string; documentId: string; section: string },
+  { from: UploadSection; to: UploadSection }
+>({
+  name: "association_document.refile",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, associationId }, input) {
+    const { chapter } = await associationCalendar(tx, associationId, now);
+    const document = isId(input.documentId)
+      ? await tx
+          .selectFrom("associationDocument")
+          .innerJoin("associationDocumentVersion", "associationDocumentVersion.documentId", "associationDocument.id")
+          .select(["associationDocument.section", "associationDocument.noticeId", "associationDocumentVersion.title"])
+          .where("associationDocument.id", "=", input.documentId)
+          .orderBy("associationDocumentVersion.version", "desc")
+          .executeTakeFirst()
+      : undefined;
+    if (!document) throw new CommandRefused(this.name, "There is no such document.");
+    const targets = refileSectionsFor(document, chapter);
+    if (targets.length === 0) {
+      throw new CommandRefused(this.name, "That document is already in a section of the Association's document catalog.");
+    }
+    const to = targets.find((target) => target.section === input.section)?.section;
+    if (!to) throw new CommandRefused(this.name, "Choose the section the document belongs in.");
+
+    await tx.updateTable("associationDocument").set({ section: to }).where("id", "=", input.documentId).execute();
+    return {
+      output: { from: document.section, to },
+      audit: { documentId: input.documentId, title: document.title, from: document.section, to },
     };
   },
 });

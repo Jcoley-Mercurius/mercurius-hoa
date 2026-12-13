@@ -392,6 +392,35 @@ export function sectionInfo(section: Section, chapter: GoverningChapter): Sectio
   return info;
 }
 
+/**
+ * The sections a document filed outside the chapter's catalog, before staff
+ * corrected the chapter, can be re-filed into (D-260): every section of the
+ * catalog that takes an ordinary document. A budget, financial report, director
+ * certification, insurance policy, the retention rules and section e each carry
+ * facts an ordinary document doesn't, so none of them takes one. A meeting
+ * recording goes only where a recording can (D-265). Empty for a document
+ * already in the catalog: it has nothing to re-file.
+ */
+export function refileSectionsFor(
+  document: { section: Section; noticeId: string | null },
+  chapter: GoverningChapter,
+): (SectionInfo & { section: UploadSection })[] {
+  if (inCatalog(document.section, chapter)) return [];
+  return uploadSectionsFor(chapter).filter(
+    ({ section }) =>
+      !NOT_REFILED_INTO.has(section) && (document.noticeId === null || section === "recordings" || section === "other_documents"),
+  );
+}
+
+const NOT_REFILED_INTO: ReadonlySet<Section> = new Set([
+  "budgets",
+  "financial_reports",
+  "director_certifications",
+  "insurance",
+  "retention_rules",
+  "contracts_and_bids",
+]);
+
 export function isUploadSection(value: string, chapter: GoverningChapter): value is UploadSection {
   return uploadSectionsFor(chapter).some((info) => info.section === value);
 }

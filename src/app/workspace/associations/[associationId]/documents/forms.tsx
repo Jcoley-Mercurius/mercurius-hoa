@@ -44,6 +44,7 @@ import {
   dutyNotDoneAction,
   publishBatchAction,
   publishDocumentAction,
+  refileDocumentAction,
   removeDocumentAction,
   replaceDocumentAction,
   saveRetentionDraftAction,
@@ -435,6 +436,35 @@ export function RemoveFromOwnerAreaForm({ associationId, documentId }: { associa
       </div>
       <SubmitButton>Remove from the Owner Area</SubmitButton>
       <SavedStatus message={state.saved} />
+    </form>
+  );
+}
+
+/** Re-files a document filed outside the catalog into one of the sections offered (D-260). */
+export function RefileDocumentForm({
+  associationId,
+  documentId,
+  sections,
+}: {
+  associationId: string;
+  documentId: string;
+  sections: readonly { value: string; label: string }[];
+}) {
+  const [state, action] = useRoundedAction(refileDocumentAction.bind(null, associationId, documentId));
+  return (
+    <form action={action} aria-labelledby="refile-heading" noValidate>
+      <FormProblem message={state.problem} />
+      <div key={state.round}>
+        <SelectField
+          label="Section"
+          hint="Its versions and publish records stay as they are. If it is published, owners see it under the new heading at once."
+          name="section"
+          defaultValue={typed(state, "section", "")}
+          required
+          options={[{ value: "", label: "Choose a section" }, ...sections]}
+        />
+      </div>
+      <SubmitButton>Re-file the document</SubmitButton>
     </form>
   );
 }
