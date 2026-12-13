@@ -50,7 +50,7 @@ select throws_ok(
 );
 select throws_ok(
   $$ select staff_console.create_association('00000000-0000-4000-8000-0000000006e1', now(),
-       gen_random_uuid(), 'Gamma Homeowners'' Association, Inc.', 'Lee', 'America/New_York', 'pgtap-addr-a', false) $$,
+       gen_random_uuid(), 'Gamma Homeowners'' Association, Inc.', 'Lee', 'America/New_York', 'pgtap-addr-a', false, '720') $$,
   '23505', null,
   'a new Association can''t take a former subdomain'
 );

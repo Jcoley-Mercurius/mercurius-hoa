@@ -151,6 +151,7 @@ export async function createAssociationAction(_previous: FormState, form: FormDa
   const input: NewAssociation = {
     legalName: text(form, "legalName"),
     county: text(form, "county"),
+    governingChapter: text(form, "governingChapter"),
     subdomain: text(form, "subdomain"),
     managerEmail: text(form, "managerEmail"),
   };

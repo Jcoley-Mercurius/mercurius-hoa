@@ -171,6 +171,7 @@ export interface AgendaItemDocumentVersion {
 export interface Association {
   boardMeetingBylawsOwnRule: Generated<boolean>;
   boardMeetingBylawsRuleSummary: string | null;
+  containsTimeshareUnits: Generated<boolean>;
   county: string;
   createdAt: Timestamp;
   declaredParcelCount: number | null;
@@ -184,6 +185,7 @@ export interface Association {
   firmName: string | null;
   firmPhone: string | null;
   fiscalYearStartMonth: Generated<number>;
+  governingChapter: Generated<string>;
   homepageDescription: string | null;
   homepagePhotoAltText: string | null;
   homepagePhotoFileId: string | null;
@@ -1284,6 +1286,7 @@ export interface StaffConsoleAssociationSetup {
   displayName: string | null;
   firmName: string | null;
   firmPhone: string | null;
+  governingChapter: string | null;
   id: string | null;
   leftAt: Timestamp | null;
   leftAuthorisingDirector: string | null;

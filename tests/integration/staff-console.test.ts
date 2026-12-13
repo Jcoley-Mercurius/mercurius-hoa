@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-import { listMercuriusActivity } from "@/server/associations/queries";
+import { getAssociationRecord, listMercuriusActivity } from "@/server/associations/queries";
 import { FakeClock } from "@/server/clock/clock";
 import { CommandRefused } from "@/server/commands/command";
 import { createDatabase } from "@/server/db/database";
@@ -326,6 +326,7 @@ describe("setting up an Association (D-063, D-064)", () => {
     const { associationId } = await createAssociationWithManager(services, staff, {
       legalName: "  Osprey Cove Homeowners' Association, Inc. ",
       county: "sarasota county",
+      governingChapter: "720",
       subdomain: subdomain.toUpperCase(),
       managerEmail: ` ${managerEmail.toUpperCase()} `,
     });
@@ -336,6 +337,7 @@ describe("setting up an Association (D-063, D-064)", () => {
       legalName: "Osprey Cove Homeowners' Association, Inc.",
       displayName: null,
       county: "Sarasota",
+      governingChapter: "720",
       subdomain,
       demo: false,
       siteStatus: "not_launched",
@@ -381,6 +383,7 @@ describe("setting up an Association (D-063, D-064)", () => {
     const details = {
       legalName: "Heron Bay Homeowners' Association, Inc.",
       county: "Lee",
+      governingChapter: "720",
       subdomain,
       managerEmail: uniqueEmail("manager"),
     };
@@ -399,8 +402,35 @@ describe("setting up an Association (D-063, D-064)", () => {
     await expect(
       createAssociationWithManager(services, staff, { ...details, subdomain: "staff" }),
     ).rejects.toThrow('"staff" is reserved.');
+    await expect(
+      createAssociationWithManager(services, staff, { ...details, subdomain: uniqueSubdomain(), governingChapter: "" }),
+    ).rejects.toThrow("Choose whether Chapter 720 or Chapter 718 governs the Association.");
 
     expect((await listAssociationSetups(services.database)).length).toBe(before);
+  });
+
+  it("records the governing chapter staff choose, as a setup fact (D-258)", async () => {
+    const services = staffServices();
+    const { staff } = await enrolledStaff(services);
+    const { associationId } = await createAssociationWithManager(services, staff, {
+      legalName: "Mangrove Point Condominium Association, Inc.",
+      county: "Collier",
+      governingChapter: "718",
+      subdomain: uniqueSubdomain("staff"),
+      managerEmail: uniqueEmail("condo"),
+    });
+
+    expect(await getAssociationSetup(services.database, associationId, services.clock.now())).toMatchObject({
+      governingChapter: "718",
+    });
+    expect(await getAssociationRecord(database, associationId)).toMatchObject({
+      governingChapter: "718",
+      containsTimeshareUnits: false,
+    });
+    const created = (await listMercuriusActivity(database, associationId)).find(
+      (entry) => entry.command === "association.create",
+    );
+    expect(created?.detail).toMatchObject({ governingChapter: "718" });
   });
 
   it("is refused for anyone who isn't a staff member", async () => {
@@ -410,6 +440,7 @@ describe("setting up an Association (D-063, D-064)", () => {
       createAssociationWithManager(services, impostor, {
         legalName: "Ibis Lakes Homeowners' Association, Inc.",
         county: "Lee",
+        governingChapter: "720",
         subdomain: uniqueSubdomain("staff"),
         managerEmail: uniqueEmail(),
       }),
@@ -426,6 +457,7 @@ describe("sending a new link for a Manager invitation (D-238)", () => {
     const { associationId, invitationId: first } = await createAssociationWithManager(services, staff, {
       legalName: "Spoonbill Point Homeowners' Association, Inc.",
       county: "Lee",
+      governingChapter: "720",
       subdomain: uniqueSubdomain("resend"),
       managerEmail,
     });
@@ -483,7 +515,7 @@ describe("sending a new link for a Manager invitation (D-238)", () => {
   it("refuses an invitation of another Association and anyone who isn't a staff member", async () => {
     const services = staffServices();
     const { staff } = await enrolledStaff(services);
-    const details = { legalName: "Wood Stork Homeowners' Association, Inc.", county: "Lee" };
+    const details = { legalName: "Wood Stork Homeowners' Association, Inc.", county: "Lee", governingChapter: "720" };
     const a = await createAssociationWithManager(services, staff, {
       ...details,
       subdomain: uniqueSubdomain("resend"),

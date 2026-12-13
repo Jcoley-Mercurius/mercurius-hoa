@@ -33,8 +33,14 @@ function changesFor(section: RecordSection, form: FormData): AssociationRecordCh
       return { county: text(form, "county"), timeZone: text(form, "timeZone") };
     case "fiscal":
       return { fiscalYearStartMonth: Number(text(form, "fiscalYearStartMonth")) };
-    case "parcels":
-      return { declaredParcelCount: optionalNumber(text(form, "declaredParcelCount")) };
+    case "parcels": {
+      // Only a condominium's form asks about timeshare units (D-258).
+      const timeshare = text(form, "containsTimeshareUnits");
+      return {
+        declaredParcelCount: optionalNumber(text(form, "declaredParcelCount")),
+        ...(timeshare ? { containsTimeshareUnits: timeshare === "yes" } : {}),
+      };
+    }
     case "notices": {
       const adopted = text(form, "websiteNoticeRuleAdopted") === "yes";
       return {

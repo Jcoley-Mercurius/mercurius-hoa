@@ -582,6 +582,7 @@ export async function seedHeronReach({
     county: HERON_REACH.county,
     subdomain,
     demo: true,
+    governingChapter: "720",
   });
   onCreated?.(associationId);
 

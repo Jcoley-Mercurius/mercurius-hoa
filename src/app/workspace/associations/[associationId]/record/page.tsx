@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { formatInstant } from "@/lib/format";
 import { formatDollars } from "@/lib/money";
 import { fiscalYearMonths, fiscalYearOf } from "@/server/associations/fiscal-year";
-import { parcelCountNotes } from "@/server/associations/parcel-count";
+import { parcelCountNotes, type WebsiteVoluntaryReason } from "@/server/associations/parcel-count";
 import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
 import { peopleServices } from "@/server/people/runtime";
 import { CheckboxField, SubmitButton } from "@/components/form";
@@ -46,7 +46,13 @@ export default async function AssociationRecordPage({ params }: Props) {
   const years = [...new Set([currentYear + 1, currentYear, currentYear - 1, currentYear - 2, ...record.budgets.map((b) => b.fiscalYear)])]
     .sort((a, b) => b - a)
     .map((year) => ({ value: String(year), label: `${year} (${fiscalYearMonths(year, record.fiscalYearStartMonth)})` }));
-  const notes = parcelCountNotes({ declared: record.declaredParcelCount, onRoster: record.rosterParcelCount });
+  const condominium = record.governingChapter === "718";
+  const notes = parcelCountNotes({
+    governingChapter: record.governingChapter,
+    containsTimeshareUnits: record.containsTimeshareUnits,
+    declared: record.declaredParcelCount,
+    onRoster: record.rosterParcelCount,
+  });
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
@@ -123,6 +129,12 @@ export default async function AssociationRecordPage({ params }: Props) {
           <dd>{record.declaredParcelCount ?? "Not entered"}</dd>
           <dt className="font-semibold">On the Roster</dt>
           <dd>{record.rosterParcelCount ?? "No Roster yet"}</dd>
+          {condominium && (
+            <>
+              <dt className="font-semibold">Timeshare units</dt>
+              <dd>{record.containsTimeshareUnits ? "Yes" : "None"}</dd>
+            </>
+          )}
         </dl>
         {notes.map((note) =>
           note.kind === "roster_differs" ? (
@@ -132,12 +144,15 @@ export default async function AssociationRecordPage({ params }: Props) {
             </p>
           ) : (
             <p key={note.kind} className="mb-4 max-w-prose rounded-md border-2 border-border p-4">
-              With fewer than 100 parcels, the website is voluntary for this Association (§ 720.303(4)(b)1). Everything
-              works the same.
+              {websiteVoluntaryText(note.reasons)} Everything works the same.
             </p>
           ),
         )}
-        <ParcelsForm associationId={associationId} declared={record.declaredParcelCount} />
+        <ParcelsForm
+          associationId={associationId}
+          declared={record.declaredParcelCount}
+          containsTimeshareUnits={condominium ? record.containsTimeshareUnits : undefined}
+        />
       </Section>
 
       <Section id="notices" title="Notice settings">
@@ -227,4 +242,17 @@ function Section({ id, title, children }: { id: string; title: string; children:
       {children}
     </section>
   );
+}
+
+const VOLUNTARY_BECAUSE: Record<WebsiteVoluntaryReason, string> = {
+  under_100_parcels: "fewer than 100 parcels",
+  under_25_units: "fewer than 25 units",
+  contains_timeshare_units: "timeshare units in the condominium",
+};
+
+/** Why the website is voluntary, with the statute that sets the threshold (D-271). */
+function websiteVoluntaryText(reasons: WebsiteVoluntaryReason[]): string {
+  const because = reasons.map((reason) => VOLUNTARY_BECAUSE[reason]).join(" and ");
+  const statute = reasons.includes("under_100_parcels") ? "§ 720.303(4)(b)1" : "§ 718.111(12)(g)1";
+  return `With ${because}, the website is voluntary for this Association (${statute}).`;
 }

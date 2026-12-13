@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { formatInstant } from "@/lib/format";
+import { governingChapterName } from "@/server/associations/governing-chapter";
 import { formatDollars } from "@/lib/money";
 import { feeAmountCents, FEE_STATUS_LABELS } from "@/server/referrals/fee";
 import { referralFeesOf } from "@/server/staff-console/referral-fees";
@@ -189,6 +190,8 @@ export default async function AssociationSetupPage({ params, searchParams }: Pro
           <dd>{association.displayName ?? "Not set by a Manager yet"}</dd>
           <dt className="font-semibold">County</dt>
           <dd>{association.county}</dd>
+          <dt className="font-semibold">Governing chapter</dt>
+          <dd>{governingChapterName(association.governingChapter)}</dd>
           <dt className="font-semibold">Demo</dt>
           <dd>{association.demo ? "Yes: a demonstration, not a real association" : "No"}</dd>
           <dt className="font-semibold">Status</dt>

@@ -22,19 +22,20 @@ const run = createCommandRunner({ database, clock, mailer });
 
 afterAll(() => database.close());
 
-async function created(subdomain = uniqueSubdomain()) {
+async function created(subdomain = uniqueSubdomain(), governingChapter?: "720" | "718") {
   const { associationId } = await run(createAssociation, STAFF, {
     legalName: "Test Lakes Homeowners' Association, Inc.",
     county: "Lee County",
     subdomain,
     demo: false,
+    governingChapter,
   });
   return { associationId, subdomain };
 }
 
 /** An Association with a Manager who accepted an invitation. */
-async function managed() {
-  const association = await created();
+async function managed(governingChapter?: "720" | "718") {
+  const association = await created(uniqueSubdomain(), governingChapter);
   const manager = await invitedManager({ run, mailer }, association.associationId);
   return { ...association, manager };
 }
@@ -58,6 +59,8 @@ describe("create Association", () => {
       timeZone: "America/New_York",
       subdomain,
       demo: false,
+      governingChapter: "720",
+      containsTimeshareUnits: false,
       displayName: null,
       fiscalYearStartMonth: 1,
       membersMeetingNoticeDays: 14,
@@ -85,9 +88,33 @@ describe("create Association", () => {
           timeZone: "America/New_York",
           subdomain,
           demo: false,
+          governingChapter: "720",
         },
       },
     ]);
+  });
+
+  it("records a condominium association's chapter", async () => {
+    const { associationId } = await created(uniqueSubdomain(), "718");
+    expect(await getAssociationRecord(database, associationId)).toMatchObject({
+      governingChapter: "718",
+      containsTimeshareUnits: false,
+    });
+    expect((await listAuditEntries(database, associationId))[0]?.detail).toMatchObject({ governingChapter: "718" });
+  });
+
+  it("refuses a chapter other than 720 or 718", async () => {
+    const subdomain = uniqueSubdomain();
+    await expect(
+      run(createAssociation, STAFF, {
+        legalName: "X",
+        county: "Lee",
+        subdomain,
+        demo: false,
+        governingChapter: "719" as "718",
+      }),
+    ).rejects.toThrow("The governing chapter is Chapter 720 or Chapter 718.");
+    expect(await database.associationIdForSubdomain(subdomain)).toBeNull();
   });
 
   it("defaults the time zone from the county", async () => {
@@ -152,6 +179,25 @@ describe("edit the Association record", () => {
         },
       },
     });
+  });
+
+  it("lets a condominium's Manager record that it contains timeshare units (D-258)", async () => {
+    const { associationId, manager } = await managed("718");
+    await run(editAssociationRecord, manager, { associationId, changes: { containsTimeshareUnits: true } });
+
+    expect((await getAssociationRecord(database, associationId))?.containsTimeshareUnits).toBe(true);
+    expect((await listAuditEntries(database, associationId)).at(-1)).toMatchObject({
+      command: "association.edit_record",
+      detail: { changes: { containsTimeshareUnits: { from: false, to: true } } },
+    });
+  });
+
+  it("refuses timeshare units on a Chapter 720 Association", async () => {
+    const { associationId, manager } = await managed();
+    await expect(
+      run(editAssociationRecord, manager, { associationId, changes: { containsTimeshareUnits: true } }),
+    ).rejects.toThrow("Only a condominium association records whether it contains timeshare units.");
+    expect((await getAssociationRecord(database, associationId))?.containsTimeshareUnits).toBe(false);
   });
 
   it("is refused to Mercurius Staff", async () => {

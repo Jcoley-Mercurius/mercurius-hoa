@@ -91,7 +91,9 @@ describe("Heron Reach seed", { timeout: 60_000 }, () => {
       county: "Lee",
       timeZone: "America/New_York",
       fiscalYearStartMonth: 1,
+      governingChapter: "720",
       declaredParcelCount: 120,
+      containsTimeshareUnits: false,
       budgets: [
         { fiscalYear: 2026, amountCents: 412_000_00 },
         { fiscalYear: 2025, amountCents: 398_500_00 },
