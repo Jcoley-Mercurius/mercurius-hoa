@@ -17,13 +17,14 @@ import {
   fiscalYearStartsOn,
 } from "@/server/associations/fiscal-year";
 import type { GoverningChapter } from "@/server/associations/governing-chapter";
+import type { CondominiumLaunchLine } from "@/lib/condominium-launch-lines";
 import { localDate } from "@/server/clock/calendar";
 import type { CatalogueLine, RaisedReminder, ReminderRecord, ReminderSnapshot } from "./reminders";
 
 /**
  * The D-139 catalogue lines for Association documents (S1–S10, plus S11 from
  * D-147 and a condominium's S12 from D-266), copy-or-notice duties (C1–C3) and
- * launch (L1, L2), pure. The Reminders module runs them with the rest of the
+ * launch (L1, L2, and a condominium's L3 and L4 from D-269), pure. The Reminders module runs them with the rest of the
  * catalogue. The documents lines read the sections of the Association's own
  * catalog, so a condominium has no S2 or S5 (D-266).
  *
@@ -107,6 +108,8 @@ export interface SnapshotDocuments {
   openDuties: readonly { documentId: string; title: string; kind: CopyOrNoticeKind; dueOn: string }[];
   /** L1 is ticked (D-099). */
   contractsTicked: boolean;
+  /** A condominium's launch lines that are ticked (D-269). */
+  condominiumLinesTicked: readonly CondominiumLaunchLine[];
 }
 
 /** The day L2 is due: 7 days after the launch, on the Association's calendar (D-147). */
@@ -537,8 +540,43 @@ const L2: CatalogueLine = {
   },
 };
 
-/** The documents, copy-or-notice and launch lines, in the order D-139 and D-147 list them. */
-export const DOCUMENTS_CATALOGUE: readonly CatalogueLine[] = [S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, C1, C2, C3, L1, L2];
+/**
+ * A condominium's launch line still unticked after launch (D-269). Before
+ * launch it is on the launch checklist. As L1: a checklist line with no
+ * deadline, on the Public Site, that clears once ticked. A Chapter 720
+ * Association has neither.
+ */
+function condominiumLaunchLine(code: "L3" | "L4", line: CondominiumLaunchLine, title: string): CatalogueLine {
+  return {
+    code,
+    kind: "checklist",
+    noActionNeeded: false,
+    raise: whileLive(({ associationId, documents }, _now, launchedAt) =>
+      documents.chapter !== "718" || documents.condominiumLinesTicked.includes(line)
+        ? []
+        : [{ record: { kind: "site", id: associationId, name: "Public Site" }, title, due: null, raisedAt: launchedAt }],
+    ),
+  };
+}
+
+/** The Reminder each of a condominium's launch lines raises while unticked after launch (D-269). */
+export const CONDOMINIUM_LAUNCH_LINE_CODES = { division_account: "L3", notice_location_rule: "L4" } as const satisfies Record<
+  CondominiumLaunchLine,
+  "L3" | "L4"
+>;
+
+/** L3: the website address entered in the Division online account (§ 718.501(2)(d), (3)(a)7.). */
+const L3 = condominiumLaunchLine(CONDOMINIUM_LAUNCH_LINE_CODES.division_account, "division_account", "Tick that the website address is entered in the association's online account with the Division");
+
+/** L4: the Board's notice-location rule (§ 718.112(2)(c)2.). */
+const L4 = condominiumLaunchLine(
+  CONDOMINIUM_LAUNCH_LINE_CODES.notice_location_rule,
+  "notice_location_rule",
+  "Tick that a Board rule designates where notices are posted on the condominium property, and the website posting procedure",
+);
+
+/** The documents, copy-or-notice and launch lines, in the order D-139, D-147 and D-269 list them. */
+export const DOCUMENTS_CATALOGUE: readonly CatalogueLine[] = [S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, C1, C2, C3, L1, L2, L3, L4];
 
 /** The documents and copy-or-notice lines (S1–S12, C1–C3), which the Association documents page gathers. */
 export function isDocumentsLine(code: string): boolean {

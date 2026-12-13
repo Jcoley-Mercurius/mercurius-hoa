@@ -16,7 +16,8 @@ import { formatCalendarDate } from "@/lib/format";
 import { wordsFor, type Words } from "@/lib/words";
 import { localDate } from "@/server/clock/calendar";
 import { previousWebsiteDueOn } from "@/server/reminders/documents";
-import { contractsTicked, missingHomepageFields, previousWebsiteLine, type PreviousWebsiteLine } from "./launch-checklist";
+import { CONDOMINIUM_LAUNCH_LINE_INFO, isCondominiumLaunchLine, type CondominiumLaunchLine } from "@/lib/condominium-launch-lines";
+import { condominiumLines, contractsTicked, missingHomepageFields, previousWebsiteLine, type PreviousWebsiteLine } from "./launch-checklist";
 import { siteStatus } from "./site-status";
 
 /**
@@ -496,6 +497,38 @@ export const tickLaunchContracts = defineCommand<{ associationId: string }, void
       .values({ associationId, recordedAt: now, recordedById: actor.id, recordedByName: actor.name })
       .execute();
     return { output: undefined, audit: {} };
+  },
+});
+
+/**
+ * Ticks one of a condominium's own launch checklist lines (D-269): the website
+ * address entered in the Division online account, or the Board's
+ * notice-location rule. Like L1, it never blocks launch, may be ticked before
+ * or after it, and is ticked once (D-182). A Chapter 720 Association has neither.
+ */
+export const tickCondominiumLaunchLine = defineCommand<{ associationId: string; line: CondominiumLaunchLine }, void>({
+  name: "association.tick_condominium_launch_line",
+  actors: ["manager"],
+  associationId: (input) => input.associationId,
+  async execute({ tx, now, actor, associationId }, input) {
+    if (!isCondominiumLaunchLine(input.line)) throw new CommandRefused(this.name, "That isn't a launch checklist line.");
+    const { governingChapter } = await tx
+      .selectFrom("association")
+      .select("governingChapter")
+      .where("id", "=", associationId)
+      .executeTakeFirstOrThrow();
+    if (governingChapter !== "718") {
+      throw new CommandRefused(this.name, "Only a condominium association's launch checklist has that line.");
+    }
+    const ticked = (await condominiumLines(tx, associationId)).find((line) => line.line === input.line)?.ticked;
+    if (ticked) {
+      throw new CommandRefused(this.name, `${ticked.recordedByName} already ticked that ${CONDOMINIUM_LAUNCH_LINE_INFO[input.line].tick}.`);
+    }
+    await tx
+      .insertInto("launchCondominiumLineTicked")
+      .values({ associationId, line: input.line, recordedAt: now, recordedById: actor.id, recordedByName: actor.name })
+      .execute();
+    return { output: undefined, audit: { line: input.line } };
   },
 });
 

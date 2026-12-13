@@ -1,3 +1,4 @@
+import { CONDOMINIUM_LAUNCH_LINES, type CondominiumLaunchLine } from "@/lib/condominium-launch-lines";
 import { listAssociationDocuments, type ChecklistLine } from "@/server/association-documents/queries";
 import { listContracts } from "@/server/contracts/queries";
 import type { Database, Tx } from "@/server/db/database";
@@ -20,6 +21,9 @@ import { siteStatus, type SiteStatus } from "./site-status";
  *   agreement)", which the Manager ticks (D-099, D-139).
  * - Previous website: recorded with the launch itself, as an address or "none"
  *   (D-147).
+ * - A condominium's two lines, which the Manager ticks as L1 (D-269): the
+ *   website address entered in the Division online account, and the Board's
+ *   notice-location rule. A Chapter 720 Association has neither.
  */
 export interface LaunchChecklist {
   siteStatus: SiteStatus;
@@ -37,8 +41,16 @@ export interface LaunchChecklist {
   };
   /** The Previous website recorded at the latest launch: an address, "none", or null if not recorded. */
   previousWebsite: string | null;
+  /** A condominium's own lines, in order; none for a Chapter 720 Association (D-269). */
+  condominiumLines: CondominiumLine[];
   /** How many lines are gaps. None of them stops a launch except the homepage. */
   gaps: number;
+}
+
+export interface CondominiumLine {
+  line: CondominiumLaunchLine;
+  /** The tick, once made. */
+  ticked: { recordedAt: Date; recordedByName: string } | null;
 }
 
 export async function getLaunchChecklist(
@@ -49,7 +61,7 @@ export async function getLaunchChecklist(
   const facts = await database.inAssociation(associationId, async (tx) => {
     const homepage = await tx
       .selectFrom("association")
-      .select(["displayName", "firmName", "firmPhone", "firmEmail"])
+      .select(["displayName", "firmName", "firmPhone", "firmEmail", "governingChapter"])
       .where("id", "=", associationId)
       .executeTakeFirst();
     if (!homepage) return null;
@@ -67,6 +79,7 @@ export async function getLaunchChecklist(
       status: await siteStatus(tx, associationId),
       previousWebsite: launch?.previousWebsite ?? null,
       ticked: (await contractsTicked(tx, associationId)) ?? null,
+      condominiumLines: homepage.governingChapter === "718" ? await condominiumLines(tx, associationId) : [],
     };
   });
   if (!facts) return null;
@@ -78,7 +91,8 @@ export async function getLaunchChecklist(
   const gaps =
     facts.homepageMissing.length +
     sections.filter((line) => line.status.kind === "missing" || line.status.kind === "out_of_date").length +
-    (facts.ticked ? 0 : 1);
+    (facts.ticked ? 0 : 1) +
+    facts.condominiumLines.filter((line) => !line.ticked).length;
   return {
     siteStatus: facts.status,
     homepageMissing: facts.homepageMissing,
@@ -86,6 +100,7 @@ export async function getLaunchChecklist(
     sections,
     contracts: { entered: contracts.length, ticked: facts.ticked },
     previousWebsite: facts.previousWebsite,
+    condominiumLines: facts.condominiumLines,
     gaps,
   };
 }
@@ -100,6 +115,19 @@ export async function contractsTicked(
     .select(["recordedAt", "recordedByName"])
     .where("associationId", "=", associationId)
     .executeTakeFirst();
+}
+
+/** A condominium's two lines, each with its tick once made (D-269). Ask only of a condominium. */
+export async function condominiumLines(tx: Tx, associationId: string): Promise<CondominiumLine[]> {
+  const ticks = await tx
+    .selectFrom("launchCondominiumLineTicked")
+    .select(["line", "recordedAt", "recordedByName"])
+    .where("associationId", "=", associationId)
+    .execute();
+  return CONDOMINIUM_LAUNCH_LINES.map((line) => {
+    const tick = ticks.find((candidate) => candidate.line === line);
+    return { line, ticked: tick ? { recordedAt: tick.recordedAt, recordedByName: tick.recordedByName } : null };
+  });
 }
 
 /** The homepage fields a launch requires (D-071) that are empty. */

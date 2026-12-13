@@ -22,7 +22,7 @@ import { DOCUMENTS_CATALOGUE, type SnapshotDocuments } from "./documents";
  */
 
 /**
- * The D-139 catalogue lines, with S11 and L2 from D-147, S12 from D-266, N7 from D-267 and N8 from D-265. The documents,
+ * The D-139 catalogue lines, with S11 and L2 from D-147, S12 from D-266, N7 from D-267, N8 from D-265 and L3 and L4 from D-269. The documents,
  * copy-or-notice and launch lines are in documents.ts.
  */
 export type ReminderCode =
@@ -31,7 +31,7 @@ export type ReminderCode =
   | "A1" | "X2"
   | "S1" | "S2" | "S3" | "S4" | "S5" | "S6" | "S7" | "S8" | "S9" | "S10" | "S11" | "S12"
   | "C1" | "C2" | "C3"
-  | "L1" | "L2";
+  | "L1" | "L2" | "L3" | "L4";
 
 /**
  * How a Reminder clears (D-135):

@@ -74,6 +74,7 @@ function documents(parts: Partial<SnapshotDocuments> = {}): SnapshotDocuments {
     unsortedCount: 0,
     openDuties: [],
     contractsTicked: false,
+    condominiumLinesTicked: [],
     ...parts,
   };
 }

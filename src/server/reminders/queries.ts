@@ -11,7 +11,7 @@ import {
   type WorkspaceDocument,
 } from "@/server/association-documents/queries";
 import { ALL_CHECKLIST_SECTIONS, reconfirmsNone, type ChecklistSection } from "@/server/association-documents/section-status";
-import { contractsTicked, liveLaunch } from "@/server/associations/launch-checklist";
+import { condominiumLines, contractsTicked, liveLaunch } from "@/server/associations/launch-checklist";
 import { rosterParcelCount } from "@/server/associations/roster-count";
 import { bidListAwaitsPublish } from "@/server/bid-requests/bid-list";
 import { localInstant } from "@/server/clock/calendar";
@@ -567,6 +567,8 @@ async function loadDocuments(tx: Tx, associationId: string, now: Date, timeZone:
       .filter((duty) => !isClosed(duty))
       .map((duty) => ({ documentId: duty.documentId, title: duty.title, kind: duty.kind, dueOn: duty.dueOn })),
     contractsTicked: ticked !== undefined,
+    condominiumLinesTicked:
+      chapter === "718" ? (await condominiumLines(tx, associationId)).filter((line) => line.ticked).map((line) => line.line) : [],
   };
 }
 

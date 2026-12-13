@@ -2,7 +2,13 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { addAssociationDocument, confirmNoneAsOf } from "@/server/association-documents/commands";
 import { listAssociationDocuments } from "@/server/association-documents/queries";
-import { editAssociationRecord, launchSite, takeSiteOffline, tickLaunchContracts } from "@/server/associations/commands";
+import {
+  editAssociationRecord,
+  launchSite,
+  takeSiteOffline,
+  tickCondominiumLaunchLine,
+  tickLaunchContracts,
+} from "@/server/associations/commands";
 import { getLaunchChecklist } from "@/server/associations/launch-checklist";
 import { getAssociationRecord, listAuditEntries } from "@/server/associations/queries";
 import { FakeClock } from "@/server/clock/clock";
@@ -11,6 +17,8 @@ import { createDatabase } from "@/server/db/database";
 import { createFileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
 import { createNotice, publishNotice } from "@/server/notices/commands";
+import { exportRecords } from "@/server/records-export/export";
+import { listReminders } from "@/server/reminders/queries";
 import { loadPublicSite } from "@/server/site/public-site";
 import { fictionalPdf } from "@/seed/pdf";
 import { createTestAssociation, invitedManager, upload } from "./support";
@@ -48,9 +56,9 @@ const LAUNCH_SECTIONS = [
   "conflict_documents",
 ];
 
-async function association({ homepage = true } = {}) {
+async function association({ homepage = true, governingChapter }: { homepage?: boolean; governingChapter?: "720" | "718" } = {}) {
   clock.set(NOW);
-  const { associationId, subdomain } = await createTestAssociation(run);
+  const { associationId, subdomain } = await createTestAssociation(run, { governingChapter });
   const manager = await invitedManager({ run, mailer }, associationId, "Dana Whitfield");
   if (homepage) await run(editAssociationRecord, manager, { associationId, changes: HOMEPAGE });
   const checklist = async () => (await getLaunchChecklist(database, associationId, clock.now()))!;
@@ -126,6 +134,92 @@ describe("the launch checklist", () => {
     await run(launchSite, later.manager, { associationId: later.associationId, authorisingDirector: "Ruth Alvarez" });
     await run(tickLaunchContracts, later.manager, { associationId: later.associationId });
     expect((await later.checklist()).contracts.ticked).not.toBeNull();
+  });
+});
+
+describe("a condominium's launch lines (D-269)", () => {
+  const LINES_CSV = "association/launch-condominium-lines-checked.csv";
+
+  it("adds the Division online account and the Board's notice-location rule, each a gap until ticked", async () => {
+    const { checklist } = await association({ governingChapter: "718" });
+    const list = await checklist();
+    expect(list.condominiumLines).toEqual([
+      { line: "division_account", ticked: null },
+      { line: "notice_location_rule", ticked: null },
+    ]);
+    const open = list.sections.filter((line) => line.status.kind === "missing" || line.status.kind === "out_of_date");
+    expect(list.gaps).toBe(open.length + 1 + 2);
+
+    // A Chapter 720 Association has neither.
+    const hoa = await association();
+    expect((await hoa.checklist()).condominiumLines).toEqual([]);
+  });
+
+  it("has the Manager tick each line once, before or after launch, logged", async () => {
+    const { associationId, manager, checklist } = await association({ governingChapter: "718" });
+    const before = (await checklist()).gaps;
+    await run(tickCondominiumLaunchLine, manager, { associationId, line: "division_account" });
+
+    const list = await checklist();
+    expect(list.condominiumLines).toEqual([
+      { line: "division_account", ticked: { recordedAt: NOW, recordedByName: "Dana Whitfield" } },
+      { line: "notice_location_rule", ticked: null },
+    ]);
+    expect(list.gaps).toBe(before - 1);
+    expect(await refusal(run(tickCondominiumLaunchLine, manager, { associationId, line: "division_account" }))).toBe(
+      "Dana Whitfield already ticked that the website address is entered in the Division online account.",
+    );
+    expect((await listAuditEntries(database, associationId)).at(-1)).toMatchObject({
+      command: "association.tick_condominium_launch_line",
+      actor: { name: "Dana Whitfield" },
+      detail: { line: "division_account" },
+    });
+
+    await run(launchSite, manager, { associationId, authorisingDirector: "Ruth Alvarez", previousWebsite: { kind: "none" } });
+    await run(tickCondominiumLaunchLine, manager, { associationId, line: "notice_location_rule" });
+    expect((await checklist()).condominiumLines.every((line) => line.ticked)).toBe(true);
+  });
+
+  it("raises a Reminder on the Public Site for each line still unticked after launch, until it is ticked", async () => {
+    const { associationId, manager } = await association({ governingChapter: "718" });
+    const lines = async () =>
+      (await listReminders(database, associationId, clock.now()))
+        .filter((r) => r.code === "L3" || r.code === "L4")
+        .map((r) => [r.code, r.record.kind, r.due]);
+    expect(await lines()).toEqual([]);
+
+    await run(launchSite, manager, { associationId, authorisingDirector: "Ruth Alvarez", previousWebsite: { kind: "none" } });
+    expect(await lines()).toEqual([
+      ["L3", "site", null],
+      ["L4", "site", null],
+    ]);
+
+    await run(tickCondominiumLaunchLine, manager, { associationId, line: "notice_location_rule" });
+    expect(await lines()).toEqual([["L3", "site", null]]);
+  });
+
+  it("is refused for a Chapter 720 Association, which raises no such Reminder", async () => {
+    const { associationId, manager } = await association();
+    expect(await refusal(run(tickCondominiumLaunchLine, manager, { associationId, line: "division_account" }))).toBe(
+      "Only a condominium association's launch checklist has that line.",
+    );
+    await run(launchSite, manager, { associationId, authorisingDirector: "Ruth Alvarez", previousWebsite: { kind: "none" } });
+    const codes = (await listReminders(database, associationId, clock.now())).map((r) => r.code);
+    expect(codes).not.toContain("L3");
+    expect(codes).not.toContain("L4");
+  });
+
+  it("puts the ticks in a condominium's records export, and leaves the file out of a Chapter 720 export", async () => {
+    const condo = await association({ governingChapter: "718" });
+    await run(tickCondominiumLaunchLine, condo.manager, { associationId: condo.associationId, line: "division_account" });
+    const condoExport = await run(exportRecords, condo.manager, { associationId: condo.associationId, includeContacts: false });
+    const csv = condoExport.documents.find((d) => d.path === LINES_CSV)?.text ?? "";
+    expect(csv).toContain("division_account");
+    expect(csv).toContain("Dana Whitfield");
+
+    const hoa = await association();
+    const hoaExport = await run(exportRecords, hoa.manager, { associationId: hoa.associationId, includeContacts: false });
+    expect(hoaExport.documents.map((d) => d.path)).not.toContain(LINES_CSV);
   });
 });
 

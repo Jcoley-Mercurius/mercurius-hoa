@@ -27,6 +27,12 @@ export interface ExportedTable {
    * unless the Manager includes contacts (D-061).
    */
   contactColumns?: readonly string[];
+  /**
+   * A condominium's table only (D-269). A Chapter 720 Association's export
+   * leaves it out while it has no rows, so its files stay as they were (D-255);
+   * any rows it holds, as after a chapter correction, are still exported.
+   */
+  condominiumOnly?: true;
 }
 
 /** The column naming a row's Association; the association table itself is keyed on id. */
@@ -60,6 +66,13 @@ export const EXPORTED_TABLES: readonly ExportedTable[] = [
   { table: "site_status_event", path: "association/website-status.csv", about: "Launches of the Public Site and Owner Area, and times offline", orderBy: ["sequence"] },
   { table: "previous_website_retired", path: "association/previous-website-retired.csv", about: "When the previous website was retired", orderBy: ["recorded_at", "site_status_event_id"] },
   { table: "launch_contracts_ticked", path: "association/launch-contracts-checked.csv", about: "The Contracts check before launch", orderBy: ["recorded_at"] },
+  {
+    table: "launch_condominium_line_ticked",
+    path: "association/launch-condominium-lines-checked.csv",
+    about: "The Division online account and notice-location checks before launch",
+    orderBy: ["recorded_at", "line"],
+    condominiumOnly: true,
+  },
   { table: "association_departure", path: "association/departure.csv", about: "When the Association left Mercurius HOA, if it has", orderBy: ["left_at"] },
 
   // Notices

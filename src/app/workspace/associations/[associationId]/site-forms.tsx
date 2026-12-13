@@ -3,11 +3,13 @@
 import { useActionState, useState } from "react";
 
 import { CheckboxField, Field, FormProblem, RadioGroupField, SavedStatus, SubmitButton, TextAreaField } from "@/components/form";
+import { CONDOMINIUM_LAUNCH_LINE_INFO, type CondominiumLaunchLine } from "@/lib/condominium-launch-lines";
 import { EMPTY, typed, useRoundedAction } from "./rounded-action";
 import {
   launchSiteAction,
   previousWebsiteNotDoneAction,
   takeSiteOfflineAction,
+  tickCondominiumLaunchLineAction,
   tickLaunchContractsAction,
   tickPreviousWebsiteRetiredAction,
 } from "./site-actions";
@@ -109,6 +111,17 @@ export function TickLaunchContractsForm({ associationId }: { associationId: stri
     <form action={action}>
       <FormProblem message={state.problem} />
       <SubmitButton className="px-4 py-2 text-base">Tick: the current contracts are entered</SubmitButton>
+    </form>
+  );
+}
+
+/** Ticks one of a condominium's launch lines (D-269). */
+export function TickCondominiumLaunchLineForm({ associationId, line }: { associationId: string; line: CondominiumLaunchLine }) {
+  const [state, action] = useActionState(tickCondominiumLaunchLineAction.bind(null, associationId, line), EMPTY);
+  return (
+    <form action={action}>
+      <FormProblem message={state.problem} />
+      <SubmitButton className="px-4 py-2 text-base">Tick: {CONDOMINIUM_LAUNCH_LINE_INFO[line].tick}</SubmitButton>
     </form>
   );
 }

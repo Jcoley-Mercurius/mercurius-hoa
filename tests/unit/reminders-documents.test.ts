@@ -9,7 +9,7 @@ import { openReminders, type Due, type ReminderAction, type ReminderSnapshot } f
 /**
  * The documents, copy-or-notice and launch lines of the Reminders catalogue
  * (D-136, D-139, D-147): for each line, when it appears, when it is due, the
- * group that puts it in, and what clears it. The documents lines and L1 and L2
+ * group that puts it in, and what clears it. The documents lines and L1 to L4
  * stand only while the site is live; S11 and C1–C3 don't wait for it.
  */
 
@@ -44,6 +44,7 @@ function documents(parts: Partial<SnapshotDocuments> = {}): SnapshotDocuments {
     unsortedCount: 0,
     openDuties: [],
     contractsTicked: true,
+    condominiumLinesTicked: [],
     ...parts,
   };
 }
@@ -521,5 +522,54 @@ describe("L2: retire or redirect the previous website (D-147)", () => {
     const answered: ReminderAction[] = [{ kind: "no_action_needed", subject: "L2:assoc:launch-1", recordedAt: day(-1) }];
     expect(raised("L2", launch({}), R, answered)).toEqual([]);
     expect(raised("L2", launch({ id: "launch-2", at: day(0) }), R, answered)).toHaveLength(1);
+  });
+});
+
+describe("L3 and L4: a condominium's launch lines (D-269)", () => {
+  const condominium = (parts: Partial<SnapshotDocuments>) => ({ chapter: "718" as const, ...parts });
+
+  it("stays after launch while unticked, with no deadline, on the Public Site", () => {
+    expect(
+      openReminders(snapshot(condominium({})), R)
+        .filter((r) => r.code === "L3" || r.code === "L4")
+        .map((r) => [r.code, r.kind, r.title, r.record, r.href, r.due, r.group, r.noActionNeeded]),
+    ).toEqual([
+      [
+        "L3",
+        "checklist",
+        "Tick that the website address is entered in the association's online account with the Division",
+        { kind: "site", id: "assoc", name: "Public Site" },
+        "/associations/assoc/homepage",
+        null,
+        "later",
+        false,
+      ],
+      [
+        "L4",
+        "checklist",
+        "Tick that a Board rule designates where notices are posted on the condominium property, and the website posting procedure",
+        { kind: "site", id: "assoc", name: "Public Site" },
+        "/associations/assoc/homepage",
+        null,
+        "later",
+        false,
+      ],
+    ]);
+  });
+
+  it("clears each once ticked", () => {
+    expect(raised("L3", condominium({ condominiumLinesTicked: ["division_account"] }))).toEqual([]);
+    expect(raised("L4", condominium({ condominiumLinesTicked: ["division_account"] }))).toHaveLength(1);
+    expect(raised("L4", condominium({ condominiumLinesTicked: ["notice_location_rule"] }))).toEqual([]);
+  });
+
+  it("isn't raised before launch or while offline: the launch checklist has them", () => {
+    expect(raised("L3", condominium({ launch: null }))).toEqual([]);
+    expect(raised("L4", condominium({ launch: null }))).toEqual([]);
+  });
+
+  it("is never raised for a Chapter 720 Association", () => {
+    expect(raised("L3", {})).toEqual([]);
+    expect(raised("L4", {})).toEqual([]);
   });
 });
