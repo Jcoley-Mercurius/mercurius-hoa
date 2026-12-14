@@ -114,6 +114,7 @@ Read on 2026-11-29 because (4)(b)1.f and g post the documents these subsections 
 
 - **Statutory requirement**: The association prepares an annual budget and "shall provide each member with a copy of the annual budget or a written notice that a copy of the budget is available upon request at no charge to the member." (6)(a)
 - **Statutory requirement**: "Within 90 days after the end of the fiscal year, or annually on the date provided in the bylaws," the association completes a financial report for the preceding fiscal year. Within 21 days after it is completed or received, "but not later than 120 days after the end of the fiscal year or other date as provided in the bylaws," each member gets a copy or a written notice that a copy is available on request at no charge. (7)
+- **Interpretation – needs legal review**: C3 keeps 120 days whatever the bylaws' preparation date; whether a bylaws date moves it is L-51 in `florida-718-sources.md` (D-285).
 
 ## § 720.3033(1)(a) — Director certification
 
