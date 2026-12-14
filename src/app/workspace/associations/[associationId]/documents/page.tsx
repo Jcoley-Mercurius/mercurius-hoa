@@ -1,7 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { certificateKindLabel, describeNone, inCatalog, isDirectorCertifications } from "@/lib/association-documents";
+import {
+  certificateKindLabel,
+  describeNone,
+  inCatalog,
+  isDirectorCertifications,
+  sectionInfo,
+} from "@/lib/association-documents";
 import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
 import { MAX_UNSORTED_FILES } from "@/server/association-documents/commands";
 import {
@@ -80,9 +86,10 @@ export default async function AssociationDocumentsPage({ params }: Props) {
     <main className="mx-auto max-w-5xl px-6 py-10">
       <h1 className="text-3xl font-semibold">Association documents</h1>
       <p className="mt-4 max-w-prose">
-        The documents § 720.303(4)(b) requires on the website, posted in the Owner Area in fixed sections. Owners see
-        every section heading, with &ldquo;Not yet posted&rdquo; when it is empty. Uploading doesn&apos;t publish: each
-        document is published on its own, after you check it against the (5)(g) list.
+        The documents {chapter === "718" ? "§ 718.111(12)(g)2." : "§ 720.303(4)(b)"} requires on the website, posted in
+        the Owner Area in fixed sections. Owners see every section heading, with &ldquo;Not yet posted&rdquo; when it is
+        empty. Uploading doesn&apos;t publish: each document is published on its own, after you check it against the{" "}
+        {chapter === "718" ? "(c)5" : "(5)(g)"} list.
       </p>
       <RecordReminders
         associationId={associationId}
@@ -236,7 +243,7 @@ export default async function AssociationDocumentsPage({ params }: Props) {
           Documents by section
         </h2>
         <p className="mb-6 max-w-prose text-muted-foreground">
-          Contracts and bids (§ 720.303(4)(b)1.e) is made by the app from{" "}
+          Contracts and bids ({sectionInfo("contracts_and_bids", chapter).citation}) is made by the app from{" "}
           <Link href={`/associations/${associationId}/contracts`} prefetch={false}>
             Contracts
           </Link>{" "}

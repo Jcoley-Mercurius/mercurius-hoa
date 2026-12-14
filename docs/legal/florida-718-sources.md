@@ -17,7 +17,7 @@ Retrieved on 2026-12-11 from the Florida Senate's statutes site, showing **The 2
 | § 718.3026 Contracts for products and services; in writing; bids; exceptions | <https://www.flsenate.gov/Laws/Statutes/2026/718.3026> | s. 5, ch. 2018-96 |
 | § 718.501 Authority, responsibility, and duties of Division of Florida Condominiums, Timeshares, and Mobile Homes | <https://www.flsenate.gov/Laws/Statutes/2026/718.501> | s. 44, ch. 2026-14 |
 
-§ 718.110, § 718.111(13) and § 718.112(2)(d)5.b. were read on 2026-12-13 for [#173](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/173), from the same 2026 text. § 718.111(12)(a)1.–5. was read on 2026-12-13 for [#174](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/174), from the same 2026 text.
+§ 718.110, § 718.111(13) and § 718.112(2)(d)5.b. were read on 2026-12-13 for [#173](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/173), from the same 2026 text. § 718.111(12)(a)1.–5. was read on 2026-12-13 for [#174](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/174), from the same 2026 text. § 718.3026 was read in full on 2026-12-13 for [#176](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/176), from the same 2026 text.
 
 Not read: Chapter 721 (timeshare definitions beyond § 718.103(29)–(30)), § 553.899 and § 718.301(4)(p) (the inspection reports themselves), § 718.3027, and the Division's rules in Fla. Admin. Code ch. 61B, which § 718.112 delegates for video conference and meetings.
 
@@ -122,8 +122,10 @@ As in `florida-720-sources.md`:
 
 ## § 718.3026 — Competitive bids
 
-- **Statutory requirement**: Contracts requiring payment "in the aggregate that exceeds 5 percent of the total annual budget of the association, including reserves," need competitive bids; the association need not accept the lowest bid. (1) Not amended since 2018. See D-263.
-- **Statutory requirement**: Exceptions: employees; attorney, accountant, architect, community association manager, timeshare management firm, engineering and landscape architect services; emergencies; a sole source of supply within the county. (2)(a)–(c). An association of 10 or fewer units may opt out by a two-thirds vote of the unit owners. (1)
+- **Statutory requirement**: Contracts requiring payment "in the aggregate that exceeds 5 percent of the total annual budget of the association, including reserves," need competitive bids. (1) Not amended since 2018. See D-263.
+- **Statutory requirement**: "Nothing contained herein shall be construed to require the association to accept the lowest bid." (1) The same words as § 720.3055(1), so the **Bid Comparison**'s neutrality statement cites § 718.3026(1) for a condominium.
+- **Statutory requirement**: Exceptions: employees; attorney, accountant, architect, community association manager, timeshare management firm, engineering and landscape architect services; emergencies; a sole source of supply within the county. (2)(a)–(c). An association of 10 or fewer units may opt out by a two-thirds vote of the unit owners (the opening paragraph, before (1)).
+- **Statutory requirement**: There is no counterpart to § 720.3055(2)(a)2: no exception for renewing a contract, and nothing about a 30-day cancellation right. (2)(d) is a saving clause for § 718.3025, as § 720.3055(2)(d) is for § 720.309. So a condominium's renewal records the competitive-bid warning whether or not the **Board** may cancel on 30 days' notice (D-284). See L-50.
 - **Interpretation – needs legal review**: Whether the 5% is measured per year or on the whole contract is open, as L-4 is for Chapter 720. L-4 is extended to condominiums.
 
 ## § 718.501 — Division of Florida Condominiums, Timeshares, and Mobile Homes
@@ -153,6 +155,7 @@ L-34 to L-38 were approved for counsel in D-270. L-39 to L-46 are proposed by th
 | L-47 (proposed) | Does "the current rules" in (a)5. make a superseded version permanent, or only 7 years? | Permanent, the cautious reading: every version of the rules shows "kept permanently" (D-281). | § 718.111(12)(a)5., (b) |
 | L-48 (proposed) | (a)6. falls within (b)'s permanent group, but says a recording "must be maintained for at least 1 year after the date the video recording is posted." Does the specific rule govern? | Yes: a recording is kept 1 year after posting (D-266, D-281). | § 718.111(12)(a)6., (b) |
 | L-49 (proposed) | Must a condominium director serving without a break retake the course 7 years after completing it? | Yes: "does not have to be resubmitted" covers re-election within the 7 years, not a term running past them. S7 is due 7 years after the education certificate (D-282). | § 718.112(2)(d)5.b. |
+| L-50 (proposed) | Is renewing a contract above the 5% figure a contract that needs competitive bids, when § 718.3026 names no renewal exception? | Possibly: (2) lists every exception and renewals aren't among them, so a renewal may need bids even when the Board can cancel on 30 days' notice. The app warns on every condominium renewal and never blocks one (D-284). | § 718.3026(1)–(2) |
 
 ## Product choices
 
@@ -164,6 +167,7 @@ Recorded in `docs/product/decisions.md`. Product choices that touch Chapter 718 
 - Bids over $500 get a **Bid Summary**, never the full **Bid** document, keeping vendor contact details off the site ((c)5.e; D-261). Bids outside a **Bid Request** go in an upload slot (D-262).
 - **Bid Summaries** are **Published** with the **Bid List**. A monthly price is measured by its annual equivalent, and a **Bid** of unit rates always gets one; both readings sit under L-35 (D-278).
 - The competitive-bid figure shows 5% and the § 718.3026(2) exceptions; it is never enforced (D-263).
+- Every condominium **Contract** renewal records a warning that competitive **Bids** may be needed, whatever its 30-day cancellation answer, and never blocks (D-284; L-50).
 - Notice duties for physical posting, mailing and affidavits are shown and checked off, never blocking; website posting never counts as physical posting (D-264).
 - Video conference **Notices** require a link, a telephone number and a physical address; a **Notice** can't be **Published** without them (D-272), and a **Reminder** asks for the recording (D-265).
 - Items that may not exist (k, l, o, p, q) allow "none exists" or "not applicable" with a reason (D-266).

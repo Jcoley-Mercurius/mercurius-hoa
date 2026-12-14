@@ -179,14 +179,25 @@ export default async function ContractPage({ params }: Props) {
               Record a renewal
             </h3>
             <p className="mb-4 max-w-prose text-muted-foreground">
-              Renewed without re-bidding: recorded on this Contract with its new end date. Without a 30-day cancellation
-              right, competitive Bids may be needed (§ 720.3055(2)(a)2); the app warns and records it, and never stops
-              the renewal.
+              {chapter === "718" ? (
+                <>
+                  Renewed without re-bidding: recorded on this Contract with its new end date. Chapter 718 has no
+                  exemption for renewals, so competitive Bids may be needed (§ 718.3026); the app warns on every renewal
+                  and records it, and never stops the renewal.
+                </>
+              ) : (
+                <>
+                  Renewed without re-bidding: recorded on this Contract with its new end date. Without a 30-day
+                  cancellation right, competitive Bids may be needed (§ 720.3055(2)(a)2); the app warns and records it,
+                  and never stops the renewal.
+                </>
+              )}
             </p>
             <RenewContractForm
               associationId={associationId}
               contractId={contract.contractId}
               thirtyDayCancellation={contract.thirtyDayCancellation}
+              chapter={chapter}
             />
           </>
         )}

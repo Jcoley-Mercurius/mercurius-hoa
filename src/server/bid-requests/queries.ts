@@ -323,7 +323,14 @@ export async function getBidComparison(
     const request = await tx
       .selectFrom("bidRequest")
       .innerJoin("association", "association.id", "bidRequest.associationId")
-      .select(["bidRequest.id", "bidRequest.title", "bidRequest.state", "bidRequest.bidDueOn", "association.timeZone"])
+      .select([
+        "bidRequest.id",
+        "bidRequest.title",
+        "bidRequest.state",
+        "bidRequest.bidDueOn",
+        "association.timeZone",
+        "association.governingChapter",
+      ])
       .where("bidRequest.id", "=", bidRequestId)
       .where("bidRequest.associationId", "=", associationId)
       .executeTakeFirst();
@@ -337,6 +344,7 @@ export async function getBidComparison(
     return {
       bidRequest: { id: request.id, title: request.title, state: request.state, timeZone: request.timeZone },
       comparison: bidComparison({
+        governingChapter: request.governingChapter as GoverningChapter,
         state: request.state,
         today: localDate(now, request.timeZone),
         closedOn: await currentCloseDate(tx, bidRequestId),

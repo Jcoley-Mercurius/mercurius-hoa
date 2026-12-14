@@ -56,11 +56,15 @@ function withFile(
   return withUploadedFile(form, { fileField, uploadField, what, begin: () => beginContractUploadAction(associationId) }, action);
 }
 
-function ThirtyDayField({ state, saved }: { state: FormState; saved?: boolean }) {
+function ThirtyDayField({ state, saved, chapter }: { state: FormState; saved?: boolean; chapter: GoverningChapter }) {
   return (
     <RadioGroupField
       legend="Can the Board cancel on 30 days' notice?"
-      hint="Owners see this. A renewal without it may need competitive Bids (§ 720.3055(2)(a)2)."
+      hint={
+        chapter === "718"
+          ? "Owners see this. Under Chapter 718 it doesn't spare a renewal from competitive Bids (§ 718.3026)."
+          : "Owners see this. A renewal without it may need competitive Bids (§ 720.3055(2)(a)2)."
+      }
       name="thirtyDayCancellation"
       options={YES_NO}
       defaultValue={typed(state, "thirtyDayCancellation", saved === undefined ? null : saved ? "yes" : "no")}
@@ -151,7 +155,7 @@ export function DetailFields({
         />
       </div>
       <FirstYearValueField state={state} saved={saved?.firstYearValueCents} required={valueRequired} />
-      <ThirtyDayField state={state} saved={saved?.thirtyDayCancellation} />
+      <ThirtyDayField state={state} saved={saved?.thirtyDayCancellation} chapter={chapter} />
       <fieldset className="mb-5">
         <legend className="font-semibold">Flags</legend>
         <p className="mt-1 max-w-prose text-muted-foreground">
@@ -244,15 +248,17 @@ export function CorrectContractForm({
   );
 }
 
-/** A renewal without re-bidding (D-049): never refused for want of a 30-day cancellation right, only warned. */
+/** A renewal without re-bidding (D-049, D-284): never refused, only warned. */
 export function RenewContractForm({
   associationId,
   contractId,
   thirtyDayCancellation,
+  chapter,
 }: {
   associationId: string;
   contractId: string;
   thirtyDayCancellation: boolean;
+  chapter: GoverningChapter;
 }) {
   const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
     withFile(associationId, form, { fileField: "signedFile", uploadField: "signedUploadId", what: "The signed renewal" }, (sent) =>
@@ -282,7 +288,7 @@ export function RenewContractForm({
           />
         </div>
         <FirstYearValueField state={state} />
-        <ThirtyDayField state={state} saved={thirtyDayCancellation} />
+        <ThirtyDayField state={state} saved={thirtyDayCancellation} chapter={chapter} />
         <Field
           label="Authorising director"
           hint="The director who authorised the renewal, typed as they sign. Recorded here; owners never see it."

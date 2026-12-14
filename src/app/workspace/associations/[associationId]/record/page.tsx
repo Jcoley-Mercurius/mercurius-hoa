@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { ownerContactsLaw } from "@/lib/association-documents";
 import { formatInstant } from "@/lib/format";
 import { formatDollars } from "@/lib/money";
 import { wordsFor } from "@/lib/words";
@@ -200,7 +201,7 @@ export default async function AssociationRecordPage({ params }: Props) {
           <CheckboxField
             name="includeContacts"
             label="Include owners' e-mail addresses and telephone numbers"
-            hint="From the Roster, the Owner Area invitations and the Access Requests. Keep the file private: they are not accessible to other owners (§ 720.303(5)(g)6)."
+            hint={`From the Roster, the Owner Area invitations and the Access Requests. Keep the file private: they are not accessible to other owners (${ownerContactsLaw(words.chapter)}).`}
           />
           <SubmitButton>Download the records export</SubmitButton>
         </form>

@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 
+import { ownerContactsLaw } from "@/lib/association-documents";
 import { formatInstant } from "@/lib/format";
 import { wordsFor, type Words } from "@/lib/words";
 import type { GoverningChapter } from "@/server/associations/governing-chapter";
@@ -206,7 +207,7 @@ function readmeText({
     "",
     `Prepared ${preparedAt} by ${preparedBy}, from Mercurius HOA.`,
     includeContacts
-      ? "Owners' e-mail addresses and telephone numbers are INCLUDED. Keep this export private: they are not accessible to other owners (§ 720.303(5)(g)6)."
+      ? `Owners' e-mail addresses and telephone numbers are INCLUDED. Keep this export private: they are not accessible to other owners (${ownerContactsLaw(words.chapter)}).`
       : "Owners' e-mail addresses and telephone numbers are left out (D-061).",
     "",
     "Every record the Association keeps in Mercurius HOA, with every version, and every file kept for it.",
