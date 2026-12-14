@@ -28,17 +28,24 @@ import type { GoverningChapter } from "@/server/associations/governing-chapter";
  * - Anything else (the governing documents, rules, retention rules and other
  *   documents) is current until it is replaced.
  *
- * A condominium's documents follow § 718.111(12)(a)–(b) instead (D-266):
+ * A condominium's documents follow § 718.111(12)(a)–(b) instead (D-266, D-281):
  *
- * - Approved minutes are kept permanently.
+ * - The declaration, bylaws, articles and rules, every version and amendment,
+ *   and approved minutes are kept permanently ((a)2–6, (b)). A superseded
+ *   version of the rules is too, the cautious reading of "current rules"
+ *   (L-47).
  * - A structural integrity reserve study is kept 15 years from its completion
  *   ((a)11.d), and an inspection report 15 years from its receipt ((a)15): from
  *   the document's own date, or the governing documents' longer period.
- * - A meeting recording is kept 1 year after it is posted ((a)6).
+ * - A meeting recording is kept 1 year after it is posted ((a)6; L-48).
  * - A summary of another bid is kept as a Bid is: 1 year from its receipt, the
  *   document's own date ((b); D-262).
  * - Everything else is kept 7 years, or the governing documents' longer
- *   period, from when it stops being current, as above ((b); L-25).
+ *   period, from when it stops being current, as above ((b); L-25). That
+ *   includes building permits, which are construction permits rather than the
+ *   developer's items under (a)1., and the developer's plans, permits and
+ *   warranties, which have no section of their own and go under Other
+ *   documents.
  */
 
 /** § 720.303(4)(a): official records are kept at least 7 years. */
@@ -68,7 +75,7 @@ export type DisposalDate =
   | { kind: "after_currency_ends"; years: number }
   /** A condominium's recording not yet posted: its year hasn't started. */
   | { kind: "after_posting"; years: number }
-  /** A condominium's approved minutes: never. */
+  /** A condominium's governing documents, rules and approved minutes: never. */
   | { kind: "permanent" };
 
 /** How long a record other than a Bid is kept: 7 years, or the governing documents' longer period. */
@@ -118,6 +125,10 @@ export function documentDisposal(facts: DocumentVersionRetention): DisposalDate 
   const { chapter, section, documentDate, publishedOn, longerRetentionYears } = facts;
   if (chapter === "718") {
     switch (section) {
+      case "declaration":
+      case "bylaws":
+      case "articles":
+      case "rules":
       case "minutes":
         return { kind: "permanent" };
       case "reserve_study":
