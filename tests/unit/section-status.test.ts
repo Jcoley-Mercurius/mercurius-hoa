@@ -306,13 +306,40 @@ describe("a condominium's director certifications (§ 718.112(2)(d)5.b.; D-282)"
     });
   });
 
-  it("is Out of date once the education certificate is more than 7 years old, not 4", () => {
-    expect(certifications([both], "2027-05-11")).toEqual({ kind: "posted" });
-    expect(certifications([both], "2030-05-10")).toEqual({ kind: "posted" });
+  it("is Out of date once the education certificate is more than 7 years old, not 4, naming it", () => {
+    const writtenLater: ServingDirector = {
+      ...both,
+      certificates: [
+        { kind: "written_certification", on: "2023-06-01" },
+        { kind: "education", on: "2023-05-10" },
+      ],
+    };
+    expect(certifications([writtenLater], "2027-05-11")).toEqual({ kind: "posted" });
+    expect(certifications([writtenLater], "2030-05-10")).toEqual({ kind: "posted" });
+    expect(certifications([writtenLater], "2030-05-11")).toEqual({
+      kind: "out_of_date",
+      reason: "Marjorie Keane's education certificate renewal was due May 10, 2030",
+    });
+  });
+
+  it("is Out of date once the written certification alone is more than 7 years old, naming it (D-286, D-288)", () => {
+    expect(certifications([both], "2030-03-20")).toEqual({ kind: "posted" });
+    expect(certifications([both], "2030-03-21")).toEqual({
+      kind: "out_of_date",
+      reason: "Marjorie Keane's written certification renewal was due March 20, 2030",
+    });
+  });
+
+  it("names both once both are more than 7 years old, dated by the earlier", () => {
     expect(certifications([both], "2030-05-11")).toEqual({
       kind: "out_of_date",
-      reason: "Marjorie Keane's certificate renewal was due May 10, 2030",
+      reason: "Marjorie Keane's written certification and education certificate renewals were due March 20, 2030",
     });
+  });
+
+  it("is Posted again once a new written certification is added", () => {
+    const renewed: ServingDirector = { ...both, certificates: [...both.certificates, { kind: "written_certification", on: "2030-03-25" }] };
+    expect(certifications([renewed], "2030-04-01")).toEqual({ kind: "posted" });
   });
 });
 

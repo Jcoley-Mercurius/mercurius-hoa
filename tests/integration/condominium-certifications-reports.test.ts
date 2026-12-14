@@ -209,6 +209,7 @@ describe("a condominium director's certification (§ 718.112(2)(d)5.b.; D-282)",
       kind: "certified",
       certifiedOn: "2026-10-20",
       renewalDueOn: "2033-10-20",
+      written: { on: "2026-10-10", renewalDueOn: "2033-10-10" },
     });
   });
 
