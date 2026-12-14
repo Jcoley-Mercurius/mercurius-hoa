@@ -55,6 +55,10 @@ describe("a regular Board Meeting's lines (§ 720.303(2)(c), L-5)", () => {
     expect(duties(board(), { websiteNoticeRuleAdopted: true })).toEqual([
       ["hyperlinked_email", FORTY_EIGHT_HOURS.toISOString()],
     ]);
+    // Chapter 720's line is untouched by the condominium rule (D-287).
+    const [line] = noticeDuties(board(), { ...STATUTE, websiteNoticeRuleAdopted: true }, ZONE, HOA);
+    expect(line!.text).toBe("E-mail the notice, with a hyperlink to it on the website, to owners with a consented notice e-mail.");
+    expect(line!.citation).toBe("§ 720.303(2)(c)1; L-5");
   });
 
   it("is mailing and posting 14 days before when a flag needs 14 days, whichever rule is adopted", () => {
@@ -158,9 +162,58 @@ describe("a condominium's lines (§ 718.112(2)(c)–(e), D-264)", () => {
     expect(line!.citation).toBe("§ 718.112(2)(c)1.–2.");
   });
 
-  it("ignores the Chapter 720 bylaws and website settings", () => {
-    const settings = { ...CONDO, boardMeetingBylawsRule: "Posted 3 days ahead.", websiteNoticeRuleAdopted: true };
+  it("ignores the Chapter 720 bylaws settings", () => {
+    const settings = { ...CONDO, boardMeetingBylawsRule: "Posted 3 days ahead." };
     expect(duties(board(), settings)).toEqual([["board_posting", FORTY_EIGHT_HOURS.toISOString()]]);
+  });
+
+  describe("with the § 718.112(2)(c)2. website-notice rule adopted (D-287)", () => {
+    const RULE: Partial<DutySettings> = { ...CONDO, websiteNoticeRuleAdopted: true };
+
+    it("adds the hyperlinked e-mail to a Board Meeting beside the posting, by the same deadline", () => {
+      expect(duties(board(), RULE)).toEqual([
+        ["board_posting", FORTY_EIGHT_HOURS.toISOString()],
+        ["hyperlinked_email", FORTY_EIGHT_HOURS.toISOString()],
+      ]);
+      const [, email] = noticeDuties(board(), { ...STATUTE, ...RULE }, ZONE, wordsFor("718"));
+      expect(email!.text).toBe(
+        "E-mail the notice, with a hyperlink to it on the website, to each unit owner whose e-mail address is in the official records.",
+      );
+      expect(email!.citation).toBe("§ 718.112(2)(c)2.");
+    });
+
+    it("adds it to a 14-day Board Meeting too, without asking for a second affidavit", () => {
+      expect(duties(board(flagged({ assessment: "special", proposedBudget: true })), RULE)).toEqual([
+        ["fourteen_day", FOURTEEN_DAYS.toISOString()],
+        ["hyperlinked_email", FOURTEEN_DAYS.toISOString()],
+        ["budget_notice", FOURTEEN_DAYS.toISOString()],
+        ["affidavit", STARTS_AT.toISOString()],
+      ]);
+      const affidavit = noticeDuties(
+        board(flagged({ assessment: "special", proposedBudget: true })),
+        { ...STATUTE, ...RULE },
+        ZONE,
+        wordsFor("718"),
+      ).at(-1)!;
+      expect(affidavit.citation).toBe("§ 718.112(2)(c)1.; § 718.112(2)(e)1.; § 718.111(12)(g)2.r");
+    });
+
+    it("leaves a Unit Owners' Meeting as it is (L-52)", () => {
+      for (const kind of ["annual", "special", "adjourned"]) {
+        expect(duties(members(kind), RULE)).toEqual(duties(members(kind), CONDO));
+      }
+    });
+
+    it("leaves an emergency Board Meeting with none", () => {
+      expect(duties(board({ meetingKind: "emergency" }), RULE)).toEqual([]);
+    });
+
+    it("never cites Chapter 720", () => {
+      const all = [board(), board(flagged({ assessment: "special" })), members("annual")].flatMap((meeting) =>
+        noticeDuties(meeting, { ...STATUTE, ...RULE }, ZONE, wordsFor("718")),
+      );
+      expect(all.map((line) => line.citation).join(" ")).not.toContain("720");
+    });
   });
 
   it.each([

@@ -238,6 +238,8 @@ export function NoticeSettingsForm({
 }) {
   const { state, action, value, isChecked } = useSection(associationId, "notices");
   const [boardRule, setBoardRule] = useState(isChecked("boardMeetingBylawsOwnRule", settings.boardMeetingBylawsOwnRule));
+  // A condominium's rule is § 718.112(2)(c)2.'s; the stored answer is shared (D-287).
+  const condominium = words.chapter === "718";
   const [adopted, setAdopted] = useState(
     state.values ? state.values.websiteNoticeRuleAdopted === "yes" : settings.websiteNoticeRuleAdoptedOn !== null,
   );
@@ -277,10 +279,13 @@ export function NoticeSettingsForm({
         />
       )}
       <fieldset className="mb-5">
-        <legend className="font-semibold">Has the Board adopted the § 720.303(2)(c)1 website-notice rule?</legend>
+        <legend className="font-semibold">
+          Has the Board adopted the {condominium ? "§ 718.112(2)(c)2." : "§ 720.303(2)(c)1"} website-notice rule?
+        </legend>
         <p className="mt-1 max-w-prose text-muted-foreground">
-          The rule lets Board Meeting notices be posted on the website, with an e-mail carrying a link to each owner whose
-          address is on file.
+          {condominium
+            ? `The rule adds website posting of Board Meeting notices to posting on the condominium property, with an e-mail carrying a link to each ${words.parcelOwner.toLowerCase()} whose e-mail address is in the official records.`
+            : "The rule lets Board Meeting notices be posted on the website, with an e-mail carrying a link to each owner whose address is on file."}
         </p>
         <div className="mt-2 flex gap-6">
           {(["no", "yes"] as const).map((answer) => (
