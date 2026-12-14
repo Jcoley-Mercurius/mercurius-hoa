@@ -13,8 +13,8 @@ import type { GoverningChapter } from "@/server/associations/governing-chapter";
  *   the education certificate, both due 90 days after the director took office,
  *   or 90 days after staff corrected the chapter to 718 if that is later. Either
  *   counts if dated up to 1 year before the director took office; an older one
- *   is kept, but doesn't count. The education certificate is valid for 7 years,
- *   for a director serving without a break too (L-49).
+ *   is kept, but doesn't count. Each is valid for 7 years from its own date,
+ *   for a director serving without a break too (L-49, D-286).
  *
  * Under either chapter, the annual continuing education is due a year after the
  * latest education or continuing-education certificate (L-27, D-219).
@@ -28,6 +28,9 @@ export const CERTIFICATE_DUE_DAYS = 90;
 
 /** How many years an education certificate is valid under each chapter. */
 export const EDUCATION_VALID_YEARS: Record<GoverningChapter, number> = { "720": 4, "718": 7 };
+
+/** How many years a condominium's written certification is valid (§ 718.112(2)(d)5.b.; L-49, D-286). */
+export const WRITTEN_CERTIFICATION_VALID_YEARS = 7;
 
 /** A certificate on a director's entry. */
 export interface EntryCertificate {
@@ -47,6 +50,8 @@ export interface Certification {
   writtenOn: string | null;
   /** YYYY-MM-DD: when a new education certificate is due (S7), or null without one. */
   renewalDueOn: string | null;
+  /** YYYY-MM-DD: when a condominium's new written certification is due (S7), or null without one; always null for Chapter 720. */
+  writtenRenewalDueOn: string | null;
   /** The latest education or continuing-education certificate, counting or not, for S8; or null. */
   lastCertificateOn: string | null;
 }
@@ -59,6 +64,11 @@ export function certificateDueOn(tookOfficeOn: string, correctedTo718On: string 
 /** When a new education certificate is due: 4 years after it under Chapter 720, 7 under Chapter 718. */
 export function renewalDueOn(educationOn: string, chapter: GoverningChapter = "720"): string {
   return addCalendarYears(educationOn, EDUCATION_VALID_YEARS[chapter]);
+}
+
+/** When a condominium's new written certification is due: 7 years after it (§ 718.112(2)(d)5.b.; D-286). */
+export function writtenRenewalDueOn(writtenOn: string): string {
+  return addCalendarYears(writtenOn, WRITTEN_CERTIFICATION_VALID_YEARS);
 }
 
 /** A condominium's certificate counts if dated no more than 1 year before the director took office (§ 718.112(2)(d)5.b.). */
@@ -85,6 +95,7 @@ export function certificationOf(
       educationOn,
       writtenOn: null,
       renewalDueOn: educationOn === null ? null : renewalDueOn(educationOn, chapter),
+      writtenRenewalDueOn: null,
       lastCertificateOn,
     };
   }
@@ -101,11 +112,12 @@ export function certificationOf(
     educationOn,
     writtenOn,
     renewalDueOn: educationOn === null ? null : renewalDueOn(educationOn, chapter),
+    writtenRenewalDueOn: writtenOn === null ? null : writtenRenewalDueOn(writtenOn),
     lastCertificateOn,
   };
 }
 
-/** "written certification and education certificate", as S6 and the entry name what is missing. */
+/** "written certification and education certificate", as S6 and the entry name what is missing, and S7 what is expiring. */
 export function describeMissing(missing: readonly CertificationDocument[]): string {
   return missing.map((document) => (document === "education" ? "education certificate" : "written certification")).join(" and ");
 }
