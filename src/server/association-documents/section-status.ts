@@ -1,5 +1,5 @@
 import { noneAnswerLabel, sectionInfo, sectionsFor, type NoneAnswer, type UploadSection } from "@/lib/association-documents";
-import { addCalendarYears } from "@/lib/calendar-date";
+import { addCalendarYears, earlierDate } from "@/lib/calendar-date";
 import { formatCalendarDate } from "@/lib/format";
 import {
   financialReportDueOn,
@@ -8,7 +8,7 @@ import {
   type MonthDay,
 } from "@/server/associations/fiscal-year";
 import type { GoverningChapter } from "@/server/associations/governing-chapter";
-import { certificationOf, describeMissing, type EntryCertificate } from "./director-certification";
+import { certificationOf, describeMissing, type CertificationDocument, type EntryCertificate } from "./director-certification";
 
 export { certificateDueOn, renewalDueOn } from "./director-certification";
 
@@ -232,13 +232,23 @@ function outOfDateReasons(section: ChecklistSection, facts: SectionFacts, today:
   }
 
   for (const director of facts.directors ?? []) {
-    const { dueOn, missing, renewalDueOn } = certificationOf(director, chapter, facts.correctedTo718On ?? null);
+    const { dueOn, missing, renewalDueOn, writtenRenewalDueOn } = certificationOf(director, chapter, facts.correctedTo718On ?? null);
     if (missing.length > 0) {
       const what = chapter === "718" ? `${describeMissing(missing)} ${missing.length > 1 ? "were" : "was"}` : "certificate was";
       if (dueOn < today) reason(dueOn, `${director.name}'s ${what} due ${formatCalendarDate(dueOn)}`);
-    } else if (renewalDueOn !== null && renewalDueOn < today) {
-      reason(renewalDueOn, `${director.name}'s certificate renewal was due ${formatCalendarDate(renewalDueOn)}`);
+      continue;
     }
+    // Each document renews on its own; the reason names whichever has lapsed, dated by the earlier (D-286, D-288).
+    const lapsed: { document: CertificationDocument; on: string }[] = [];
+    if (writtenRenewalDueOn !== null && writtenRenewalDueOn < today) lapsed.push({ document: "written_certification", on: writtenRenewalDueOn });
+    if (renewalDueOn !== null && renewalDueOn < today) lapsed.push({ document: "education", on: renewalDueOn });
+    if (lapsed.length === 0) continue;
+    const on = lapsed.map((renewal) => renewal.on).reduce(earlierDate);
+    const what =
+      chapter === "718"
+        ? `${describeMissing(lapsed.map((renewal) => renewal.document))} ${lapsed.length > 1 ? "renewals were" : "renewal was"}`
+        : "certificate renewal was";
+    reason(on, `${director.name}'s ${what} due ${formatCalendarDate(on)}`);
   }
 
   return dated.toSorted((a, b) => a.on.localeCompare(b.on) || a.text.localeCompare(b.text)).map(({ text }) => text);

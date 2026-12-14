@@ -178,7 +178,8 @@ export interface WorkspaceSection {
 export type DirectorStanding =
   /** A condominium's names what is still missing (D-282). */
   | { kind: "pending"; dueOn: string; missing?: CertificationDocument[] }
-  | { kind: "certified"; certifiedOn: string; renewalDueOn: string }
+  /** A condominium's also gives the written certification's own date and renewal date (D-288). */
+  | { kind: "certified"; certifiedOn: string; renewalDueOn: string; written?: { on: string; renewalDueOn: string } }
   | { kind: "no_longer_serving"; leftOn: string };
 
 /** One director's entry in section i (D-093), with every certificate added to it. */
@@ -833,14 +834,17 @@ async function directorEntries(
     );
 }
 
-/** A director's standing: no longer serving, certified once nothing is missing, or pending until then (D-093, D-282). */
+/** A director's standing: no longer serving, certified once nothing is missing, or pending until then (D-093, D-282, D-288). */
 function standingOf(
   departure: { leftOn: string } | null,
-  { dueOn, missing, educationOn, renewalDueOn }: Certification,
+  { dueOn, missing, educationOn, renewalDueOn, writtenOn, writtenRenewalDueOn }: Certification,
   chapter: GoverningChapter,
 ): DirectorStanding {
   if (departure) return { kind: "no_longer_serving", leftOn: departure.leftOn };
-  if (missing.length === 0 && educationOn !== null) return { kind: "certified", certifiedOn: educationOn, renewalDueOn: renewalDueOn! };
+  if (missing.length === 0 && educationOn !== null) {
+    const certified = { kind: "certified", certifiedOn: educationOn, renewalDueOn: renewalDueOn! } as const;
+    return writtenOn === null ? certified : { ...certified, written: { on: writtenOn, renewalDueOn: writtenRenewalDueOn! } };
+  }
   return chapter === "718" ? { kind: "pending", dueOn, missing } : { kind: "pending", dueOn };
 }
 
