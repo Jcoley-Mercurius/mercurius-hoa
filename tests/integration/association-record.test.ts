@@ -36,8 +36,8 @@ afterAll(() => database.close());
 const PHOTO = await readFile(new URL("../../src/seed/files/heron-reach-homepage.jpg", import.meta.url));
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
 
-async function managed() {
-  const { associationId, subdomain } = await createTestAssociation(run);
+async function managed(governingChapter?: "720" | "718") {
+  const { associationId, subdomain } = await createTestAssociation(run, { governingChapter });
   const manager = await invitedManager({ run, mailer }, associationId);
   return { associationId, subdomain, manager };
 }
@@ -150,6 +150,28 @@ describe("notice settings (D-069, D-079)", () => {
     await expect(
       run(editAssociationRecord, manager, { associationId, changes: { websiteNoticeRuleAdoptedOn: date } }),
     ).rejects.toThrow(message);
+  });
+
+  it("keeps a condominium's stored Board Meeting rule when its notice settings leave it out (D-289)", async () => {
+    const { associationId, manager } = await managed("718");
+    await run(editAssociationRecord, manager, {
+      associationId,
+      changes: { boardMeetingBylawsOwnRule: true, boardMeetingBylawsRuleSummary: "Mailed 10 days before." },
+    });
+    // A condominium's form doesn't ask, so its save carries no Board Meeting rule keys.
+    await run(editAssociationRecord, manager, {
+      associationId,
+      changes: { membersMeetingNoticeDays: 21, membersMeetingBylawsOwnRule: false, websiteNoticeRuleAdoptedOn: null },
+    });
+
+    expect(await getAssociationRecord(database, associationId)).toMatchObject({
+      membersMeetingNoticeDays: 21,
+      boardMeetingBylawsOwnRule: true,
+      boardMeetingBylawsRuleSummary: "Mailed 10 days before.",
+    });
+    expect((await lastAudit(associationId))?.detail).toEqual({
+      changes: { membersMeetingNoticeDays: { from: 14, to: 21 } },
+    });
   });
 });
 

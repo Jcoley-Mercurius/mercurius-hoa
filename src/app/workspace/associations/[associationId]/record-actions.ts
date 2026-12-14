@@ -43,11 +43,18 @@ function changesFor(section: RecordSection, form: FormData): AssociationRecordCh
     }
     case "notices": {
       const adopted = text(form, "websiteNoticeRuleAdopted") === "yes";
+      // Only a Chapter 720 form asks about the bylaws' Board Meeting rule; a condominium's
+      // stored answer is left alone, not cleared (D-289).
+      const boardRuleAsked = text(form, "boardMeetingBylawsAsked") === "yes";
       return {
         membersMeetingNoticeDays: Number(text(form, "membersMeetingNoticeDays").trim()),
         membersMeetingBylawsOwnRule: checked(form, "membersMeetingBylawsOwnRule"),
-        boardMeetingBylawsOwnRule: checked(form, "boardMeetingBylawsOwnRule"),
-        boardMeetingBylawsRuleSummary: text(form, "boardMeetingBylawsRuleSummary"),
+        ...(boardRuleAsked
+          ? {
+              boardMeetingBylawsOwnRule: checked(form, "boardMeetingBylawsOwnRule"),
+              boardMeetingBylawsRuleSummary: text(form, "boardMeetingBylawsRuleSummary"),
+            }
+          : {}),
         websiteNoticeRuleAdoptedOn: adopted ? text(form, "websiteNoticeRuleAdoptedOn") : null,
       };
     }
