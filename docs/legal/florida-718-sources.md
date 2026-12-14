@@ -11,10 +11,13 @@ Retrieved on 2026-12-11 from the Florida Senate's statutes site, showing **The 2
 | Section | Official URL | Last amendment in history note |
 | --- | --- | --- |
 | § 718.103 Definitions | <https://www.flsenate.gov/Laws/Statutes/2026/718.103> | s. 5, ch. 2025-175 |
+| § 718.110 Amendment of declarations | <https://www.flsenate.gov/Laws/Statutes/2026/718.110> | s. 6, ch. 2025-175 |
 | § 718.111 The association (official records, website, financial reporting) | <https://www.flsenate.gov/Laws/Statutes/2026/718.111> | s. 189, ch. 2026-168 |
 | § 718.112 Bylaws (board and unit owner meetings, notice) | <https://www.flsenate.gov/Laws/Statutes/2026/718.112> | s. 43, ch. 2026-14 |
 | § 718.3026 Contracts for products and services; in writing; bids; exceptions | <https://www.flsenate.gov/Laws/Statutes/2026/718.3026> | s. 5, ch. 2018-96 |
 | § 718.501 Authority, responsibility, and duties of Division of Florida Condominiums, Timeshares, and Mobile Homes | <https://www.flsenate.gov/Laws/Statutes/2026/718.501> | s. 44, ch. 2026-14 |
+
+§ 718.110, § 718.111(13) and § 718.112(2)(d)5.b. were read on 2026-12-13 for [#173](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/173), from the same 2026 text.
 
 Not read: Chapter 721 (timeshare definitions beyond § 718.103(29)–(30)), § 553.899 and § 718.301(4)(p) (the inspection reports themselves), § 718.3027, and the Division's rules in Fla. Admin. Code ch. 61B, which § 718.112 delegates for video conference and meetings.
 
@@ -83,6 +86,12 @@ As in `florida-720-sources.md`:
 - **Statutory requirement**: "The official records specified in subparagraphs (a)1.-6. must be permanently maintained from the inception of the association. Bids for work to be performed or for materials, equipment, or services must be maintained for at least 1 year after receipt of the bid. All other official records must be maintained within the state for at least 7 years." (b) The in-state words reach condominiums through L-7 (D-270).
 - **Statutory requirement**: Not accessible to unit owners, so never posted ((g)3.): attorney-client and work-product records; information obtained in approving a lease, sale or transfer; personnel records; owners' medical records; "Social security numbers, driver license numbers, credit card numbers, e-mail addresses, telephone numbers, facsimile numbers, emergency contact information, addresses of a unit owner other than as provided to fulfill the association's notice requirements, and other personal identifying information of any person," excluding name, unit designation, mailing and property address and notice addresses; electronic security measures; software and operating systems; and § 718.121(4)(c) acknowledgments. (c)5.a–h. This is the condominium redaction checklist (D-268).
 
+## § 718.111(13) — Financial reporting
+
+- **Statutory requirement**: "Within 90 days after the end of the fiscal year, or annually on a date provided in the bylaws, the association shall prepare and complete, or contract for the preparation and completion of, a financial report for the preceding fiscal year." The same period as § 720.303(7), so S4 keeps its due date (D-283).
+- **Statutory requirement**: "Within 21 days after the final financial report is completed by the association or received from the third party, but not later than 180 days after the end of the fiscal year or other date as provided in the bylaws, the association shall deliver to each unit owner by United States mail or personal delivery … a copy of the most recent financial report, or a notice that a copy of the most recent financial report will be, as requested by the owner, mailed, hand delivered, or electronically delivered via the Internet to the unit owner, without charge, within 5 business days after receipt of a written request from the unit owner." C3 is due 21 days after the report's own date, and no later than 180 days after its fiscal year ends (D-283). Chapter 720's limit is 120 days.
+- **Statutory requirement**: "Evidence of compliance with this delivery requirement must be made by an affidavit executed by an officer or director of the association." Ticking a condominium's C3 takes the affidavit, which is posted under Affidavits ((12)(g)2.r; D-283).
+
 ## § 718.112(2)(b)–(e) — Meetings and notice
 
 - **Statutory requirement**: "In a residential condominium association of more than 10 units, the board of administration shall meet at least once each quarter. At least four times each year, the meeting agenda must include an opportunity for members to ask questions of the board." (2)(c). See D-267.
@@ -95,6 +104,19 @@ As in `florida-720-sources.md`:
 - **Statutory requirement**: Budget meeting: at least 14 days before, notice and a copy of the proposed annual budget are hand delivered, mailed or e-mailed to each unit owner, with an affidavit. The budget may be considered at a meeting of the board or of the unit owners. (2)(e)1. See D-273.
 - **Statutory requirement**: Annual meeting notice "must include an agenda; be mailed, hand delivered, or electronically transmitted to each unit owner at least 14 days before the annual meeting; and be posted in a conspicuous place on the condominium property … at least 14 continuous days before." An affidavit or USPS certificate of mailing is required. (2)(d)4. Unit owner meetings may be held by video conference; an annual meeting so held needs a board quorum physically present, and is recorded and kept as an official record. (2)(d)2.
 - **Statutory requirement**: Notice of a unit owner meeting other than the annual meeting is mailed, hand delivered or e-mailed and posted conspicuously on the condominium property within the time the bylaws set, or at least 14 continuous days before if the bylaws are silent, with an affidavit or USPS certificate of mailing. (2)(d)4. The product uses the **Association**'s bylaws setting for the delivery period and 14 days for the website (#152).
+
+## § 718.112(2)(d)5.b. — Director certification
+
+- **Statutory requirement**: A director of a residential condominium's board shall "(I) Certify in writing to the secretary of the association that he or she has read the association's declaration of condominium, articles of incorporation, bylaws, and current written policies; that he or she will work to uphold such documents and policies to the best of his or her ability; and that he or she will faithfully discharge his or her fiduciary responsibility to the association's members," and "(II) Submit to the secretary of the association a certificate of having satisfactorily completed the educational curriculum administered by the division or a division-approved condominium education provider. The educational curriculum must be at least 4 hours long …" Unlike § 720.3033(1)(a), where either one is enough, a condominium director needs both (D-282).
+- **Statutory requirement**: "Each newly elected or appointed director must submit to the secretary of the association the written certification and educational certificate within 1 year before being elected or appointed or 90 days after the date of election or appointment." S6 is due 90 days after taking office, and a certificate dated more than 1 year before doesn't clear it (D-282).
+- **Statutory requirement**: "The written certification and educational certificate is valid for 7 years after the date of issuance and does not have to be resubmitted as long as the director serves on the board without interruption during the 7-year period." S7 is due 7 years after the education certificate (D-282, L-49).
+- **Statutory requirement**: "One year after submission of the most recent written certification and educational certificate, and annually thereafter, a director … must submit to the secretary of the association a certificate of having satisfactorily completed at least 1 hour of continuing education … relating to any recent changes to this chapter and the related administrative rules during the past year." S8 keeps its timing (D-219, D-282).
+- **Statutory requirement**: "A director … who fails to timely file the written certification and educational certificate is suspended from service on the board until he or she complies with this sub-subparagraph. The board may temporarily fill the vacancy during the period of suspension." An overdue S6 says so; the app never changes the director's status (D-282).
+- **Statutory requirement**: "The secretary shall cause the association to retain a director's written certification and educational certificate for inspection by the members for 7 years after a director's election or the duration of the director's uninterrupted tenure, whichever is longer. Failure to have such written certification and educational certificate on file does not affect the validity of any board action." Both are posted under item j and kept as the other certificates are.
+
+## § 718.110 and § 718.112(2)(e)–(f) — No copy after adoption
+
+- **Statutory requirement**: Chapter 718 has no counterpart to § 720.306(1)(b) or § 720.303(6)(a). § 718.110 sends copies only of a court's correction decree, and notices only to mortgagees. The budget duties of § 718.112(2)(e)–(f) all come before the meeting: the 14-day notice with the proposed budget, which D-273 covers. So a condominium has no C1 or C2 (D-283).
 
 ## § 718.3026 — Competitive bids
 
@@ -109,7 +131,7 @@ As in `florida-720-sources.md`:
 
 ## Interpretations – needs legal review
 
-L-34 to L-38 were approved for counsel in D-270. L-39 to L-46 are proposed by this research and are not yet confirmed. Existing questions in `florida-720-sources.md` that also reach condominiums: L-1 (public versus protected postings), L-4 (bid threshold measurement), L-6 (a firm's **Manager** as an "employee of the association"), L-7 (in-state storage), L-8 (written request) and L-23 (counting notice periods).
+L-34 to L-38 were approved for counsel in D-270. L-39 to L-46 are proposed by this research and are not yet confirmed, and L-49 by [#173](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/173). Existing questions in `florida-720-sources.md` that also reach condominiums: L-1 (public versus protected postings), L-4 (bid threshold measurement), L-6 (a firm's **Manager** as an "employee of the association"), L-7 (in-state storage), L-8 (written request) and L-23 (counting notice periods).
 
 | # | Question | Our working reading | Text |
 | --- | --- | --- | --- |
@@ -126,6 +148,7 @@ L-34 to L-38 were approved for counsel in D-270. L-39 to L-46 are proposed by th
 | L-44 (proposed) | In a phased condominium, which units count toward 25: units declared so far, or units planned for later phases? | Units in the condominium as declared and amended so far; planned phases count once added. The declared count is the **Manager**'s statement (D-259). | § 718.111(12)(g)1.; § 718.103(31) |
 | L-45 (proposed) | Does "at least once each quarter" mean each calendar quarter (January to March, and so on), or any rolling three months? | Calendar quarters: the plain sense of "quarter" in an association's fiscal and reporting language. The **Reminder** and the owner-questions warning count Board Meetings by calendar quarter (D-267, D-274). | § 718.112(2)(c) |
 | L-46 (proposed) | Does an adjourned **Unit Owners' Meeting** need a fresh notice? | Only if the adjournment was not announced before the meeting adjourned: an unannounced reconvening is a meeting "other than an annual meeting" and takes the (2)(d)4. notice; an announced one needs none, as under Chapter 720. | § 718.112(2)(d)4. |
+| L-49 (proposed) | Must a condominium director serving without a break retake the course 7 years after completing it? | Yes: "does not have to be resubmitted" covers re-election within the 7 years, not a term running past them. S7 is due 7 years after the education certificate (D-282). | § 718.112(2)(d)5.b. |
 
 ## Product choices
 
@@ -145,3 +168,5 @@ Recorded in `docs/product/decisions.md`. Product choices that touch Chapter 718 
 - A condominium's notice affidavit is **Published** under Affidavits when uploaded (D-275).
 - A meeting recording is **Published** from its **Notice** as a link or a file of any type, under Meeting recordings (D-276). The recording **Reminder** is due 30 days after the meeting and drops after 12 months (D-277).
 - Two launch checklist lines: the website address in the Division online account, and the **Board** rule designating the notice posting location (D-269).
+- A director's entry takes the written certification as well as the education certificate. S6 names whatever is missing, and once overdue says the director is suspended; S7 is due at 7 years and S8 asks for 1 hour on recent changes to Chapter 718 (D-282).
+- C3 is ticked with the delivery affidavit, which is **Published** under Affidavits, or saved for S12 before launch. A condominium gets no C1 or C2 (D-283).

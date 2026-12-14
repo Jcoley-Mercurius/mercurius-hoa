@@ -14,6 +14,7 @@ import {
 } from "@/server/association-documents/queries";
 import type { SectionStatus } from "@/server/association-documents/section-status";
 import { fiscalYearMonths, fiscalYearOf } from "@/server/associations/fiscal-year";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { getAssociationRecord } from "@/server/associations/queries";
 import { localDate } from "@/server/clock/calendar";
 import { peopleServices } from "@/server/people/runtime";
@@ -148,17 +149,29 @@ export default async function AssociationDocumentsPage({ params }: Props) {
 
       <section aria-labelledby="duties-heading" className="mt-12 border-t border-border pt-8">
         <h2 id="duties-heading" className="mb-2 text-2xl font-semibold">
-          Copies or notice to members
+          Copies or notice to {chapter === "718" ? "Unit Owners" : "members"}
         </h2>
-        <p className="mb-4 max-w-prose text-muted-foreground">
-          Each amendment, adopted budget and financial report must also go to every member, as a copy or a notice that
-          it is available. Posting it in the Owner Area doesn&apos;t count. Tick each one when it is done. It never stops
-          anything.
-        </p>
-        {duties.length === 0 ? (
-          <p className="text-muted-foreground">None yet: they appear when you upload an amendment, a budget or a financial report.</p>
+        {chapter === "718" ? (
+          <p className="mb-4 max-w-prose text-muted-foreground">
+            Each financial report must also go to every Unit Owner, as a copy or a notice that it is available, with an
+            officer&apos;s or director&apos;s affidavit as the proof (§ 718.111(13)). Posting it in the Owner Area
+            doesn&apos;t count. Tick each one, with the affidavit, when it is done. It never stops anything.
+          </p>
         ) : (
-          <DutiesTable associationId={associationId} duties={duties} today={today} timeZone={timeZone} />
+          <p className="mb-4 max-w-prose text-muted-foreground">
+            Each amendment, adopted budget and financial report must also go to every member, as a copy or a notice that
+            it is available. Posting it in the Owner Area doesn&apos;t count. Tick each one when it is done. It never stops
+            anything.
+          </p>
+        )}
+        {duties.length === 0 ? (
+          <p className="text-muted-foreground">
+            {chapter === "718"
+              ? "None yet: one appears when you upload a financial report."
+              : "None yet: they appear when you upload an amendment, a budget or a financial report."}
+          </p>
+        ) : (
+          <DutiesTable associationId={associationId} chapter={chapter} duties={duties} today={today} timeZone={timeZone} />
         )}
       </section>
 
@@ -240,7 +253,7 @@ export default async function AssociationDocumentsPage({ params }: Props) {
               </h3>
               {status && <p className="mt-1">{describeStatus(status)}</p>}
               {isDirectorCertifications(info.section) ? (
-                <DirectorsSection associationId={associationId} directors={directors} />
+                <DirectorsSection associationId={associationId} chapter={chapter} directors={directors} />
               ) : documents.length === 0 ? (
                 <p className="mt-2 text-muted-foreground">No documents uploaded.</p>
               ) : (
@@ -405,7 +418,15 @@ function describeOwnerArea(document: WorkspaceDocument, timeZone: string): strin
   return waiting ? `${shown}. Version ${document.version} not published.` : shown;
 }
 
-function DirectorsSection({ associationId, directors }: { associationId: string; directors: WorkspaceDirector[] }) {
+function DirectorsSection({
+  associationId,
+  chapter,
+  directors,
+}: {
+  associationId: string;
+  chapter: GoverningChapter;
+  directors: WorkspaceDirector[];
+}) {
   return (
     <>
       {directors.length === 0 ? (
@@ -458,32 +479,39 @@ function DirectorsSection({ associationId, directors }: { associationId: string;
         One entry per director. Add their certificates from the entry. This doesn&apos;t change who can authorise a
         Publish: that director is always typed.
       </p>
-      <AddDirectorForm associationId={associationId} />
+      <AddDirectorForm associationId={associationId} chapter={chapter} />
     </>
   );
 }
 
 function DutiesTable({
   associationId,
+  chapter,
   duties,
   today,
   timeZone,
 }: {
   associationId: string;
+  chapter: GoverningChapter;
   duties: WorkspaceDuty[];
   today: string;
   timeZone: string;
 }) {
+  const owners = chapter === "718" ? "Unit Owners" : "members";
   return (
     <table className="w-full border-collapse text-left">
-      <caption className="sr-only">Copies or notice to members for each amendment, budget and financial report</caption>
+      <caption className="sr-only">
+        {chapter === "718"
+          ? "Copies or notice to Unit Owners for each financial report"
+          : "Copies or notice to members for each amendment, budget and financial report"}
+      </caption>
       <thead>
         <tr className="border-b-2 border-foreground/60">
           <th scope="col" className="py-2 pr-4">
             Document
           </th>
           <th scope="col" className="py-2 pr-4">
-            What goes to members
+            What goes to {owners}
           </th>
           <th scope="col" className="py-2">
             Done
@@ -513,6 +541,15 @@ function DutiesTable({
                   <span className="block text-sm text-muted-foreground">
                     Ticked by {duty.done.recordedByName}, {formatInstant(duty.done.recordedAt, timeZone)}
                   </span>
+                  {duty.done.affidavit && (
+                    <Link
+                      href={`/associations/${associationId}/documents/${duty.done.affidavit.documentId}`}
+                      prefetch={false}
+                      className="block"
+                    >
+                      Delivery affidavit
+                    </Link>
+                  )}
                 </>
               ) : duty.notDone ? (
                 <>
@@ -523,7 +560,14 @@ function DutiesTable({
                 </>
               ) : (
                 <>
-                  <TickDutyForm associationId={associationId} documentId={duty.documentId} title={duty.title} today={today} />
+                  {duty.needsAffidavit ? (
+                    // The affidavit form is long: it has the document's page to itself (D-283).
+                    <Link href={`/associations/${associationId}/documents/${duty.documentId}#duty-heading`} prefetch={false}>
+                      Tick done with the delivery affidavit
+                    </Link>
+                  ) : (
+                    <TickDutyForm associationId={associationId} documentId={duty.documentId} title={duty.title} today={today} />
+                  )}
                   {duty.dueOn < today && <DutyNotDoneForm associationId={associationId} documentId={duty.documentId} title={duty.title} />}
                 </>
               )}

@@ -8,7 +8,7 @@ import type { Words } from "@/lib/words";
 import {
   publishConditions,
   publishMeetingRecording,
-  publishNoticeAffidavit,
+  fileAffidavit,
 } from "@/server/association-documents/commands";
 import { withChapter } from "@/server/associations/governing-chapter";
 import { siteStatus } from "@/server/associations/site-status";
@@ -1051,7 +1051,7 @@ export const uploadNoticeAffidavit = defineCommand<
     }
 
     const document = publishing
-      ? await publishNoticeAffidavit(
+      ? await fileAffidavit(
           context,
           { title: publishing.title, signedOn: publishing.signedOn, file, accessibility },
           publishing.conditions,

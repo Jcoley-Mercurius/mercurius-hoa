@@ -289,7 +289,7 @@ export async function directorLeftAction(
   return { problem: null, saved: "Marked no longer serving. Their certificates have left the Owner Area and stay here." };
 }
 
-/** Ticks a copy-or-notice duty done on a date (D-097). */
+/** Ticks a copy-or-notice duty done on a date (D-097), a condominium's financial report delivery with its affidavit (D-283). */
 export async function tickDutyAction(
   associationId: string,
   documentId: string,
@@ -297,13 +297,37 @@ export async function tickDutyAction(
   form: FormData,
 ): Promise<FormState> {
   const actor = await managerActor(associationId);
-  let doneOn = "";
-  const refused = await attempt(async () => {
-    ({ doneOn } = await peopleServices().run(tickCopyOrNotice, actor, { associationId, documentId, doneOn: text(form, "doneOn") }));
-  }, typedValues(form));
+  const ticked = form.getAll("redactionConfirmed").map(String);
+  let result = { doneOn: "", affidavitDocumentId: null as string | null, affidavitPublished: false };
+  const refused = await attempt(
+    async () => {
+      result = await peopleServices().run(tickCopyOrNotice, actor, {
+        associationId,
+        documentId,
+        doneOn: text(form, "doneOn"),
+        // A condominium's financial report delivery is ticked with its affidavit (D-283).
+        affidavit: form.has("signedOn")
+          ? {
+              uploadId: text(form, "affidavitUploadId"),
+              fileName: text(form, "affidavitUploadIdName"),
+              signedOn: text(form, "signedOn"),
+              authorisingDirector: form.has("authorisingDirector") ? text(form, "authorisingDirector") : null,
+              redactionConfirmed: ticked,
+            }
+          : null,
+      });
+    },
+    // Every ticked item, one per line, to tick again after a problem.
+    { ...typedValues(form), redactionConfirmed: ticked.join("\n") },
+  );
   if (refused) return refused;
   refresh();
-  return { problem: null, saved: `Ticked: done on ${formatCalendarDate(doneOn)}.` };
+  const affidavit = result.affidavitDocumentId
+    ? result.affidavitPublished
+      ? " The affidavit is published to the Owner Area under Affidavits."
+      : " The affidavit is saved under Affidavits, to publish once the site has launched."
+    : "";
+  return { problem: null, saved: `Ticked: done on ${formatCalendarDate(result.doneOn)}.${affidavit}` };
 }
 
 /** Closes an overdue copy-or-notice duty as Not done, with the reason (D-135). */

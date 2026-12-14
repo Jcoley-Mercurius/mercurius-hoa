@@ -214,8 +214,12 @@ describe("director certificates (D-093, D-094; § 720.3033(1)(a))", () => {
 
   const certifications = (directors: ServingDirector[], today: string, postedCount = 1) =>
     sectionStatus("director_certifications", { postedCount, noneAsOf: null, directors }, today, "720");
-  const certified = { name: "Marjorie Keane", tookOfficeOn: "2023-03-09", certifiedOn: "2023-05-10" };
-  const pending = { name: "Tasha Brooks", tookOfficeOn: "2026-10-07", certifiedOn: null };
+  const certified: ServingDirector = {
+    name: "Marjorie Keane",
+    tookOfficeOn: "2023-03-09",
+    certificates: [{ kind: "education", on: "2023-05-10" }],
+  };
+  const pending: ServingDirector = { name: "Tasha Brooks", tookOfficeOn: "2026-10-07", certificates: [] };
 
   it("is Posted while a pending director is within the 90 days, on the 90th day included", () => {
     expect(certifications([certified, pending], "2027-01-05")).toEqual({ kind: "posted" });
@@ -246,6 +250,69 @@ describe("director certificates (D-093, D-094; § 720.3033(1)(a))", () => {
 
   it("is Missing with no certificate posted", () => {
     expect(certifications([pending], "2026-11-16", 0)).toEqual({ kind: "missing" });
+  });
+});
+
+describe("a condominium's director certifications (§ 718.112(2)(d)5.b.; D-282)", () => {
+  const certifications = (directors: ServingDirector[], today: string, correctedTo718On: string | null = null) =>
+    sectionStatus("director_certifications", { postedCount: 1, noneAsOf: null, directors, correctedTo718On }, today, "718");
+  const both: ServingDirector = {
+    name: "Marjorie Keane",
+    tookOfficeOn: "2023-03-09",
+    certificates: [
+      { kind: "written_certification", on: "2023-03-20" },
+      { kind: "education", on: "2023-05-10" },
+    ],
+  };
+  const educationOnly: ServingDirector = {
+    name: "Tasha Brooks",
+    tookOfficeOn: "2026-10-07",
+    certificates: [{ kind: "education", on: "2026-10-20" }],
+  };
+
+  it("is Out of date once a director is past the 90-day date without the written certification, naming it", () => {
+    expect(certifications([both, educationOnly], "2027-01-05")).toEqual({ kind: "posted" });
+    expect(certifications([both, educationOnly], "2027-01-06")).toEqual({
+      kind: "out_of_date",
+      reason: "Tasha Brooks's written certification was due January 5, 2027",
+    });
+  });
+
+  it("names both when neither is posted", () => {
+    expect(certifications([{ ...educationOnly, certificates: [] }], "2027-01-06")).toEqual({
+      kind: "out_of_date",
+      reason: "Tasha Brooks's written certification and education certificate were due January 5, 2027",
+    });
+  });
+
+  it("doesn't count a certificate dated more than 1 year before taking office", () => {
+    const early: ServingDirector = {
+      ...educationOnly,
+      certificates: [
+        { kind: "written_certification", on: "2025-10-06" },
+        { kind: "education", on: "2025-10-07" },
+      ],
+    };
+    expect(certifications([early], "2027-01-06")).toEqual({
+      kind: "out_of_date",
+      reason: "Tasha Brooks's written certification was due January 5, 2027",
+    });
+  });
+
+  it("is due 90 days after a correction to Chapter 718, if that is later", () => {
+    expect(certifications([{ ...educationOnly, certificates: [] }], "2027-03-01", "2026-12-13")).toEqual({ kind: "posted" });
+    expect(certifications([{ ...educationOnly, certificates: [] }], "2027-03-14", "2026-12-13")).toMatchObject({
+      reason: "Tasha Brooks's written certification and education certificate were due March 13, 2027",
+    });
+  });
+
+  it("is Out of date once the education certificate is more than 7 years old, not 4", () => {
+    expect(certifications([both], "2027-05-11")).toEqual({ kind: "posted" });
+    expect(certifications([both], "2030-05-10")).toEqual({ kind: "posted" });
+    expect(certifications([both], "2030-05-11")).toEqual({
+      kind: "out_of_date",
+      reason: "Marjorie Keane's certificate renewal was due May 10, 2030",
+    });
   });
 });
 

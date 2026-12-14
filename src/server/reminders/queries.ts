@@ -6,6 +6,7 @@ import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import {
   associationCalendar,
   associationDocumentsIn,
+  correctedTo718On,
   isClosed,
   standingNoneConfirmations,
   type WorkspaceDocument,
@@ -510,6 +511,7 @@ async function loadDocuments(tx: Tx, associationId: string, now: Date, timeZone:
   const serving = new Set(listing.directors.filter((director) => director.departure === null).map((director) => director.id));
   return {
     chapter,
+    correctedTo718On: await correctedTo718On(tx, { chapter, timeZone }),
     launch: launch && { ...launch, previousWebsiteClosed },
     calendar,
     sections: listing.checklist,
@@ -528,11 +530,9 @@ async function loadDocuments(tx: Tx, associationId: string, now: Date, timeZone:
         id: director.id,
         name: director.directorName,
         tookOfficeOn: director.tookOfficeOn,
-        educationOn: director.standing.kind === "certified" ? director.standing.certifiedOn : null,
-        lastCertificateOn: director.certificates.reduce<string | null>(
-          (latest, { documentDate }) => (latest && latest > documentDate ? latest : documentDate),
-          null,
-        ),
+        educationOn: director.certification.educationOn,
+        writtenOn: director.certification.writtenOn,
+        lastCertificateOn: director.certification.lastCertificateOn,
       })),
     noneConfirmed: listing.checklist.flatMap(({ section }) => {
       if (!reconfirmsNone(section, chapter)) return [];

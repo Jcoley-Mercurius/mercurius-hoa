@@ -297,16 +297,22 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
       {duty && (
         <section aria-labelledby="duty-heading" className="mt-12 border-t border-border pt-8">
           <h2 id="duty-heading" className="mb-2 text-2xl font-semibold">
-            Copies or notice to members
+            Copies or notice to {chapter === "718" ? "Unit Owners" : "members"}
           </h2>
           <p className="mb-4 max-w-prose">
             {duty.description} ({duty.citation}). Posting it in the Owner Area doesn&apos;t count: the copies or notice go
-            to each member.
+            to each {chapter === "718" ? "Unit Owner" : "member"}.
           </p>
           {duty.done ? (
             <p className="font-semibold">
               Done on {formatCalendarDate(duty.done.doneOn)}, ticked by {duty.done.recordedByName}{" "}
               {formatInstant(duty.done.recordedAt, timeZone)}.
+              {duty.done.affidavit && (
+                <>
+                  {" "}
+                  Delivery affidavit: <Link href={documentLink(duty.done.affidavit.documentId)}>{duty.done.affidavit.title}</Link>.
+                </>
+              )}
             </p>
           ) : duty.notDone ? (
             <p className="font-semibold">
@@ -318,7 +324,17 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
               <p className={duty.dueOn < today ? "mb-4 font-semibold text-problem" : "mb-4"}>
                 {duty.dueOn < today ? "Overdue: was due" : "Due"} {formatCalendarDate(duty.dueOn)}.
               </p>
-              <TickDutyForm associationId={associationId} documentId={document.id} title={document.title} today={today} />
+              <TickDutyForm
+                associationId={associationId}
+                documentId={document.id}
+                title={document.title}
+                today={today}
+                affidavit={
+                  duty.needsAffidavit
+                    ? { chapter, live: record?.siteStatus === "live", authorisingDirector: null }
+                    : null
+                }
+              />
               {duty.dueOn < today && <DutyNotDoneForm associationId={associationId} documentId={document.id} title={document.title} />}
             </>
           )}
