@@ -11,6 +11,7 @@ import {
 } from "@/lib/bid-requests";
 import { formatCalendarDate } from "@/lib/format";
 import { formatDollars } from "@/lib/money";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import type { BidRequestState, CandidateOutcome } from "@/server/db/schema.generated";
 import type { BidVersionView, CandidateView, ScopeLineView } from "./queries";
 
@@ -43,6 +44,8 @@ export interface AttributedNote {
 }
 
 export interface BidComparisonInput {
+  /** The Association's governing chapter, which the statement cites. */
+  governingChapter: GoverningChapter;
   state: BidRequestState;
   /** Today on the Association's calendar, YYYY-MM-DD: the date the comparison is "as of". */
   today: string;
@@ -131,9 +134,16 @@ export const SUMMARY_ROWS = [
 
 type SummaryKey = (typeof SUMMARY_ROWS)[number]["key"];
 
-export const NEUTRALITY_STATEMENT =
-  "This comparison does not rank, score or recommend a Vendor. Vendors are listed alphabetically, and each " +
-  "column shows only that Vendor's own Bid. The Board need not select the lowest Bid (§ 720.3055(1)).";
+/**
+ * What the comparison is and isn't (D-022). Both chapters say the association
+ * need not accept the lowest bid: § 720.3055(1) and § 718.3026(1).
+ */
+export function neutralityStatement(chapter: GoverningChapter): string {
+  return (
+    "This comparison does not rank, score or recommend a Vendor. Vendors are listed alphabetically, and each " +
+    `column shows only that Vendor's own Bid. The Board need not select the lowest Bid (${chapter === "718" ? "§ 718.3026(1)" : "§ 720.3055(1)"}).`
+  );
+}
 
 // Alphabetical as a reader expects: case and accents aside, "Lot 2" before "Lot 10".
 const alphabetical = new Intl.Collator("en-US", { sensitivity: "base", numeric: true });
@@ -161,7 +171,7 @@ export function bidComparison(input: BidComparisonInput): BidComparison {
 
   return {
     stamp: stamp(input.state, input.today, input.closedOn),
-    statement: NEUTRALITY_STATEMENT,
+    statement: neutralityStatement(input.governingChapter),
     vendors: bidders.map(({ candidate }) => ({
       candidateId: candidate.id,
       businessName: candidate.businessName,

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { AgendaStatements } from "@/components/agenda-statements";
+import { ownerContactsLaw } from "@/lib/association-documents";
 import { formatCalendarDate, formatFileSize, formatInstant } from "@/lib/format";
 import { listParts, meetingName, meetingTypeName, meetingWhen } from "@/lib/meetings";
 import type { Words } from "@/lib/words";
@@ -998,7 +999,7 @@ function NoticeDuties({
             <CheckboxField
               name="includeEmails"
               label="Include consented notice e-mails"
-              hint="Only owners who consented in writing to notice by e-mail have one. Keep the list private: it is Roster data, never posted (§ 720.303(5)(g)6)."
+              hint={`Only owners who consented in writing to notice by e-mail have one. Keep the list private: it is Roster data, never posted (${ownerContactsLaw(words.chapter)}).`}
             />
             <SubmitButton>Download the mailing list</SubmitButton>
           </form>

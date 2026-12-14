@@ -593,6 +593,15 @@ export function redactionChecklistLaw(chapter: GoverningChapter): { name: string
 }
 
 /**
+ * The item of the chapter's list that keeps owners' e-mail addresses and
+ * telephone numbers from other owners, cited wherever an export or download
+ * can include them (D-061, D-268).
+ */
+export function ownerContactsLaw(chapter: GoverningChapter): string {
+  return chapter === "718" ? "§ 718.111(12)(c)5.e" : "§ 720.303(5)(g)6";
+}
+
+/**
  * The day a document's 12 months in the Owner Area count from, for a document
  * owners see for a year only: a list of bids from the previous website, from the
  * day bidding closed (D-145); a condominium's summary of another bid, from the

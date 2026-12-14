@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { ownerContactsLaw } from "@/lib/association-documents";
 import { parcelCountNotes } from "@/server/associations/parcel-count";
 import { getAssociationRecord } from "@/server/associations/queries";
 import { peopleServices } from "@/server/people/runtime";
@@ -161,7 +162,7 @@ export default async function RosterPage({ params, searchParams }: Props) {
           <CheckboxField
             name="includeContacts"
             label="Include notice e-mails and telephones"
-            hint="With each e-mail's consent date and source. Keep the file private: owners' e-mail addresses and telephone numbers are not accessible to other owners (§ 720.303(5)(g)6)."
+            hint={`With each e-mail's consent date and source. Keep the file private: owners' e-mail addresses and telephone numbers are not accessible to other owners (${ownerContactsLaw(words.chapter)}).`}
           />
           <SubmitButton>Download the Roster CSV</SubmitButton>
         </form>

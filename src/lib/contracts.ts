@@ -3,9 +3,8 @@ import type { GoverningChapter } from "@/server/associations/governing-chapter";
 
 /**
  * Contracts (D-047, D-049, D-086, D-096): the j and k flags and the sections
- * they list a Contract in, and the warning a renewal without a 30-day
- * cancellation right records. Pure, and shared by the Workspace, the Owner Area
- * and the commands.
+ * they list a Contract in, and the warning a renewal records (D-049, D-284).
+ * Pure, and shared by the Workspace, the Owner Area and the commands.
  */
 
 /** A Contract's j and k flags (D-096). */
@@ -75,3 +74,18 @@ export function isFlaggedFor(flags: ContractFlags, section: UploadSection): bool
 export const RENEWAL_WITHOUT_CANCELLATION_WARNING =
   "This renewal doesn't let the Board cancel on 30 days' notice, so competitive Bids may be needed before " +
   "renewing (§ 720.3055(2)(a)2). The renewal is recorded with this warning.";
+
+/**
+ * Recorded with every condominium renewal (D-284): § 718.3026 has no renewal
+ * exemption, so the 30-day cancellation right doesn't spare one (L-50). It
+ * never stops the renewal either.
+ */
+export const CONDOMINIUM_RENEWAL_WARNING =
+  "Chapter 718 has no exemption for renewals, so competitive Bids may be needed before renewing (§ 718.3026). " +
+  "The renewal is recorded with this warning.";
+
+/** The warning a renewal records, or null when it records none. */
+export function renewalWarning(chapter: GoverningChapter, thirtyDayCancellation: boolean): string | null {
+  if (chapter === "718") return CONDOMINIUM_RENEWAL_WARNING;
+  return thirtyDayCancellation ? null : RENEWAL_WITHOUT_CANCELLATION_WARNING;
+}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   bidComparison,
-  NEUTRALITY_STATEMENT,
+  neutralityStatement,
   SUMMARY_ROWS,
   type AttributedNote,
   type BidComparisonInput,
@@ -94,6 +94,7 @@ function candidate(
 
 function input(candidates: CandidateView[], overrides: Partial<BidComparisonInput> = {}): BidComparisonInput {
   return {
+    governingChapter: "720",
     state: "open",
     today: "2026-11-16",
     closedOn: null,
@@ -216,9 +217,17 @@ describe("the open stamp (D-045)", () => {
   });
 
   it("states that it does not rank, score or recommend, and that the lowest Bid need not be selected", () => {
-    expect(bidComparison(input([])).statement).toBe(NEUTRALITY_STATEMENT);
-    expect(NEUTRALITY_STATEMENT).toContain("does not rank, score or recommend a Vendor");
-    expect(NEUTRALITY_STATEMENT).toContain("need not select the lowest Bid (§ 720.3055(1))");
+    expect(bidComparison(input([])).statement).toBe(
+      "This comparison does not rank, score or recommend a Vendor. Vendors are listed alphabetically, and each " +
+        "column shows only that Vendor's own Bid. The Board need not select the lowest Bid (§ 720.3055(1)).",
+    );
+  });
+
+  it("cites § 718.3026(1), which has the same words, for a condominium", () => {
+    expect(bidComparison(input([], { governingChapter: "718" })).statement).toBe(
+      "This comparison does not rank, score or recommend a Vendor. Vendors are listed alphabetically, and each " +
+        "column shows only that Vendor's own Bid. The Board need not select the lowest Bid (§ 718.3026(1)).",
+    );
   });
 });
 
@@ -365,7 +374,7 @@ describe("no figure computed across Bids (D-022, D-053)", () => {
   it.each(["lowest", "highest", "cheapest", "cheaper", "best", "difference", "saving", "rank", "score", "recommend"])(
     "uses no word like “%s” outside the neutrality statement",
     (word) => {
-      expect(shown.replace(JSON.stringify(NEUTRALITY_STATEMENT), "").toLowerCase()).not.toContain(word);
+      expect(shown.replace(JSON.stringify(neutralityStatement("720")), "").toLowerCase()).not.toContain(word);
     },
   );
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
-import { RENEWAL_WITHOUT_CANCELLATION_WARNING } from "@/lib/contracts";
+import { renewalWarning } from "@/lib/contracts";
+import { associationWords } from "@/server/associations/words";
 import { publishConditions, type DocumentUpload } from "@/server/association-documents/commands";
 import { CommandRefused, defineCommand, type AuditDetail, type CommandContext } from "@/server/commands/command";
 import { isCalendarDate, optionalText, requiredText } from "@/server/commands/fields";
@@ -25,7 +26,8 @@ import { checkPdfAccessibility, type PdfAccessibility } from "@/server/files/pdf
  *   records the new end date, value, the typed authorising director (D-010) and
  *   the renewal's signed file on the same Contract (D-049). Without a 30-day
  *   cancellation right it records a warning that competitive Bids may be needed
- *   (§ 720.3055(2)(a)2), and goes ahead.
+ *   (§ 720.3055(2)(a)2), and goes ahead. A condominium's renewal always records
+ *   one, since § 718.3026 has no renewal exemption (D-284).
  * - The Contract's document is Published only when the Manager chooses, after
  *   the (5)(g) confirmation (D-047, D-088), with the signed file as the posted
  *   copy or a redacted copy in its place. A flagged Contract's document must be
@@ -170,7 +172,8 @@ export const renewContract = defineCommand<
       throw new CommandRefused(this.name, "The renewal can't be signed before the Contract it renews.");
     }
     const authorisingDirector = requiredText(this.name, "The authorising director", input.authorisingDirector);
-    const warning = details.thirtyDayCancellation ? null : RENEWAL_WITHOUT_CANCELLATION_WARNING;
+    const { chapter } = await associationWords(context.tx, context.associationId);
+    const warning = renewalWarning(chapter, details.thirtyDayCancellation);
     const signed = await keepSignedFile(this.name, context, input.signedFile);
 
     const version = current.version + 1;

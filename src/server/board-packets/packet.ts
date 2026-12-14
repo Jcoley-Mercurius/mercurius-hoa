@@ -10,6 +10,7 @@ import { formatCalendarDate, formatInstant } from "@/lib/format";
 import { formatDollars } from "@/lib/money";
 import { meetingName, meetingWhen } from "@/lib/meetings";
 import type { Words } from "@/lib/words";
+import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import {
   asReceived,
   bidComparison,
@@ -233,7 +234,7 @@ export function boardPacket(input: BoardPacketInput): BoardPacket {
     const number = sections.size + 1;
     const bids = appendixBids(request, number, appendix.length, input.bidFilesLeftOut);
     appendix.push(...bids);
-    sections.set(item.bidRequestId, bidRequestSection(request, number, item, input.today, bids));
+    sections.set(item.bidRequestId, bidRequestSection(request, number, item, input.today, bids, input.words.chapter));
   }
   const bidRequests = [...sections.values()];
 
@@ -408,8 +409,10 @@ function bidRequestSection(
   today: string,
   /** This section's Bids in the appendix. */
   bids: readonly PacketBid[],
+  chapter: GoverningChapter,
 ): PacketBidRequest {
   const comparison = bidComparison({
+    governingChapter: chapter,
     state: request.state,
     today,
     closedOn: request.closed?.on ?? null,

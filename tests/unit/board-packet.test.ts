@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { wordsFor } from "@/lib/words";
 import { comparisonPages, bidComparison } from "@/server/bid-requests/bid-comparison";
 import { boardPacketHtml, printStylesheet } from "@/server/board-packets/document";
 import {
@@ -142,6 +143,12 @@ describe("the packet's structure (D-054)", () => {
   it("leaves out the documents part when no document goes in the packet", async () => {
     const html = await boardPacketHtml(boardPacket(packetInput({ documents: [] })));
     expect(headings(html)).not.toContain(`h2 ${DOCUMENTS_HEADING}`);
+  });
+
+  it("cites the chapter's own bid law in each section's neutrality statement", () => {
+    expect(boardPacket(packetInput()).bidRequests[0]!.statement).toContain("need not select the lowest Bid (§ 720.3055(1)).");
+    const condominium = boardPacket(packetInput({ words: wordsFor("718") }));
+    expect(condominium.bidRequests[0]!.statement).toContain("need not select the lowest Bid (§ 718.3026(1)).");
   });
 
   it("gives each Bid Request its summary, the competitive-Bids answer, the current Contract and every response", async () => {
@@ -336,6 +343,7 @@ describe("the appendix of Bids (D-054, D-161)", () => {
 
 describe("the Bid Comparison's printed pages (D-054)", () => {
   const comparison = bidComparison({
+    governingChapter: "720",
     state: "bidding_closed",
     today: "2026-12-01",
     closedOn: "2026-11-16",

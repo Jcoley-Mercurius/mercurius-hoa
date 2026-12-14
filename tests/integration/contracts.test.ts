@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 
 import { REDACTION_CHECKLIST } from "@/lib/association-documents";
-import { RENEWAL_WITHOUT_CANCELLATION_WARNING } from "@/lib/contracts";
+import { CONDOMINIUM_RENEWAL_WARNING, RENEWAL_WITHOUT_CANCELLATION_WARNING } from "@/lib/contracts";
 import { confirmNoneAsOf } from "@/server/association-documents/commands";
 import { listAssociationDocuments } from "@/server/association-documents/queries";
 import { editAssociationRecord, launchSite } from "@/server/associations/commands";
@@ -61,9 +61,9 @@ const GULFLINE: ContractDetails = {
   thirtyDayCancellation: true,
 };
 
-async function association({ launch = true } = {}) {
+async function association({ launch = true, governingChapter }: { launch?: boolean; governingChapter?: "720" | "718" } = {}) {
   clock.set(NOW);
-  const { associationId } = await createTestAssociation(run);
+  const { associationId } = await createTestAssociation(run, { governingChapter });
   const manager = await invitedManager({ run, mailer }, associationId, "Dana Whitfield");
   await run(editAssociationRecord, manager, { associationId, changes: { displayName: "Test Lakes", firmName: "Lakeside Management", firmPhone: "(239) 555-0199" } });
   if (launch) await run(launchSite, manager, { associationId, authorisingDirector: "Ruth Alvarez" });
@@ -313,6 +313,26 @@ describe("renewal (D-049; § 720.3055(2)(a)2)", { timeout: 30_000 }, () => {
     expect(await refusal(renew("2028-01-15", openEnded))).toBe(
       "SecureLine Access's contract has no fixed end date, so there is no term to renew. Correct its details instead.",
     );
+  });
+
+  it("warns on every condominium renewal, 30-day cancellation right or not, since § 718.3026 exempts none (D-284)", async () => {
+    const { associationId, manager, enter, signedFile, contract } = await association({ governingChapter: "718" });
+    const contractId = await enter();
+    const renew = async (endsOn: string, thirtyDayCancellation: boolean) =>
+      run(renewContract, manager, {
+        associationId,
+        contractId,
+        endsOn,
+        signedOn: "2026-11-20",
+        thirtyDayCancellation,
+        authorisingDirector: "Ruth Alvarez",
+        signedFile: await signedFile(),
+      });
+    expect(await renew("2028-01-15", true)).toEqual({ version: 2, warning: CONDOMINIUM_RENEWAL_WARNING });
+    expect(await renew("2029-01-15", false)).toEqual({ version: 3, warning: CONDOMINIUM_RENEWAL_WARNING });
+    expect(CONDOMINIUM_RENEWAL_WARNING).not.toContain("720");
+    const { history } = await contract(contractId);
+    expect(history.slice(0, 2).map((entry) => entry.warning)).toEqual([CONDOMINIUM_RENEWAL_WARNING, CONDOMINIUM_RENEWAL_WARNING]);
   });
 
   it("leaves the earlier document showing until the renewal's own document is Published", async () => {

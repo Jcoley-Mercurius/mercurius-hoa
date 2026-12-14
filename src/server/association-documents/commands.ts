@@ -244,12 +244,12 @@ async function place(command: string, context: CommandContext, placement: Placem
     case "previous_website_bid_list": {
       const biddingClosedOn = placement.biddingClosedOn?.trim() ?? "";
       if (!isCalendarDate(biddingClosedOn)) throw new CommandRefused(command, "Enter the date bidding closed.");
-      const { today } = await associationCalendar(tx, context.associationId, context.now);
+      const { today, chapter } = await associationCalendar(tx, context.associationId, context.now);
       if (biddingClosedOn > today) throw new CommandRefused(command, "The date bidding closed can't be after today.");
       if (!isShown({ kind: "bid_list", closedOn: biddingClosedOn }, today)) {
         throw new CommandRefused(
           command,
-          "Bidding closed more than 12 months ago, so the list would already have left the Owner Area (§ 720.303(4)(b)1.e).",
+          `Bidding closed more than 12 months ago, so the list would already have left the Owner Area (${sectionInfo("contracts_and_bids", chapter).citation}).`,
         );
       }
       return {
@@ -520,7 +520,12 @@ export async function publishConditions(
 }
 
 /** A document's latest version, refused unless it can be Published now. An unsorted file never can be (D-141). */
-async function publishableVersion(command: string, tx: Tx, documentId: string, today: string) {
+async function publishableVersion(
+  command: string,
+  tx: Tx,
+  documentId: string,
+  { today, chapter }: { today: string; chapter: GoverningChapter },
+) {
   const versions = isId(documentId)
     ? await tx
         .selectFrom("associationDocumentVersion")
@@ -568,7 +573,7 @@ async function publishableVersion(command: string, tx: Tx, documentId: string, t
   if (latest.biddingClosedOn && !isShown({ kind: "bid_list", closedOn: latest.biddingClosedOn }, today)) {
     throw new CommandRefused(
       command,
-      `“${latest.title}” is more than 12 months after bidding closed, so it is no longer posted (§ 720.303(4)(b)1.e).`,
+      `“${latest.title}” is more than 12 months after bidding closed, so it is no longer posted (${sectionInfo("contracts_and_bids", chapter).citation}).`,
     );
   }
   const yearFrom = latest.biddingClosedOn ? null : shownForAYearFrom(latest);
@@ -712,8 +717,8 @@ export const publishToOwnerArea = defineCommand<
     }
     if (record.type !== "association_document") throw new CommandRefused(this.name, "Only Association documents can be published here.");
 
-    const { today } = await associationCalendar(context.tx, context.associationId, context.now);
-    const latest = await publishableVersion(this.name, context.tx, record.documentId, today);
+    const calendar = await associationCalendar(context.tx, context.associationId, context.now);
+    const latest = await publishableVersion(this.name, context.tx, record.documentId, calendar);
     const conditions = await publishConditions(this.name, context.tx, context.associationId, input);
     const audit = await insertPublication(context, record.documentId, latest, conditions, null);
     return { output: { documentVersionId: latest.id, version: latest.version }, audit };
@@ -745,9 +750,9 @@ export const publishBatchToOwnerArea = defineCommand<
     const documentIds = [...new Set(input.documentIds)];
     if (documentIds.length === 0) throw new CommandRefused(this.name, "Tick at least one document to publish.");
     const latest = [];
-    const { today } = await associationCalendar(context.tx, context.associationId, context.now);
+    const calendar = await associationCalendar(context.tx, context.associationId, context.now);
     for (const documentId of documentIds) {
-      latest.push({ documentId, version: await publishableVersion(this.name, context.tx, documentId, today) });
+      latest.push({ documentId, version: await publishableVersion(this.name, context.tx, documentId, calendar) });
     }
     const conditions = await publishConditions(this.name, context.tx, context.associationId, input);
 

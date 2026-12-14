@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { sectionInfo } from "@/lib/association-documents";
 import { formatCalendarDate, formatFileSize } from "@/lib/format";
 import { ownerContracts } from "@/server/owner-area/contracts";
 import { ownerAreaServices } from "@/server/people/runtime";
@@ -30,7 +31,7 @@ export default async function CurrentContractsPage({ params }: Props) {
       <h1 className="text-3xl font-semibold">Current contracts</h1>
       <p className="mt-4 max-w-prose">
         Every current contract or document under which {site.displayName} or its {site.words.parcelOwners} have an obligation
-        (§ 720.303(4)(b)1.e), from the day it starts until it ends.
+        ({sectionInfo("contracts_and_bids", site.chapter).citation}), from the day it starts until it ends.
       </p>
 
       {contracts.length === 0 ? (
