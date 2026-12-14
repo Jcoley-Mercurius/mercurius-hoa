@@ -183,7 +183,7 @@ describe("C1 to C3: closing a copy-or-notice duty as Not done (D-135)", { timeou
     await run(markCopyOrNoticeNotDone, manager, { associationId, documentId, reason });
     expect(await codes()).toEqual([]);
 
-    const detail = await getAssociationDocumentDetail(database, associationId, documentId);
+    const detail = await getAssociationDocumentDetail(database, associationId, documentId, clock.now());
     expect(detail?.duty).toMatchObject({ done: null, notDone: { reason, recordedByName: "Dana Whitfield" } });
     expect(await refusal(run(tickCopyOrNotice, manager, { associationId, documentId, doneOn: "2027-01-02" }))).toBe(
       "“Annual budget, fiscal year 2027” is already closed as Not done.",

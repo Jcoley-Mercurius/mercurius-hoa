@@ -140,10 +140,10 @@ describe("publishing an Association document", () => {
     );
     expect(await refusal(publish(record, { redactionConfirmed: REDACTION_CHECKLIST.slice(1) }))).toMatch(/^Confirm every item/);
     expect(await refusal(publish(record, { authorisingDirector: "  " }))).toBe("The authorising director is required.");
-    expect((await getAssociationDocument(database, associationId, documentId))!.publication).toBeNull();
+    expect((await getAssociationDocument(database, associationId, documentId, clock.now()))!.publication).toBeNull();
 
     expect(await publish(record)).toEqual({ documentVersionId: expect.any(String), version: 1 });
-    expect((await getAssociationDocument(database, associationId, documentId))!.publication).toEqual({
+    expect((await getAssociationDocument(database, associationId, documentId, clock.now()))!.publication).toEqual({
       publishedAt: PUBLISHED,
       publisherName: "Dana Whitfield",
       authorisingDirector: "Ruth Alvarez",
@@ -188,7 +188,7 @@ describe("publishing an Association document", () => {
     const { documentId } = await add("rules", "Rules and Regulations", ARTICLES, {
       original: { bytes: word, fileName: "Rules (unredacted).docx" },
     });
-    const document = (await getAssociationDocument(database, associationId, documentId))!;
+    const document = (await getAssociationDocument(database, associationId, documentId, clock.now()))!;
     expect(document.postedCopy).toMatchObject({ contentType: "application/pdf", fileName: "Rules and Regulations.pdf" });
     expect(document.original).toMatchObject({ contentType: "application/octet-stream", fileName: "Rules (unredacted).docx" });
   });
@@ -205,7 +205,7 @@ describe("the accessibility check (D-159)", () => {
     expect(fine.accessibility).toEqual({ hasTextLayer: true, tagged: true });
 
     const warningOf = async (documentId: string) =>
-      (await getAssociationDocument(database, associationId, documentId))!.accessibilityWarning;
+      (await getAssociationDocument(database, associationId, documentId, clock.now()))!.accessibilityWarning;
     expect(await warningOf(scanned.documentId)).toMatch(/^This PDF has no text layer/);
     expect(await warningOf(untagged.documentId)).toMatch(/^This PDF isn't tagged/);
     expect(await warningOf(fine.documentId)).toBeNull();
@@ -432,7 +432,7 @@ describe("keeping documents current (D-087)", () => {
     expect(JSON.stringify(await owners(associationId))).not.toContain(v1.documentVersionId);
 
     // Every version stays in the Workspace, with its own publication.
-    const document = (await getAssociationDocument(database, associationId, v1.documentId))!;
+    const document = (await getAssociationDocument(database, associationId, v1.documentId, clock.now()))!;
     expect(document).toMatchObject({ version: 2, title: "Rules and Regulations (revised)", versionId: v2 });
     expect(document.ownerArea).toEqual({ kind: "shown", version: 2, publishedAt: LATER, updated: true });
     expect(document.versions.map((version) => [version.version, version.title, version.publication?.publishedAt])).toEqual([
@@ -471,7 +471,7 @@ describe("keeping documents current (D-087)", () => {
     expect(JSON.stringify(await owners(associationId))).not.toMatch(/wrong section/);
 
     // It is a recorded state, never a deletion.
-    const removed = (await getAssociationDocument(database, associationId, disclosure.documentId))!;
+    const removed = (await getAssociationDocument(database, associationId, disclosure.documentId, clock.now()))!;
     expect(removed.ownerArea).toEqual({
       kind: "removed",
       version: 1,

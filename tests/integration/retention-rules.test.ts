@@ -92,14 +92,14 @@ const retentionStatus = async (associationId: string) =>
 describe("the app's draft (D-090)", () => {
   it("is built from § 720.303(4)(a) with the Association's name and its longer retention", async () => {
     const { associationId, manager } = await association();
-    const { savedDraft, appDraft, rules } = (await getRetentionRulesWorkspace(database, associationId))!;
+    const { savedDraft, appDraft, rules } = (await getRetentionRulesWorkspace(database, associationId, clock.now()))!;
     expect(savedDraft).toBeNull();
     expect(rules).toBeNull();
     expect(appDraft).toContain("for at least 7 years after it stops being current");
     expect(appDraft).toContain("Bids received by the Association for work to be performed are kept for at least 1 year from the close of bidding.");
 
     await run(editAssociationRecord, manager, { associationId, changes: { longerRetentionYears: 10 } });
-    expect((await getRetentionRulesWorkspace(database, associationId))!.appDraft).toContain(
+    expect((await getRetentionRulesWorkspace(database, associationId, clock.now()))!.appDraft).toContain(
       "for at least 10 years, the period the Association's governing documents require, after it stops being current",
     );
   });
@@ -111,7 +111,7 @@ describe("the app's draft (D-090)", () => {
     expect(await refusal(saveDraft("First draft.\n"))).toBe("The draft hasn't changed since it was last saved.");
     const { draftId } = await saveDraft("Second draft.\n\nWith two paragraphs.");
 
-    const { savedDraft } = (await getRetentionRulesWorkspace(database, associationId))!;
+    const { savedDraft } = (await getRetentionRulesWorkspace(database, associationId, clock.now()))!;
     expect(savedDraft).toMatchObject({ id: draftId, body: "Second draft.\n\nWith two paragraphs.", savedByName: "Dana Whitfield" });
     const saved = (await listAuditEntries(database, associationId)).filter((entry) => entry.command === "retention_rules.save_draft");
     expect(saved.map((entry) => entry.detail)).toEqual([
@@ -138,7 +138,7 @@ describe("recording the Board's adoption of the draft (D-090)", () => {
 
     const { documentId, version } = await adopt(draftId);
     expect(version).toBe(1);
-    const detail = (await getAssociationDocumentDetail(database, associationId, documentId))!;
+    const detail = (await getAssociationDocumentDetail(database, associationId, documentId, clock.now()))!;
     expect(detail.document).toMatchObject({
       section: "retention_rules",
       title: "Records retention rules",
@@ -190,7 +190,7 @@ describe("recording the Board's adoption of the draft (D-090)", () => {
     clock.set(days(1));
     const next = await adopt((await saveDraft("New rules.")).draftId, "2026-11-16");
     expect(next).toMatchObject({ documentId, version: 2 });
-    const { document } = (await getAssociationDocumentDetail(database, associationId, documentId))!;
+    const { document } = (await getAssociationDocumentDetail(database, associationId, documentId, clock.now()))!;
     expect(document.versions.map((version) => [version.version, version.documentDate, version.publication !== null])).toEqual([
       [2, "2026-11-16", false],
       [1, "2026-01-15", true],
@@ -216,7 +216,7 @@ describe("an uploaded adopted policy (D-090)", () => {
       "The date the Board adopted the retention rules can't be after today.",
     );
     const { documentId } = await add("2026-11-10", "Ruth Alvarez");
-    expect((await getAssociationDocumentDetail(database, associationId, documentId))!.document).toMatchObject({
+    expect((await getAssociationDocumentDetail(database, associationId, documentId, clock.now()))!.document).toMatchObject({
       documentDate: "2026-11-10",
       adoptionDirector: "Ruth Alvarez",
       madeFromDraft: false,
@@ -268,7 +268,7 @@ describe("disposal dates on Association documents (D-089; L-25)", () => {
     });
     await publish(documentId);
     const disposals = async () =>
-      (await getAssociationDocumentDetail(database, associationId, documentId))!.document.versions.map((version) => version.disposal);
+      (await getAssociationDocumentDetail(database, associationId, documentId, clock.now()))!.document.versions.map((version) => version.disposal);
     expect(await disposals()).toEqual([{ kind: "after_currency_ends", years: 7 }]);
 
     // Replaced on 20 November: the first version stopped being current that day.
@@ -303,7 +303,7 @@ describe("disposal dates on Association documents (D-089; L-25)", () => {
       expiresOn: "2027-05-31",
       postedCopy: await postedCopy(),
     });
-    const { document } = (await getAssociationDocumentDetail(database, associationId, documentId))!;
+    const { document } = (await getAssociationDocumentDetail(database, associationId, documentId, clock.now()))!;
     expect(document.disposal).toEqual({
       kind: "on",
       date: "2034-06-01",

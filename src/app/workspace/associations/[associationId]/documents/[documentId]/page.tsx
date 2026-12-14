@@ -64,7 +64,7 @@ export default async function AssociationDocumentPage({ params, searchParams }: 
   const { database, clock } = peopleServices();
   const now = clock.now();
   const [detail, record, reminders] = await Promise.all([
-    getAssociationDocumentDetail(database, associationId, documentId),
+    getAssociationDocumentDetail(database, associationId, documentId, now),
     getAssociationRecord(database, associationId),
     listReminders(database, associationId, now),
   ]);
