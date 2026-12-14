@@ -17,7 +17,7 @@ Retrieved on 2026-12-11 from the Florida Senate's statutes site, showing **The 2
 | § 718.3026 Contracts for products and services; in writing; bids; exceptions | <https://www.flsenate.gov/Laws/Statutes/2026/718.3026> | s. 5, ch. 2018-96 |
 | § 718.501 Authority, responsibility, and duties of Division of Florida Condominiums, Timeshares, and Mobile Homes | <https://www.flsenate.gov/Laws/Statutes/2026/718.501> | s. 44, ch. 2026-14 |
 
-§ 718.110, § 718.111(13) and § 718.112(2)(d)5.b. were read on 2026-12-13 for [#173](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/173), from the same 2026 text. § 718.111(12)(a)1.–5. was read on 2026-12-13 for [#174](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/174), from the same text.
+§ 718.110, § 718.111(13) and § 718.112(2)(d)5.b. were read on 2026-12-13 for [#173](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/173), from the same 2026 text. § 718.111(12)(a)1.–5. was read on 2026-12-13 for [#174](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/174), from the same 2026 text.
 
 Not read: Chapter 721 (timeshare definitions beyond § 718.103(29)–(30)), § 553.899 and § 718.301(4)(p) (the inspection reports themselves), § 718.3027, and the Division's rules in Fla. Admin. Code ch. 61B, which § 718.112 delegates for video conference and meetings.
 
@@ -167,6 +167,7 @@ Recorded in `docs/product/decisions.md`. Product choices that touch Chapter 718 
 - Notice duties for physical posting, mailing and affidavits are shown and checked off, never blocking; website posting never counts as physical posting (D-264).
 - Video conference **Notices** require a link, a telephone number and a physical address; a **Notice** can't be **Published** without them (D-272), and a **Reminder** asks for the recording (D-265).
 - Items that may not exist (k, l, o, p, q) allow "none exists" or "not applicable" with a reason (D-266).
+- A **Bid**'s year counts from the close of bidding, never earlier than its receipt. Building permits (item q) keep 7 years, as construction permits rather than the developer's items under (a)1. The developer's plans, permits and warranties have no section of their own and show the 7-year date under Other documents (D-281).
 - A quarterly **Board Meeting** **Reminder** and an owner-questions warning, never blocking (D-267). Owner questions are an **Agenda Item** kind on a condominium's **Board Meeting** (D-274).
 - A budget meeting is marked by a "Proposed annual budget" **Agenda Item** flag on either meeting type (D-273).
 - A condominium's notice affidavit is **Published** under Affidavits when uploaded (D-275).

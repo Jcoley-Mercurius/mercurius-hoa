@@ -31,7 +31,7 @@ import type { GoverningChapter } from "@/server/associations/governing-chapter";
  * A condominium's documents follow § 718.111(12)(a)–(b) instead (D-266, D-281):
  *
  * - The declaration, bylaws, articles and rules, every version and amendment,
- *   and approved minutes are kept permanently ((a)2.–6., (b)). A superseded
+ *   and approved minutes are kept permanently ((a)2–6, (b)). A superseded
  *   version of the rules is too, the cautious reading of "current rules"
  *   (L-47).
  * - A structural integrity reserve study is kept 15 years from its completion

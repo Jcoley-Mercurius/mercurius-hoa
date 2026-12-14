@@ -995,8 +995,8 @@ async function workspaceDocuments(
     .execute();
 
   // A version stops being current when the next one is added, or with its own
-  // end (L-25); a condominium's minutes, studies, reports, recordings and other
-  // bid summaries count otherwise (D-266).
+  // end (L-25); a condominium's governing documents, rules, minutes, studies,
+  // reports, recordings and other bid summaries count otherwise (D-266, D-281).
   const disposal = (row: (typeof rows)[number], next: (typeof rows)[number] | undefined): DisposalDate =>
     documentDisposal({
       chapter,

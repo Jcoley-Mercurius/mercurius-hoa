@@ -138,22 +138,18 @@ describe("a condominium's records (§ 718.111(12); D-266, D-281, D-089)", () => 
   });
 
   // § 718.111(12)(a)2.–5., (b): every version and amendment, a superseded set of rules included (L-47).
-  it.each(["declaration", "bylaws", "articles", "rules"] as const)("keeps the %s permanently, even once replaced", (section) => {
+  const governingSections = ["declaration", "bylaws", "articles", "rules"] as const;
+
+  it.each(governingSections)("keeps the %s permanently, even once replaced", (section) => {
     expect(documentDisposal(condo({ section }))).toEqual({ kind: "permanent" });
     expect(documentDisposal(condo({ section, replacedOn: "2026-10-05", longerRetentionYears: 10 }))).toEqual({ kind: "permanent" });
   });
 
-  it.each(["declaration", "bylaws", "articles", "rules"] as const)(
+  it.each(governingSections)(
     "still keeps a Chapter 720 Association's %s 7 years from when it stops being current",
     (section) => {
-      expect(documentDisposal(condo({ section, chapter: "720" }))).toEqual({ kind: "after_currency_ends", years: 7 });
-      expect(documentDisposal(condo({ section, chapter: "720", replacedOn: "2026-10-05" }))).toEqual({
-        kind: "on",
-        date: "2033-10-05",
-        from: "2026-10-05",
-        years: 7,
-        counts: "from_end_of_currency",
-      });
+      expect(documentDisposal(condo({ section, chapter: "720" }))).toEqual(recordDisposal(null, null));
+      expect(documentDisposal(condo({ section, chapter: "720", replacedOn: "2026-10-05" }))).toEqual(recordDisposal("2026-10-05", null));
     },
   );
 
