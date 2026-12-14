@@ -6,6 +6,7 @@ import {
   countsForTakingOffice,
   describeMissing,
   renewalDueOn,
+  writtenRenewalDueOn,
   type EntryCertificate,
 } from "@/server/association-documents/director-certification";
 
@@ -28,6 +29,7 @@ describe("Chapter 720 (§ 720.3033(1)(a))", () => {
       educationOn: null,
       writtenOn: null,
       renewalDueOn: null,
+      writtenRenewalDueOn: null,
       lastCertificateOn: null,
     });
     expect(of([{ kind: "education", on: "2025-01-10" }], "720")).toMatchObject({
@@ -42,6 +44,10 @@ describe("Chapter 720 (§ 720.3033(1)(a))", () => {
       dueOn: "2027-01-05",
       missing: [],
     });
+  });
+
+  it("gives a written certification no renewal date (D-286)", () => {
+    expect(of([{ kind: "written_certification", on: "2015-01-10" }], "720")).toMatchObject({ writtenOn: null, writtenRenewalDueOn: null });
   });
 });
 
@@ -64,6 +70,7 @@ describe("a condominium (§ 718.112(2)(d)5.b.; D-282)", () => {
       educationOn: "2026-10-21",
       writtenOn: "2026-10-20",
       renewalDueOn: "2033-10-21",
+      writtenRenewalDueOn: "2033-10-20",
       lastCertificateOn: "2026-10-21",
     });
   });
@@ -92,6 +99,21 @@ describe("a condominium (§ 718.112(2)(d)5.b.; D-282)", () => {
   it("renews the education certificate 7 years on (L-49)", () => {
     expect(renewalDueOn("2026-10-21", "718")).toBe("2033-10-21");
     expect(renewalDueOn("2024-02-29", "718")).toBe("2031-02-28");
+  });
+
+  it("renews the written certification 7 years after its own date (D-286)", () => {
+    expect(writtenRenewalDueOn("2026-10-20")).toBe("2033-10-20");
+    expect(writtenRenewalDueOn("2024-02-29")).toBe("2031-02-28");
+    expect(
+      of(
+        [
+          { kind: "written_certification", on: "2026-10-20" },
+          { kind: "written_certification", on: "2029-05-01" },
+          { kind: "education", on: "2026-10-21" },
+        ],
+        "718",
+      ),
+    ).toMatchObject({ writtenRenewalDueOn: "2036-05-01", renewalDueOn: "2033-10-21" });
   });
 
   it("leaves the written certification out of the continuing-education anniversary", () => {

@@ -303,6 +303,10 @@ describe("S6 to S8: director certifications (§ 720.3033(1)(a), L-27, D-093, D-1
     expect(raised("S7", { directors: [director({ educationOn: "2026-11-10", lastCertificateOn: "2026-11-10" })] })).toEqual([]);
   });
 
+  it("S7 ignores a written certification under Chapter 720, however old", () => {
+    expect(raised("S7", { directors: [director({ writtenOn: "2015-01-01", educationOn: "2026-01-10", lastCertificateOn: "2026-01-10" })] })).toEqual([]);
+  });
+
   it.each<[string, string | null, string | null]>([
     ["S8: no certificate yet: none", null, null],
     ["S8: 31 days before the anniversary: not yet", "2025-12-17", null],
@@ -398,9 +402,38 @@ describe("S6 to S8 for a condominium (§ 718.112(2)(d)5.b., D-282, L-49)", () =>
   });
 
   it("S7 is due 7 years after the education certificate", () => {
-    expect(raised("S7", condo({ educationOn: "2019-12-16", writtenOn: "2019-12-16", lastCertificateOn: "2026-11-01" })).map((r) => [r.due, r.title])).toEqual([
+    expect(raised("S7", condo({ educationOn: "2019-12-16", writtenOn: "2025-01-01", lastCertificateOn: "2026-11-01" })).map((r) => [r.due, r.title])).toEqual([
       [date("2026-12-16"), "Add a new education certificate: the one from December 16, 2019 is valid for 7 years"],
     ]);
+  });
+
+  it("S7 names a written certification 7 years old within 30 days, due 7 years after it (D-286)", () => {
+    expect(
+      raised("S7", condo({ writtenOn: "2019-12-16", educationOn: "2022-03-01", lastCertificateOn: "2026-03-01" })).map((r) => [r.due, r.group, r.title]),
+    ).toEqual([[date("2026-12-16"), "later", "Add a new written certification: the one from December 16, 2019 is valid for 7 years"]]);
+    expect(raised("S7", condo({ writtenOn: "2019-12-17", educationOn: "2022-03-01", lastCertificateOn: "2026-03-01" }))).toEqual([]);
+  });
+
+  it("S7 names both once both are 7 years old within 30 days, due on the earlier date", () => {
+    expect(
+      raised("S7", condo({ writtenOn: "2019-12-10", educationOn: "2019-11-01", lastCertificateOn: "2026-03-01" })).map((r) => [r.due, r.group, r.title]),
+    ).toEqual([
+      [
+        date("2026-11-01"),
+        "overdue",
+        "Add a new written certification and education certificate: the ones from December 10, 2019 and November 1, 2019 are valid for 7 years",
+      ],
+    ]);
+    expect(raised("S7", condo({ writtenOn: "2019-12-16", educationOn: "2019-12-16", lastCertificateOn: "2026-03-01" }))[0]?.title).toBe(
+      "Add a new written certification and education certificate: the ones from December 16, 2019 are valid for 7 years",
+    );
+  });
+
+  it("S7 drops the written certification once a newer one is added, and clears once both are", () => {
+    expect(raised("S7", condo({ writtenOn: "2026-11-10", educationOn: "2019-12-16", lastCertificateOn: "2026-03-01" })).map((r) => r.title)).toEqual([
+      "Add a new education certificate: the one from December 16, 2019 is valid for 7 years",
+    ]);
+    expect(raised("S7", condo({ writtenOn: "2026-11-10", educationOn: "2026-11-10", lastCertificateOn: "2026-11-10" }))).toEqual([]);
   });
 
   it("S8 keeps its timing, and asks for the hour on recent changes to Chapter 718", () => {

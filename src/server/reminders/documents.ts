@@ -6,6 +6,7 @@ import {
   certificateDueOn,
   describeMissing,
   renewalDueOn,
+  writtenRenewalDueOn,
   type CertificationDocument,
 } from "@/server/association-documents/director-certification";
 import {
@@ -358,9 +359,13 @@ const S6: CatalogueLine = {
 /**
  * S7: a serving director's education certificate 4 years old within 30 days, or
  * older (§ 720.3033(1)(a)). Due 4 years after its completion date; it clears
- * once a newer education certificate is added. A condominium's is valid for 7
- * years, for a director serving without a break too (§ 718.112(2)(d)5.b.;
- * D-282, L-49).
+ * once a newer education certificate is added.
+ *
+ * A condominium's written certification and education certificate are each
+ * valid for 7 years from their own date, for a director serving without a break
+ * too (§ 718.112(2)(d)5.b.; D-282, D-286, L-49). Its S7 names whichever is 7
+ * years old within 30 days, or both, and is due on the earlier date; a newer
+ * document of the same kind clears its part.
  */
 const S7: CatalogueLine = {
   code: "S7",
@@ -368,15 +373,23 @@ const S7: CatalogueLine = {
   noActionNeeded: false,
   raise: whileLive((snapshot, now) =>
     snapshot.documents.directors.flatMap((director) => {
-      if (director.educationOn === null) return [];
       const { chapter } = snapshot.documents;
-      const dueOn = renewalDueOn(director.educationOn, chapter);
-      if (!hasAppeared(dueOn, today(snapshot, now))) return [];
+      const held: { document: CertificationDocument; on: string; dueOn: string }[] = [];
+      if (chapter === "718" && director.writtenOn !== null) {
+        held.push({ document: "written_certification", on: director.writtenOn, dueOn: writtenRenewalDueOn(director.writtenOn) });
+      }
+      if (director.educationOn !== null) {
+        held.push({ document: "education", on: director.educationOn, dueOn: renewalDueOn(director.educationOn, chapter) });
+      }
+      const expiring = held.filter(({ dueOn }) => hasAppeared(dueOn, today(snapshot, now)));
+      if (expiring.length === 0) return [];
+      const dates = [...new Set(expiring.map(({ on }) => formatCalendarDate(on)))].join(" and ");
+      const from = expiring.length > 1 ? `the ones from ${dates} are` : `the one from ${dates} is`;
       return [
         {
           record: directorRecord(director),
-          title: `Add a new education certificate: the one from ${formatCalendarDate(director.educationOn)} is valid for ${chapter === "718" ? 7 : 4} years`,
-          due: { kind: "date", on: dueOn },
+          title: `Add a new ${describeMissing(expiring.map(({ document }) => document))}: ${from} valid for ${chapter === "718" ? 7 : 4} years`,
+          due: { kind: "date", on: expiring.map(({ dueOn }) => dueOn).reduce((a, b) => (a < b ? a : b)) },
           raisedAt: null,
         },
       ];
