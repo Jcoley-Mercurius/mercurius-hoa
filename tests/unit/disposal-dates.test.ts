@@ -117,10 +117,10 @@ describe("the Workspace's words", () => {
   });
 });
 
-describe("a condominium's records (§ 718.111(12); D-266, D-089)", () => {
+describe("a condominium's records (§ 718.111(12); D-266, D-281, D-089)", () => {
   const condo = (facts: Partial<DocumentVersionRetention>): DocumentVersionRetention => ({
     chapter: "718",
-    section: "declaration",
+    section: "other_documents",
     documentDate: "2026-03-10",
     publishedOn: null,
     longerRetentionYears: null,
@@ -135,6 +135,30 @@ describe("a condominium's records (§ 718.111(12); D-266, D-089)", () => {
   it("keeps approved minutes permanently", () => {
     expect(documentDisposal(condo({ section: "minutes" }))).toEqual({ kind: "permanent" });
     expect(describeDisposal({ kind: "permanent" }, "2026-11-16")).toBe("Never: kept permanently");
+  });
+
+  // § 718.111(12)(a)2.–5., (b): every version and amendment, a superseded set of rules included (L-47).
+  it.each(["declaration", "bylaws", "articles", "rules"] as const)("keeps the %s permanently, even once replaced", (section) => {
+    expect(documentDisposal(condo({ section }))).toEqual({ kind: "permanent" });
+    expect(documentDisposal(condo({ section, replacedOn: "2026-10-05", longerRetentionYears: 10 }))).toEqual({ kind: "permanent" });
+  });
+
+  it.each(["declaration", "bylaws", "articles", "rules"] as const)(
+    "still keeps a Chapter 720 Association's %s 7 years from when it stops being current",
+    (section) => {
+      expect(documentDisposal(condo({ section, chapter: "720" }))).toEqual({ kind: "after_currency_ends", years: 7 });
+      expect(documentDisposal(condo({ section, chapter: "720", replacedOn: "2026-10-05" }))).toEqual({
+        kind: "on",
+        date: "2033-10-05",
+        from: "2026-10-05",
+        years: 7,
+        counts: "from_end_of_currency",
+      });
+    },
+  );
+
+  it("keeps building permits 7 years, since they are not the developer's items under (a)1.", () => {
+    expect(documentDisposal(condo({ section: "building_permits", replacedOn: "2026-10-05" }))).toEqual(recordDisposal("2026-10-05", null));
   });
 
   it.each(["reserve_study", "inspection_reports"] as const)("keeps the %s 15 years from its date, or longer", (section) => {
