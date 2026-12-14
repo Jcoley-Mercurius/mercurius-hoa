@@ -171,7 +171,7 @@ describe("sorting an unsorted file (D-141)", { timeout: 30_000 }, () => {
       documentDate: "2012-05-01",
     });
 
-    const document = (await getAssociationDocument(database, associationId, amended.documentId))!;
+    const document = (await getAssociationDocument(database, associationId, amended.documentId, clock.now()))!;
     expect(document).toMatchObject({
       section: "bylaws",
       amendsDocumentId: base.documentId,
@@ -194,7 +194,7 @@ describe("sorting an unsorted file (D-141)", { timeout: 30_000 }, () => {
     const { documentId } = await sort(budget!, { kind: "document", section: "budgets", fiscalYear: 2026 }, "2026 Budget", {
       documentDate: "2025-11-15",
     });
-    expect((await getAssociationDocument(database, associationId, documentId))!.fiscalYear).toBe(2026);
+    expect((await getAssociationDocument(database, associationId, documentId, clock.now()))!.fiscalYear).toBe(2026);
     expect(
       await refusal(sort(report!, { kind: "document", section: "financial_reports", fiscalYear: 2026 }, "2026 Report")),
     ).toBe("Fiscal year 2026 hasn't ended, so it has no financial report yet.");
@@ -214,7 +214,7 @@ describe("sorting an unsorted file (D-141)", { timeout: 30_000 }, () => {
       "Ruth Alvarez: director education certificate",
       { documentDate: "2026-11-20" },
     );
-    expect((await getAssociationDocument(database, associationId, sorted.documentId))!).toMatchObject({
+    expect((await getAssociationDocument(database, associationId, sorted.documentId, clock.now()))!).toMatchObject({
       section: "director_certifications",
       directorEntryId,
       certificateKind: "education",
@@ -229,14 +229,14 @@ describe("sorting an unsorted file (D-141)", { timeout: 30_000 }, () => {
     );
     const scanned = await sort(scan!, { kind: "document", section: "other_documents" }, "Pool rules", { documentDate: "2019-04-01" });
     expect(scanned.accessibility).toEqual({ hasTextLayer: false, tagged: false });
-    expect((await getAssociationDocument(database, associationId, scanned.documentId))!.accessibilityWarning).not.toBeNull();
+    expect((await getAssociationDocument(database, associationId, scanned.documentId, clock.now()))!.accessibilityWarning).not.toBeNull();
 
     const redacted = await sort(minutes!, { kind: "document", section: "other_documents" }, "Approved minutes", {
       documentDate: "2026-10-01",
       redacted: TAGGED,
     });
     expect(redacted.accessibility).toEqual({ hasTextLayer: true, tagged: true });
-    const document = (await getAssociationDocument(database, associationId, redacted.documentId))!;
+    const document = (await getAssociationDocument(database, associationId, redacted.documentId, clock.now()))!;
     expect(document.accessibilityWarning).toBeNull();
     expect(document.postedCopy!.fileName).toBe("Approved minutes (redacted).pdf");
     expect(document.original).toMatchObject({ fileName: "minutes-unredacted.pdf" });
@@ -249,7 +249,7 @@ describe("sorting an unsorted file (D-141)", { timeout: 30_000 }, () => {
       "“rules.docx” isn't a PDF. Choose the posted copy: a PDF of it, for owners to download.",
     );
     const { documentId } = await sort(rules!, { kind: "document", section: "rules" }, "Rules and Regulations", { redacted: TAGGED });
-    expect((await getAssociationDocument(database, associationId, documentId))!.original).toMatchObject({ fileName: "rules.docx" });
+    expect((await getAssociationDocument(database, associationId, documentId, clock.now()))!.original).toMatchObject({ fileName: "rules.docx" });
   });
 
   it("sorts a file once, and records the sort in the audit log", async () => {
@@ -308,14 +308,14 @@ describe("batch Publish (D-142)", { timeout: 30_000 }, () => {
     const { batchId, published } = await publishBatch([minutes, form]);
     expect(published.map((entry) => entry.documentId)).toEqual([minutes, form]);
     for (const documentId of [minutes, form]) {
-      expect((await getAssociationDocument(database, associationId, documentId))!.publication).toEqual({
+      expect((await getAssociationDocument(database, associationId, documentId, clock.now()))!.publication).toEqual({
         publishedAt: PUBLISHED,
         publisherName: "Dana Whitfield",
         authorisingDirector: "Ruth Alvarez",
         redactionConfirmed: [...REDACTION_CHECKLIST],
       });
     }
-    expect((await getAssociationDocument(database, associationId, newsletter))!.publication).toBeNull();
+    expect((await getAssociationDocument(database, associationId, newsletter, clock.now()))!.publication).toBeNull();
     expect((await workspace()).waitingToPublish.map((document) => document.title)).toEqual(["Newsletter"]);
 
     const entries = (await listAuditEntries(database, associationId)).filter((e) => e.command === "owner_area.publish_batch");
@@ -340,7 +340,7 @@ describe("batch Publish (D-142)", { timeout: 30_000 }, () => {
     const form = await add("Clubhouse rental form");
     await publishBatch([form]);
     expect(await refusal(publishBatch([minutes, form]))).toBe("“Clubhouse rental form” is already published to the Owner Area.");
-    expect((await getAssociationDocument(database, associationId, minutes))!.publication).toBeNull();
+    expect((await getAssociationDocument(database, associationId, minutes, clock.now()))!.publication).toBeNull();
   });
 
   it("publishes nothing before the site launches", async () => {

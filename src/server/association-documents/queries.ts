@@ -630,8 +630,9 @@ export async function getAssociationDocument(
   database: Database,
   associationId: string,
   documentId: string,
+  now: Date,
 ): Promise<WorkspaceDocument | null> {
-  return (await getAssociationDocumentDetail(database, associationId, documentId))?.document ?? null;
+  return (await getAssociationDocumentDetail(database, associationId, documentId, now))?.document ?? null;
 }
 
 /** A document with its base document or its amendments, its director and its duty, for its Workspace page. */
@@ -639,10 +640,11 @@ export async function getAssociationDocumentDetail(
   database: Database,
   associationId: string,
   documentId: string,
+  now: Date,
 ): Promise<WorkspaceDocumentDetail | null> {
   if (!isId(documentId)) return null;
   return database.inAssociation(associationId, async (tx) => {
-    const association = await associationCalendar(tx, associationId, new Date());
+    const association = await associationCalendar(tx, associationId, now);
     const documents = await workspaceDocuments(tx, association);
     const document = documents.find((candidate) => candidate.id === documentId);
     if (!document) return null;
@@ -665,10 +667,11 @@ export async function getDirectorEntry(
   database: Database,
   associationId: string,
   directorEntryId: string,
+  now: Date,
 ): Promise<WorkspaceDirector | null> {
   if (!isId(directorEntryId)) return null;
   return database.inAssociation(associationId, async (tx) => {
-    const association = await associationCalendar(tx, associationId, new Date());
+    const association = await associationCalendar(tx, associationId, now);
     const directors = await directorEntries(
       tx,
       await workspaceDocuments(tx, association),
@@ -696,9 +699,10 @@ export interface RetentionRulesWorkspace {
 export async function getRetentionRulesWorkspace(
   database: Database,
   associationId: string,
+  now: Date,
 ): Promise<RetentionRulesWorkspace | null> {
   return database.inAssociation(associationId, async (tx) => {
-    const association = await associationCalendar(tx, associationId, new Date());
+    const association = await associationCalendar(tx, associationId, now);
     if (!sectionsFor(association.chapter).some((info) => info.section === "retention_rules")) return null;
     const { legalName } = await tx
       .selectFrom("association")

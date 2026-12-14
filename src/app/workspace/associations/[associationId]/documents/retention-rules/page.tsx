@@ -24,9 +24,9 @@ export const metadata: Metadata = { title: "Records retention rules" };
 export default async function RetentionRulesPage({ params }: Props) {
   const { associationId } = await params;
   await requireManagerOf(associationId);
-  const { database } = peopleServices();
+  const { database, clock } = peopleServices();
   const [workspace, record] = await Promise.all([
-    getRetentionRulesWorkspace(database, associationId),
+    getRetentionRulesWorkspace(database, associationId, clock.now()),
     getAssociationRecord(database, associationId),
   ]);
   // A condominium has no retention rules section (§ 718.111(12)(g)2.).

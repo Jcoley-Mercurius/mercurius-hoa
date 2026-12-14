@@ -43,10 +43,11 @@ export default async function DirectorEntryPage({ params, searchParams }: Props)
   const { added } = await searchParams;
   await requireManagerOf(associationId);
   const { database, clock } = peopleServices();
+  const now = clock.now();
   const [director, record, reminders] = await Promise.all([
-    getDirectorEntry(database, associationId, directorEntryId),
+    getDirectorEntry(database, associationId, directorEntryId, now),
     getAssociationRecord(database, associationId),
-    listReminders(database, associationId, clock.now()),
+    listReminders(database, associationId, now),
   ]);
   if (!director) notFound();
   const timeZone = record?.timeZone ?? "America/New_York";
@@ -54,7 +55,7 @@ export default async function DirectorEntryPage({ params, searchParams }: Props)
   const condominium = chapter === "718";
   const serving = director.departure === null;
   const suspended =
-    condominium && director.standing.kind === "pending" && director.standing.dueOn < localDate(clock.now(), timeZone);
+    condominium && director.standing.kind === "pending" && director.standing.dueOn < localDate(now, timeZone);
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">

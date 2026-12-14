@@ -180,7 +180,7 @@ describe("a condominium's recording (§ 718.111(12)(g)2.f, D-265)", () => {
     const { documentId } = await publish({ link: "https://video.example.com/board-2026-12-14" });
 
     expect(await recordingCodes(associationId)).toEqual([]);
-    const document = await getAssociationDocument(database, associationId, documentId);
+    const document = await getAssociationDocument(database, associationId, documentId, clock.now());
     expect(document).toMatchObject({
       section: "recordings",
       noticeId,
@@ -204,6 +204,18 @@ describe("a condominium's recording (§ 718.111(12)(g)2.f, D-265)", () => {
     expect(await refusal(publish({ link: LINK }))).toBe(
       "This meeting's recording is already filed. To post another version, open it and use Replace.",
     );
+
+    // Shown through 14 December 2027 on the Association's calendar, past its year from the 15th (D-276).
+    clock.set(new Date("2027-12-15T04:59:00Z")); // 14 December, 11:59 pm EST
+    expect((await getAssociationDocument(database, associationId, documentId, clock.now()))!.ownerArea).toMatchObject({
+      kind: "shown",
+    });
+    clock.set(new Date("2027-12-15T05:01:00Z")); // 15 December, 12:01 am EST
+    expect((await getAssociationDocument(database, associationId, documentId, clock.now()))!.ownerArea).toEqual({
+      kind: "past_year",
+      version: 1,
+      lastDayShown: "2027-12-14",
+    });
   });
 
   it("is Published as its file, of any type, and replaced with a link", async () => {
@@ -220,7 +232,7 @@ describe("a condominium's recording (§ 718.111(12)(g)2.f, D-265)", () => {
       authorisingDirector: DIRECTOR,
       redactionConfirmed: checklist,
     });
-    const document = await getAssociationDocument(database, associationId, documentId);
+    const document = await getAssociationDocument(database, associationId, documentId, clock.now());
     expect(document!.postedCopy).toMatchObject({ fileName: "board-2026-12-14.mp4", contentType: "application/octet-stream" });
     expect(document!.accessibilityWarning).toBeNull();
     const downloaded = await ownerDocumentFile(database, files, associationId, document!.versionId, clock.now());
@@ -235,7 +247,7 @@ describe("a condominium's recording (§ 718.111(12)(g)2.f, D-265)", () => {
     });
     // Owners keep the file until the link is Published.
     expect(await recordingCodes(associationId)).toEqual([]);
-    expect((await getAssociationDocument(database, associationId, documentId))!.postedLink).toBe(LINK);
+    expect((await getAssociationDocument(database, associationId, documentId, clock.now()))!.postedLink).toBe(LINK);
   });
 
   it("leaves the Owner Area, and N8 goes, 12 months after the meeting (L-40)", async () => {
@@ -272,7 +284,7 @@ describe("a condominium's recording (§ 718.111(12)(g)2.f, D-265)", () => {
       documentDate: "2026-10-12",
       postedLink: LINK,
     });
-    expect(await getAssociationDocument(database, associationId, documentId)).toMatchObject({ postedLink: LINK, noticeId: null });
+    expect(await getAssociationDocument(database, associationId, documentId, clock.now())).toMatchObject({ postedLink: LINK, noticeId: null });
     expect(
       await refusal(
         run(addAssociationDocument, manager, {
@@ -324,7 +336,7 @@ describe("a Chapter 720 Association's recording (D-265, L-38)", () => {
       authorisingDirector: DIRECTOR,
       redactionConfirmed: checklist,
     });
-    expect(await getAssociationDocument(database, associationId, documentId)).toMatchObject({
+    expect(await getAssociationDocument(database, associationId, documentId, clock.now())).toMatchObject({
       section: "other_documents",
       noticeId,
       postedLink: LINK,

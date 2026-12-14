@@ -174,13 +174,13 @@ const refusal = (work: Promise<unknown>) =>
 
 describe("a condominium director's certification (§ 718.112(2)(d)5.b.; D-282)", () => {
   it("takes the written certification, posted and kept like the other certificates, and S6 names what is missing", async () => {
-    const { associationId, run, manager, director, certificate, reminders } = await association("718");
+    const { associationId, run, manager, director, certificate, reminders, clock } = await association("718");
     const tasha = await director("Tasha Brooks", "2026-10-07");
 
     expect((await reminders()).filter((r) => r.code === "S6").map((r) => [r.title, r.due])).toEqual([
       ["Add the director's written certification and education certificate", { kind: "date", on: "2027-01-05" }],
     ]);
-    expect((await getDirectorEntry(database, associationId, tasha))!.standing).toEqual({
+    expect((await getDirectorEntry(database, associationId, tasha, clock.now()))!.standing).toEqual({
       kind: "pending",
       dueOn: "2027-01-05",
       missing: ["written_certification", "education"],
@@ -200,12 +200,12 @@ describe("a condominium director's certification (§ 718.112(2)(d)5.b.; D-282)",
     expect(section.directors?.map((entry) => [entry.name, entry.certificates.map((c) => c.certificateKind)])).toEqual([
       ["Tasha Brooks", ["written_certification"]],
     ]);
-    const detail = await getAssociationDocumentDetail(database, associationId, documentId);
+    const detail = await getAssociationDocumentDetail(database, associationId, documentId, clock.now());
     expect(detail!.document.disposal).toEqual({ kind: "after_currency_ends", years: 7 });
 
     await certificate(tasha, "education", "2026-10-20");
     expect((await reminders()).filter((r) => r.code === "S6")).toEqual([]);
-    expect((await getDirectorEntry(database, associationId, tasha))!.standing).toEqual({
+    expect((await getDirectorEntry(database, associationId, tasha, clock.now()))!.standing).toEqual({
       kind: "certified",
       certifiedOn: "2026-10-20",
       renewalDueOn: "2033-10-20",
@@ -213,12 +213,12 @@ describe("a condominium director's certification (§ 718.112(2)(d)5.b.; D-282)",
   });
 
   it("keeps a certificate dated more than 1 year before taking office, without clearing S6", async () => {
-    const { associationId, director, certificate, reminders } = await association("718");
+    const { associationId, director, certificate, reminders, clock } = await association("718");
     const tasha = await director("Tasha Brooks", "2026-10-07");
     await certificate(tasha, "written_certification", "2025-10-06");
     await certificate(tasha, "education", "2026-10-20");
     expect((await reminders()).filter((r) => r.code === "S6").map((r) => r.title)).toEqual(["Add the director's written certification"]);
-    expect((await getDirectorEntry(database, associationId, tasha))!.certificates).toHaveLength(2);
+    expect((await getDirectorEntry(database, associationId, tasha, clock.now()))!.certificates).toHaveLength(2);
   });
 
   it("is refused for a Chapter 720 director, whose entry and lines don't change", async () => {
@@ -251,7 +251,7 @@ describe("a condominium director's certification (§ 718.112(2)(d)5.b.; D-282)",
 
 describe("a condominium's financial report copy or notice, ticked with its affidavit (§ 718.111(13); D-283)", () => {
   it("is due 21 days after the report's date, and refused without the affidavit", async () => {
-    const { associationId, report, tick, workspace } = await association("718");
+    const { associationId, report, tick, workspace, clock } = await association("718");
     const reportId = await report(2025, "2026-03-01");
     expect((await workspace()).duties).toMatchObject([
       { documentId: reportId, citation: "§ 718.111(13)", dueOn: "2026-03-22", needsAffidavit: true, done: null },
@@ -259,7 +259,7 @@ describe("a condominium's financial report copy or notice, ticked with its affid
     expect(await refusal(tick(reportId))).toBe(
       "Choose the signed delivery affidavit's PDF. A condominium's delivery is proved by an officer's or director's affidavit (§ 718.111(13)).",
     );
-    expect((await getAssociationDocumentDetail(database, associationId, reportId))!.duty!.done).toBeNull();
+    expect((await getAssociationDocumentDetail(database, associationId, reportId, clock.now()))!.duty!.done).toBeNull();
   });
 
   it("Publishes the affidavit under Affidavits after launch, in the same step", async () => {

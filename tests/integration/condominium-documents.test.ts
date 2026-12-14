@@ -8,7 +8,11 @@ import {
   publishToOwnerArea,
   saveRetentionRulesDraft,
 } from "@/server/association-documents/commands";
-import { getRetentionRulesWorkspace, listAssociationDocuments } from "@/server/association-documents/queries";
+import {
+  getAssociationDocumentDetail,
+  getRetentionRulesWorkspace,
+  listAssociationDocuments,
+} from "@/server/association-documents/queries";
 import { editAssociationRecord, launchSite } from "@/server/associations/commands";
 import { FakeClock } from "@/server/clock/clock";
 import { CommandRefused, createCommandRunner } from "@/server/commands/command";
@@ -210,6 +214,21 @@ describe("publishing a condominium's record (D-268)", () => {
   });
 });
 
+describe("a condominium's summary of another bid (D-262)", () => {
+  it("is shown for 12 months from the day the bid was received, then is past its year on its page", async () => {
+    const { associationId, add, publish } = await condominium();
+    const documentId = await add("other_bid_summaries", "Bid summary: Gulf Coast Roofing", "2026-11-20");
+    await publish(documentId);
+    const ownerArea = async () =>
+      (await getAssociationDocumentDetail(database, associationId, documentId, clock.now()))!.document.ownerArea;
+
+    clock.set(new Date("2027-11-21T04:59:00Z")); // 20 November 2027, 11:59 pm EST
+    expect(await ownerArea()).toMatchObject({ kind: "shown", version: 1 });
+    clock.set(new Date("2027-11-21T05:01:00Z")); // 21 November 2027, 12:01 am EST
+    expect(await ownerArea()).toEqual({ kind: "past_year", version: 1, lastDayShown: "2027-11-20" });
+  });
+});
+
 describe("a condominium's 30-day posting deadline (S12; L-39)", () => {
   it("raises each record not yet Published, due 30 days from its date, and clears once Published", async () => {
     const { add, publish, reminders } = await condominium();
@@ -248,7 +267,7 @@ describe("a condominium's 30-day posting deadline (S12; L-39)", () => {
 describe("a condominium's retention rules (D-266)", () => {
   it("has no records retention rules section", async () => {
     const { associationId, manager } = await condominium();
-    expect(await getRetentionRulesWorkspace(database, associationId)).toBeNull();
+    expect(await getRetentionRulesWorkspace(database, associationId, clock.now())).toBeNull();
     expect(await refusal(run(saveRetentionRulesDraft, manager, { associationId, body: "Kept for seven years." }))).toBe(
       "A condominium has no records retention rules section (§ 718.111(12)(g)2.).",
     );

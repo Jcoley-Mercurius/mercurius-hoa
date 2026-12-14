@@ -279,7 +279,7 @@ describe("copy-or-notice duties (D-097; L-26)", () => {
       ["Financial report 2025", "§ 720.303(7)", "2026-04-30", "2026-11-16"],
       ["Third Amendment to the Bylaws", "§ 720.306(1)(b)", "2026-12-05", "2026-11-12"],
     ]);
-    const detail = await getAssociationDocumentDetail(database, associationId, budget);
+    const detail = await getAssociationDocumentDetail(database, associationId, budget, clock.now());
     expect(detail!.duty).toMatchObject({
       description: "Copy, or notice that it is available, to each member by January 1, 2027",
       done: null,
@@ -302,7 +302,7 @@ describe("director certifications (D-093; L-27)", () => {
     const { directorEntryId, certificateDueOn } = await director("Tasha Brooks", "2026-10-07", "appointed");
     expect(certificateDueOn).toBe("2027-01-05");
     expect(await refusal(director("Tasha Brooks", "2026-10-07"))).toBe("Tasha Brooks already has an entry.");
-    expect(await getDirectorEntry(database, associationId, directorEntryId)).toMatchObject({
+    expect(await getDirectorEntry(database, associationId, directorEntryId, clock.now())).toMatchObject({
       directorName: "Tasha Brooks",
       tookOfficeOn: "2026-10-07",
       tookOfficeBy: "appointed",
@@ -330,7 +330,7 @@ describe("director certifications (D-093; L-27)", () => {
     const continuing = await certificate(marjorie, "continuing_education", "2026-04-22", "Marjorie Keane: continuing-education certificate");
     await publish(education.documentId);
     await publish(continuing.documentId);
-    expect((await getDirectorEntry(database, associationId, marjorie))!.standing).toEqual({
+    expect((await getDirectorEntry(database, associationId, marjorie, clock.now()))!.standing).toEqual({
       kind: "certified",
       certifiedOn: "2023-05-10",
       renewalDueOn: "2027-05-10",
@@ -376,7 +376,7 @@ describe("director certifications (D-093; L-27)", () => {
     expect(await directorsShown()).toEqual([]);
     expect((await owners(associationId)).director_certifications!.documents).toEqual([]);
     expect(await ownerDocumentFile(database, files, associationId, education.documentVersionId, clock.now())).toBeNull();
-    const kept = (await getDirectorEntry(database, associationId, marjorie))!;
+    const kept = (await getDirectorEntry(database, associationId, marjorie, clock.now()))!;
     expect(kept.standing).toEqual({ kind: "no_longer_serving", leftOn: "2026-11-17" });
     expect(kept.certificates.map((kept) => kept.ownerArea)).toEqual([
       { kind: "director_left", version: 1, leftOn: "2026-11-17" },
@@ -394,7 +394,7 @@ describe("director certifications (D-093; L-27)", () => {
 
     // She can serve again later, as a new entry.
     const again = await director("Marjorie Keane", "2026-11-17");
-    expect((await getDirectorEntry(database, associationId, again.directorEntryId))!.standing.kind).toBe("pending");
+    expect((await getDirectorEntry(database, associationId, again.directorEntryId, clock.now()))!.standing.kind).toBe("pending");
   });
 
   it("refuses to publish a certificate of a director no longer serving", async () => {
