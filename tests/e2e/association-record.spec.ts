@@ -213,6 +213,8 @@ test("a condominium's Manager records timeshare units, and the voluntary note gi
   });
   await expect(websiteRule).toContainText("each unit owner whose e-mail address is in the official records");
   await expect(notices).not.toContainText("720.303");
+  // Nor is it asked about the bylaws' Board Meeting rule, which wouldn't change its duties (D-289).
+  await expect(notices.getByLabel("Bylaws set their own Board Meeting notice rule")).toHaveCount(0);
   await websiteRule.getByLabel("Yes").check();
   await notices.getByLabel("Date the Board adopted it").fill("2026-11-02");
   await notices.getByRole("button", { name: "Save notice settings" }).click();

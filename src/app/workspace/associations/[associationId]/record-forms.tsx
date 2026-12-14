@@ -261,22 +261,29 @@ export function NoticeSettingsForm({
         name="membersMeetingBylawsOwnRule"
         defaultChecked={isChecked("membersMeetingBylawsOwnRule", settings.membersMeetingBylawsOwnRule)}
       />
-      <CheckboxField
-        label={LABEL.boardMeetingBylawsOwnRule}
-        hint="Tick if the bylaws say how Board Meeting notice is given. Your summary then replaces the statutory lines on each notice's checklist."
-        name="boardMeetingBylawsOwnRule"
-        defaultChecked={boardRule}
-        onChange={(event) => setBoardRule(event.target.checked)}
-      />
-      {boardRule && (
-        <TextAreaField
-          label={LABEL.boardMeetingBylawsRuleSummary}
-          hint="For example: posted at the clubhouse 72 hours before, and e-mailed to owners who have consented."
-          name="boardMeetingBylawsRuleSummary"
-          defaultValue={value("boardMeetingBylawsRuleSummary", settings.boardMeetingBylawsRuleSummary)}
-          className="ml-9"
-          required
-        />
+      {/* A condominium's Board Meeting duties follow Chapter 718 whatever the bylaws say, so it isn't asked (D-289). */}
+      {!condominium && (
+        <>
+          {/* An unticked box isn't sent, so this tells the action the question was asked. */}
+          <input type="hidden" name="boardMeetingBylawsAsked" value="yes" />
+          <CheckboxField
+            label={LABEL.boardMeetingBylawsOwnRule}
+            hint="Tick if the bylaws say how Board Meeting notice is given. Your summary then replaces the statutory lines on each notice's checklist."
+            name="boardMeetingBylawsOwnRule"
+            defaultChecked={boardRule}
+            onChange={(event) => setBoardRule(event.target.checked)}
+          />
+          {boardRule && (
+            <TextAreaField
+              label={LABEL.boardMeetingBylawsRuleSummary}
+              hint="For example: posted at the clubhouse 72 hours before, and e-mailed to owners who have consented."
+              name="boardMeetingBylawsRuleSummary"
+              defaultValue={value("boardMeetingBylawsRuleSummary", settings.boardMeetingBylawsRuleSummary)}
+              className="ml-9"
+              required
+            />
+          )}
+        </>
       )}
       <fieldset className="mb-5">
         <legend className="font-semibold">
