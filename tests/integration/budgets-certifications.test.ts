@@ -267,7 +267,7 @@ describe("copy-or-notice duties (D-097; L-26)", () => {
       "The date the copies or notice went to members can't be after today.",
     );
     expect(await refusal(tick(amendment, "not a date"))).toBe("Enter the date the copies or notice went to members.");
-    expect(await tick(amendment, "2026-11-12")).toEqual({ doneOn: "2026-11-12" });
+    expect(await tick(amendment, "2026-11-12")).toEqual({ doneOn: "2026-11-12", affidavitDocumentId: null, affidavitPublished: false });
     expect(await refusal(tick(amendment, "2026-11-13"))).toBe(
       "“Third Amendment to the Bylaws” is already ticked done on November 12, 2026.",
     );

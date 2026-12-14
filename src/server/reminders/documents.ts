@@ -1,11 +1,15 @@
 import { describeNone, type NoneAnswer } from "@/lib/association-documents";
 import { addCalendarDays, addCalendarYears } from "@/lib/calendar-date";
 import { formatCalendarDate } from "@/lib/format";
-import type { CopyOrNoticeKind } from "@/server/association-documents/copy-or-notice";
+import { hasCopyOrNoticeDuty, type CopyOrNoticeKind } from "@/server/association-documents/copy-or-notice";
 import {
   certificateDueOn,
-  noneStandsUntil,
+  describeMissing,
   renewalDueOn,
+  type CertificationDocument,
+} from "@/server/association-documents/director-certification";
+import {
+  noneStandsUntil,
   type ChecklistSection,
   type FiscalCalendar,
   type SectionStatus,
@@ -49,9 +53,15 @@ export interface SnapshotDirector {
   name: string;
   /** YYYY-MM-DD. */
   tookOfficeOn: string;
-  /** The completion date of the latest education certificate added, or null while pending. */
+  /**
+   * The completion date of the latest education certificate added, or null
+   * while pending. A condominium's counts only if dated no more than 1 year
+   * before the director took office (D-282).
+   */
   educationOn: string | null;
-  /** The completion date of the latest certificate of either kind added, or null. */
+  /** A condominium's latest written certification added that counts, as the education certificate does; null otherwise (D-282). */
+  writtenOn: string | null;
+  /** The completion date of the latest education or continuing-education certificate added, or null. */
   lastCertificateOn: string | null;
 }
 
@@ -59,6 +69,8 @@ export interface SnapshotDirector {
 export interface SnapshotDocuments {
   /** The Association's governing chapter (D-258). */
   chapter: GoverningChapter;
+  /** The day staff last corrected the chapter to 718, while it is 718; null otherwise. S6 is due no sooner than 90 days after it (D-282). */
+  correctedTo718On: string | null;
   /** The launch the site is live from; null before launch and while it is offline (D-071). */
   launch: {
     /** The launch's site status event. */
@@ -231,7 +243,8 @@ export function budgetYearDue(today: string, calendar: FiscalCalendar): number {
  * S4: the preceding fiscal year's financial report not in the Owner Area. It
  * appears 30 days before its due date, which is 90 days after the year ends or
  * the bylaws' date (§ 720.303(7)); so 60 days after the year ends unless the
- * bylaws set their own. It clears once Published.
+ * bylaws set their own. A condominium's due date is the same (§ 718.111(13);
+ * D-283). It clears once Published.
  */
 const S4: CatalogueLine = {
   code: "S4",
@@ -294,27 +307,60 @@ function directorRecord(director: SnapshotDirector): ReminderRecord {
  * S6: a serving director with no education certificate added. It appears with
  * the entry, due on the 90-day date (§ 720.3033(1)(a)); it clears once a
  * certificate is added, or the director is marked no longer serving.
+ *
+ * A condominium's names whatever is missing of the written certification and
+ * the education certificate, each counting only if dated no more than 1 year
+ * before the director took office. It is due 90 days after the director took
+ * office, or after staff corrected the chapter to 718 if that is later, and
+ * once overdue says the director is suspended from the board until they file;
+ * the app never changes the director's status (§ 718.112(2)(d)5.b.; D-282).
  */
 const S6: CatalogueLine = {
   code: "S6",
   kind: "condition",
   noActionNeeded: false,
-  raise: whileLive(({ documents }) =>
-    documents.directors
-      .filter((director) => director.educationOn === null)
-      .map((director) => ({
-        record: directorRecord(director),
-        title: "Add the director's education certificate",
-        due: { kind: "date", on: certificateDueOn(director.tookOfficeOn) },
-        raisedAt: null,
-      })),
-  ),
+  raise: whileLive((snapshot, now) => {
+    const { chapter, correctedTo718On, directors } = snapshot.documents;
+    return directors.flatMap((director) => {
+      if (chapter !== "718") {
+        if (director.educationOn !== null) return [];
+        return [
+          {
+            record: directorRecord(director),
+            title: "Add the director's education certificate",
+            due: { kind: "date", on: certificateDueOn(director.tookOfficeOn) },
+            raisedAt: null,
+          },
+        ];
+      }
+      const missing: CertificationDocument[] = [
+        ...(director.writtenOn === null ? (["written_certification"] as const) : []),
+        ...(director.educationOn === null ? (["education"] as const) : []),
+      ];
+      if (missing.length === 0) return [];
+      const dueOn = certificateDueOn(director.tookOfficeOn, correctedTo718On);
+      const suspended =
+        dueOn < today(snapshot, now)
+          ? `: the director is suspended from the board until they file ${missing.length > 1 ? "both" : "it"}`
+          : "";
+      return [
+        {
+          record: directorRecord(director),
+          title: `Add the director's ${describeMissing(missing)}${suspended}`,
+          due: { kind: "date", on: dueOn },
+          raisedAt: null,
+        },
+      ];
+    });
+  }),
 };
 
 /**
  * S7: a serving director's education certificate 4 years old within 30 days, or
  * older (§ 720.3033(1)(a)). Due 4 years after its completion date; it clears
- * once a newer education certificate is added.
+ * once a newer education certificate is added. A condominium's is valid for 7
+ * years, for a director serving without a break too (§ 718.112(2)(d)5.b.;
+ * D-282, L-49).
  */
 const S7: CatalogueLine = {
   code: "S7",
@@ -323,12 +369,13 @@ const S7: CatalogueLine = {
   raise: whileLive((snapshot, now) =>
     snapshot.documents.directors.flatMap((director) => {
       if (director.educationOn === null) return [];
-      const dueOn = renewalDueOn(director.educationOn);
+      const { chapter } = snapshot.documents;
+      const dueOn = renewalDueOn(director.educationOn, chapter);
       if (!hasAppeared(dueOn, today(snapshot, now))) return [];
       return [
         {
           record: directorRecord(director),
-          title: `Add a new education certificate: the one from ${formatCalendarDate(director.educationOn)} is valid for 4 years`,
+          title: `Add a new education certificate: the one from ${formatCalendarDate(director.educationOn)} is valid for ${chapter === "718" ? 7 : 4} years`,
           due: { kind: "date", on: dueOn },
           raisedAt: null,
         },
@@ -340,7 +387,9 @@ const S7: CatalogueLine = {
 /**
  * S8: a serving director's annual continuing education (L-27). It appears 30
  * days before the anniversary of their latest certificate of either kind, due on
- * that anniversary; it clears once another certificate is added.
+ * that anniversary; it clears once another certificate is added. A condominium's
+ * keeps that timing, and asks for the hour on recent changes to Chapter 718
+ * (§ 718.112(2)(d)5.b.; D-219, D-282).
  */
 const S8: CatalogueLine = {
   code: "S8",
@@ -354,7 +403,10 @@ const S8: CatalogueLine = {
       return [
         {
           record: directorRecord(director),
-          title: "Add this year's continuing-education certificate",
+          title:
+            snapshot.documents.chapter === "718"
+              ? "Add this year's continuing-education certificate: 1 hour on recent changes to Chapter 718"
+              : "Add this year's continuing-education certificate",
           due: { kind: "date", on: dueOn },
           raisedAt: null,
         },
@@ -466,30 +518,36 @@ const S12: CatalogueLine = {
  * year, or 30 days after it was added if later (product choice); a financial
  * report's 21 days after it was added and no later than 120 days after its year
  * ends (§ 720.303(7)). It clears once ticked, or closed as Not done once overdue.
+ *
+ * A condominium has C3 only: 21 days after the report's own date and no later
+ * than 180 days after its year ends, ticked with the delivery affidavit
+ * (§ 718.111(13); D-283).
  */
-function copyOrNotice(code: "C1" | "C2" | "C3", kind: CopyOrNoticeKind, title: string): CatalogueLine {
+function copyOrNotice(code: "C1" | "C2" | "C3", kind: CopyOrNoticeKind, title: (chapter: GoverningChapter) => string): CatalogueLine {
   return {
     code,
     kind: "checklist",
     noActionNeeded: false,
     raise: ({ documents }) =>
-      documents.openDuties
-        .filter((duty) => duty.kind === kind)
-        .map((duty) => ({
-          record: { kind: "association_document", id: duty.documentId, name: duty.title },
-          title,
-          due: { kind: "date", on: duty.dueOn },
-          raisedAt: null,
-        })),
+      !hasCopyOrNoticeDuty(kind, documents.chapter)
+        ? []
+        : documents.openDuties
+            .filter((duty) => duty.kind === kind)
+            .map((duty) => ({
+              record: { kind: "association_document", id: duty.documentId, name: duty.title },
+              title: title(documents.chapter),
+              due: { kind: "date", on: duty.dueOn },
+              raisedAt: null,
+            })),
   };
 }
 
-const C1 = copyOrNotice("C1", "amendment", "Send members copies or notice of the amendment's adoption, then tick it done");
-const C2 = copyOrNotice("C2", "budget", "Send each member a copy of the budget, or notice it is available, then tick it done");
-const C3 = copyOrNotice(
-  "C3",
-  "financial_report",
-  "Send each member a copy of the financial report, or notice it is available, then tick it done",
+const C1 = copyOrNotice("C1", "amendment", () => "Send members copies or notice of the amendment's adoption, then tick it done");
+const C2 = copyOrNotice("C2", "budget", () => "Send each member a copy of the budget, or notice it is available, then tick it done");
+const C3 = copyOrNotice("C3", "financial_report", (chapter) =>
+  chapter === "718"
+    ? "Send each Unit Owner a copy of the financial report, or notice it is available, then tick it done with the delivery affidavit"
+    : "Send each member a copy of the financial report, or notice it is available, then tick it done",
 );
 
 /**

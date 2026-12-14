@@ -152,7 +152,9 @@ export async function ownerAssociationDocuments(
       });
       return { documents, fiscalYears: { current, earlier } };
     };
-    const kindOrder = (document: OwnerDocument) => (document.certificateKind === "education" ? 0 : 1);
+    // A condominium director's written certification first, then the education certificate (D-282).
+    const KIND_ORDER = { written_certification: 0, education: 1, continuing_education: 2 } as const;
+    const kindOrder = (document: OwnerDocument) => KIND_ORDER[document.certificateKind!];
     const byDirector = () => {
       const inSection = posted.filter((document) => document.section === "director_certifications");
       const directors = [...Map.groupBy(inSection, (document) => document.directorEntryId!).entries()]

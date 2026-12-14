@@ -61,6 +61,7 @@ function snapshot(parts: Partial<ReminderSnapshot> = {}): ReminderSnapshot {
 function documents(parts: Partial<SnapshotDocuments> = {}): SnapshotDocuments {
   return {
     chapter: "720",
+    correctedTo718On: null,
     launch: null,
     calendar: { fiscalYearStartMonth: 1, financialReportBylawsDate: null },
     sections: [],
@@ -828,8 +829,8 @@ describe("the Needs attention list", () => {
       reportYears: [2024, 2025],
       policies: [{ documentId: "liability", title: "General liability policy", expiresOn: "2026-12-06" }],
       directors: [
-        { id: "keane", name: "Marjorie Keane", tookOfficeOn: "2024-02-20", educationOn: "2024-03-31", lastCertificateOn: "2026-04-30" },
-        { id: "brooks", name: "Tasha Brooks", tookOfficeOn: "2026-10-07", educationOn: null, lastCertificateOn: null },
+        { id: "keane", name: "Marjorie Keane", tookOfficeOn: "2024-02-20", educationOn: "2024-03-31", writtenOn: null, lastCertificateOn: "2026-04-30" },
+        { id: "brooks", name: "Tasha Brooks", tookOfficeOn: "2026-10-07", educationOn: null, writtenOn: null, lastCertificateOn: null },
       ],
       unsortedCount: 1,
       contractsTicked: true,

@@ -1,5 +1,5 @@
 import { noneAnswerLabel, sectionInfo, sectionsFor, type NoneAnswer, type UploadSection } from "@/lib/association-documents";
-import { addCalendarDays, addCalendarYears } from "@/lib/calendar-date";
+import { addCalendarYears } from "@/lib/calendar-date";
 import { formatCalendarDate } from "@/lib/format";
 import {
   financialReportDueOn,
@@ -8,6 +8,9 @@ import {
   type MonthDay,
 } from "@/server/associations/fiscal-year";
 import type { GoverningChapter } from "@/server/associations/governing-chapter";
+import { certificationOf, describeMissing, type EntryCertificate } from "./director-certification";
+
+export { certificateDueOn, renewalDueOn } from "./director-certification";
 
 /**
  * The section status module (pure, no I/O): where each statutory section of
@@ -35,7 +38,9 @@ import type { GoverningChapter } from "@/server/associations/governing-chapter";
  *     days after the year ends, or the bylaws' date) until it is posted.
  *   - Director certifications: a serving director with no posted education
  *     certificate is past the 90-day date, or a director's latest posted
- *     certificate is more than 4 years old (§ 720.3033(1)(a)).
+ *     certificate is more than 4 years old (§ 720.3033(1)(a)). A condominium
+ *     director needs a posted written certification too, and their education
+ *     certificate is valid for 7 years (§ 718.112(2)(d)5.b.; D-282).
  *   - j and k: a flagged Contract's document isn't Published while something
  *     else is (D-096); or "None as of" was confirmed more than 12 months ago
  *     and hasn't been confirmed again (D-094). A condominium's answers are
@@ -89,8 +94,8 @@ export interface ServingDirector {
   name: string;
   /** YYYY-MM-DD: the day they were elected or appointed. */
   tookOfficeOn: string;
-  /** YYYY-MM-DD: the completion date of their latest education certificate in the Owner Area, or null. */
-  certifiedOn: string | null;
+  /** Their certificates in the Owner Area. */
+  certificates: readonly EntryCertificate[];
 }
 
 /** A Contract flagged j or k that is on the executory-contracts list today (D-096). */
@@ -123,6 +128,8 @@ export interface SectionFacts {
   fiscalYears?: { posted: readonly number[]; calendar: FiscalCalendar };
   /** Director certifications only: each serving director. */
   directors?: readonly ServingDirector[];
+  /** Director certifications only: the day staff last corrected the chapter to 718, if it is 718 now (D-282). */
+  correctedTo718On?: string | null;
   /** j and k only: each Contract flagged for the section that is on the executory-contracts list today. */
   flaggedContracts?: readonly FlaggedContract[];
 }
@@ -161,16 +168,6 @@ export function financialReportRequiredYear(today: string, calendar: FiscalCalen
   return year;
 }
 
-/** A director's education certificate is due 90 days after they were elected or appointed (§ 720.3033(1)(a)). */
-export function certificateDueOn(tookOfficeOn: string): string {
-  return addCalendarDays(tookOfficeOn, 90);
-}
-
-/** A certificate is valid for up to 4 years: renewal is due 4 years after it was completed (§ 720.3033(1)(a)). */
-export function renewalDueOn(certifiedOn: string): string {
-  return addCalendarYears(certifiedOn, 4);
-}
-
 /** Where a section stands today (YYYY-MM-DD, on the Association's calendar), under the chapter's catalog. */
 export function sectionStatus(
   section: ChecklistSection,
@@ -181,7 +178,7 @@ export function sectionStatus(
   const flagged = facts.flaggedContracts ?? [];
   const unpublished = flagged.filter((contract) => !contract.published);
   if (facts.postedCount + flagged.length - unpublished.length > 0) {
-    const reasons = outOfDateReasons(section, facts, today);
+    const reasons = outOfDateReasons(section, facts, today, chapter);
     return reasons.length > 0 ? { kind: "out_of_date", reason: reasons.join("; ") } : { kind: "posted" };
   }
   if (unpublished.length > 0) return { kind: "missing", reason: unpublished.map(unpublishedReason).join("; ") };
@@ -203,7 +200,7 @@ function unpublishedReason(contract: FlaggedContract): string {
 }
 
 /** Why what is posted no longer covers the section, earliest first; empty when it does. */
-function outOfDateReasons(section: ChecklistSection, facts: SectionFacts, today: string): string[] {
+function outOfDateReasons(section: ChecklistSection, facts: SectionFacts, today: string, chapter: GoverningChapter): string[] {
   const dated: { on: string; text: string }[] = [];
   const reason = (on: string, text: string) => dated.push({ on, text });
 
@@ -235,12 +232,12 @@ function outOfDateReasons(section: ChecklistSection, facts: SectionFacts, today:
   }
 
   for (const director of facts.directors ?? []) {
-    if (director.certifiedOn === null) {
-      const due = certificateDueOn(director.tookOfficeOn);
-      if (due < today) reason(due, `${director.name}'s certificate was due ${formatCalendarDate(due)}`);
-    } else {
-      const renewal = renewalDueOn(director.certifiedOn);
-      if (renewal < today) reason(renewal, `${director.name}'s certificate renewal was due ${formatCalendarDate(renewal)}`);
+    const { dueOn, missing, renewalDueOn } = certificationOf(director, chapter, facts.correctedTo718On ?? null);
+    if (missing.length > 0) {
+      const what = chapter === "718" ? `${describeMissing(missing)} ${missing.length > 1 ? "were" : "was"}` : "certificate was";
+      if (dueOn < today) reason(dueOn, `${director.name}'s ${what} due ${formatCalendarDate(dueOn)}`);
+    } else if (renewalDueOn !== null && renewalDueOn < today) {
+      reason(renewalDueOn, `${director.name}'s certificate renewal was due ${formatCalendarDate(renewalDueOn)}`);
     }
   }
 

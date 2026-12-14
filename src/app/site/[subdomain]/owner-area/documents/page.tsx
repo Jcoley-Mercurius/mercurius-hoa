@@ -113,7 +113,10 @@ function DocumentSection({
                 {director.certificates.map((certificate) => (
                   <li key={certificate.documentVersionId}>
                     <p className="text-muted-foreground">{certificateKindLabel(certificate.certificateKind!)}</p>
-                    <PostedDocument document={certificate} dated="Completed" />
+                    <PostedDocument
+                      document={certificate}
+                      dated={certificate.certificateKind === "written_certification" ? "Signed" : "Completed"}
+                    />
                   </li>
                 ))}
               </ul>

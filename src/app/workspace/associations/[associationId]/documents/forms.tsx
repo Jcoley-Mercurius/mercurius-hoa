@@ -13,7 +13,7 @@ import {
   TextAreaField,
 } from "@/components/form";
 import {
-  CERTIFICATE_KINDS,
+  certificateKindsFor,
   hasExpiry,
   hasFiscalYear,
   isDirectorCertifications,
@@ -562,7 +562,7 @@ export function ConfirmNoneForm({
 }
 
 /** A director's entry for Director certifications (D-093). */
-export function AddDirectorForm({ associationId }: { associationId: string }) {
+export function AddDirectorForm({ associationId, chapter }: { associationId: string; chapter: GoverningChapter }) {
   const [state, action] = useRoundedAction(addDirectorAction.bind(null, associationId));
   return (
     <form action={action} aria-labelledby="add-director-heading" noValidate>
@@ -588,7 +588,11 @@ export function AddDirectorForm({ associationId }: { associationId: string }) {
         />
         <Field
           label="Date elected or appointed"
-          hint="Their education certificate is due 90 days after it (§ 720.3033(1)(a))."
+          hint={
+            chapter === "718"
+              ? "Their written certification and education certificate are due 90 days after it (§ 718.112(2)(d)5.b.)."
+              : "Their education certificate is due 90 days after it (§ 720.3033(1)(a))."
+          }
           name="tookOfficeOn"
           type="date"
           className="max-w-xs [&_input]:w-56"
@@ -601,25 +605,34 @@ export function AddDirectorForm({ associationId }: { associationId: string }) {
   );
 }
 
-/** A certificate added to a director's entry: the education certificate or a continuing-education one (D-093; L-27). */
+/**
+ * A certificate added to a director's entry: the education certificate or a
+ * continuing-education one (D-093; L-27), or a condominium director's written
+ * certification (D-282).
+ */
 export function AddCertificateForm({
   associationId,
   directorEntryId,
   directorName,
+  chapter,
 }: {
   associationId: string;
   directorEntryId: string;
   directorName: string;
+  chapter: GoverningChapter;
 }) {
   const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
     withDocumentFiles(associationId, form, (both) => addCertificateAction(associationId, directorEntryId, previous, both)),
   );
+  const kinds = certificateKindsFor(chapter);
   const titleFor = (chosen: CertificateKind) =>
     chosen === "education"
       ? `${directorName}: director education certificate`
-      : `${directorName}: continuing-education certificate`;
+      : chosen === "written_certification"
+        ? `${directorName}: director written certification`
+        : `${directorName}: continuing-education certificate`;
   const [kind, setKind] = useState<CertificateKind>(
-    typed(state, "certificateKind", null) === "continuing_education" ? "continuing_education" : "education",
+    kinds.find((option) => option.kind === typed(state, "certificateKind", null))?.kind ?? kinds[0]!.kind,
   );
   // The title follows the kind until the Manager types their own.
   const [title, setTitle] = useState<string | null>(null);
@@ -630,7 +643,7 @@ export function AddCertificateForm({
         <fieldset className="mb-5">
           <legend className="font-semibold">Which certificate?</legend>
           <div className="mt-2 space-y-3">
-            {CERTIFICATE_KINDS.map((option) => (
+            {kinds.map((option) => (
               <label key={option.kind} className="flex items-start gap-3">
                 <input
                   type="radio"
@@ -652,8 +665,12 @@ export function AddCertificateForm({
           state={state}
           titleHint="As owners will see it."
           expiry="never"
-          dateLabel="Completion date"
-          dateHint="The day the director completed the course, as the certificate shows. Owners see it."
+          dateLabel={kind === "written_certification" ? "Date signed" : "Completion date"}
+          dateHint={
+            kind === "written_certification"
+              ? "The day the director signed the written certification. Owners see it."
+              : "The day the director completed the course, as the certificate shows. Owners see it."
+          }
           controlledTitle={{ value: title ?? state.values?.title ?? titleFor(kind), onChange: setTitle }}
         />
       </div>
@@ -685,34 +702,109 @@ export function DirectorLeftForm({ associationId, directorEntryId }: { associati
   );
 }
 
-/** Ticks a copy-or-notice duty "done on <date>" (D-097). */
+/**
+ * Ticks a copy-or-notice duty "done on <date>" (D-097). A condominium's
+ * financial report delivery is ticked with its signed affidavit (§ 718.111(13);
+ * D-283): Published under Affidavits while the site is live, with the (c)5
+ * confirmation and the authorising director, or saved there unpublished before
+ * launch.
+ */
 export function TickDutyForm({
   associationId,
   documentId,
   title,
   today,
+  affidavit = null,
 }: {
   associationId: string;
   documentId: string;
   title: string;
   /** YYYY-MM-DD, the default date. */
   today: string;
+  /** Set when ticking takes the delivery affidavit. */
+  affidavit?: { chapter: GoverningChapter; live: boolean; authorisingDirector: string | null } | null;
 }) {
-  const [state, action] = useRoundedAction(tickDutyAction.bind(null, associationId, documentId));
+  const [state, action] = useRoundedAction((previous: FormState, form: FormData) =>
+    withUploadedFile(
+      form,
+      {
+        fileField: "affidavitFile",
+        uploadField: "affidavitUploadId",
+        what: "The affidavit",
+        begin: () => beginDocumentUploadAction(associationId),
+      },
+      (prepared) => tickDutyAction(associationId, documentId, previous, prepared),
+    ),
+  );
+  if (!affidavit) {
+    return (
+      <form action={action} aria-label={`Tick done: ${title}`} noValidate className="flex flex-wrap items-end gap-x-4">
+        <FormProblem message={state.problem} />
+        <div key={state.round}>
+          <Field
+            label="Done on"
+            name="doneOn"
+            type="date"
+            className="mb-3 max-w-xs [&_input]:w-48"
+            defaultValue={typed(state, "doneOn", today)}
+            required
+          />
+        </div>
+        <SubmitButton className="mb-3 px-4 py-2 text-base">Tick done</SubmitButton>
+        <SavedStatus message={state.saved} />
+      </form>
+    );
+  }
   return (
-    <form action={action} aria-label={`Tick done: ${title}`} noValidate className="flex flex-wrap items-end gap-x-4">
+    <form action={action} aria-label={`Tick done: ${title}`} noValidate>
       <FormProblem message={state.problem} />
       <div key={state.round}>
         <Field
           label="Done on"
+          hint="The day the copies or notices went to the Unit Owners."
           name="doneOn"
           type="date"
-          className="mb-3 max-w-xs [&_input]:w-48"
+          className="max-w-xs [&_input]:w-48"
           defaultValue={typed(state, "doneOn", today)}
           required
         />
+        <Field
+          label="Signed delivery affidavit"
+          hint={`A PDF of at most ${MEGABYTES} MB, executed by an officer or director (§ 718.111(13)). ${
+            affidavit.live
+              ? "Published to the Owner Area under Affidavits as you tick (§ 718.111(12)(g)2.r)."
+              : "Saved under Affidavits. Publish it once the site has launched."
+          }`}
+          name="affidavitFile"
+          type="file"
+          accept="application/pdf"
+          required
+        />
+        <Field
+          label="Date signed"
+          hint="The day the affidavit was signed. Owners see it as the document's date."
+          name="signedOn"
+          type="date"
+          max={today}
+          className="max-w-xs [&_input]:w-48"
+          defaultValue={typed(state, "signedOn", "")}
+          required
+        />
+        {affidavit.live && (
+          <>
+            <RedactionChecklist state={state} chapter={affidavit.chapter} />
+            <Field
+              label="Authorising director"
+              hint="The director who authorised posting it, typed as they sign. It is recorded with the Publish and never shown to owners."
+              name="authorisingDirector"
+              autoComplete="off"
+              defaultValue={typed(state, "authorisingDirector", affidavit.authorisingDirector)}
+              required
+            />
+          </>
+        )}
       </div>
-      <SubmitButton className="mb-3 px-4 py-2 text-base">Tick done</SubmitButton>
+      <SubmitButton>{affidavit.live ? "Tick done and publish affidavit" : "Tick done and save affidavit"}</SubmitButton>
       <SavedStatus message={state.saved} />
     </form>
   );
@@ -967,7 +1059,7 @@ export function SortUnsortedForm({
               legend="Which certificate?"
               name="certificateKind"
               defaultValue={typed(state, "certificateKind", "education")}
-              options={CERTIFICATE_KINDS.map((option) => ({ value: option.kind, label: option.label }))}
+              options={certificateKindsFor(chapter).map((option) => ({ value: option.kind, label: option.label }))}
               required
             />
           </>

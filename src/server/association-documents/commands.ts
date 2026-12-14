@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
-  CERTIFICATE_KINDS,
+  certificateKindsFor,
   hasExpiry,
   hasFiscalYear,
   isDirectorCertifications,
@@ -37,9 +37,9 @@ import { isNeverPublished, neverPublishedRefusal, type NeverPublishedRecord } fr
 import { isShown } from "@/server/owner-area/visibility";
 import { adoptionLine, RETENTION_RULES_TITLE, rulesParagraphs } from "@/server/retention/draft";
 import { flaggedContractsShown } from "@/server/contracts/queries";
-import { copyOrNoticeDuty, type CopyOrNoticeKind } from "./copy-or-notice";
-import { associationCalendar, postedDocumentCounts, postedDocuments } from "./queries";
-import { certificateDueOn } from "./section-status";
+import { copyOrNoticeDuty, hasCopyOrNoticeDuty, needsDeliveryAffidavit, type CopyOrNoticeKind } from "./copy-or-notice";
+import { associationCalendar, correctedTo718On, postedDocumentCounts, postedDocuments } from "./queries";
+import { certificateDueOn } from "./director-certification";
 
 /**
  * Association documents (D-085, D-087, D-088, D-092, D-094, D-100, D-159).
@@ -221,8 +221,14 @@ async function place(command: string, context: CommandContext, placement: Placem
     case "certificate": {
       if (!placement.directorEntryId) throw new CommandRefused(command, "Choose the director the certificate is for.");
       const entry = await servingEntry(command, tx, placement.directorEntryId);
-      if (!CERTIFICATE_KINDS.some((kind) => kind.kind === placement.certificateKind)) {
-        throw new CommandRefused(command, "Choose the kind of certificate.");
+      const { chapter } = await associationCalendar(tx, context.associationId, context.now);
+      if (!certificateKindsFor(chapter).some((kind) => kind.kind === placement.certificateKind)) {
+        throw new CommandRefused(
+          command,
+          placement.certificateKind === "written_certification"
+            ? "Only a condominium director files a written certification (§ 718.112(2)(d)5.b.)."
+            : "Choose the kind of certificate.",
+        );
       }
       return {
         section: "director_certifications",
@@ -608,15 +614,17 @@ async function insertPublication(
 }
 
 /**
- * Files a condominium's signed notice affidavit under Affidavits and Publishes
- * it at once (§ 718.111(12)(g)2.r, D-264, D-275): the notice affidavit command's
- * second half, after it has kept the file and checked the Publish conditions.
- * The posted copy is the affidavit as signed, dated the day it was signed.
+ * Files a condominium's signed affidavit under Affidavits (§ 718.111(12)(g)2.r),
+ * and Publishes it at once when given the Publish conditions: a notice affidavit
+ * (D-264, D-275), or a financial report's delivery affidavit (D-283), the second
+ * half of the command that kept the file and checked the conditions. Without
+ * them, before launch, it is saved unpublished, and S12 asks for it. The posted
+ * copy is the affidavit as signed, dated the day it was signed.
  */
-export async function publishNoticeAffidavit(
+export async function fileAffidavit(
   context: CommandContext,
   affidavit: { title: string; signedOn: string; file: StoredFile; accessibility: PdfAccessibility },
-  conditions: { authorisingDirector: string; redactionConfirmed: string[] },
+  conditions: { authorisingDirector: string; redactionConfirmed: string[] } | null,
 ): Promise<{ documentId: string; documentVersionId: string; audit: AuditDetail }> {
   const placed: Placed = { section: "affidavits", columns: {}, audit: { section: "affidavits" } };
   const fields: VersionFields = {
@@ -628,13 +636,15 @@ export async function publishNoticeAffidavit(
   };
   const kept: KeptFiles = { postedFile: affidavit.file, postedLink: null, originalFile: null, accessibility: affidavit.accessibility };
   const { documentId, documentVersionId } = await insertDocument(context, placed, fields, kept);
-  const audit = await insertPublication(
-    context,
-    documentId,
-    { id: documentVersionId, version: 1, section: "affidavits", title: affidavit.title },
-    conditions,
-    null,
-  );
+  const audit = conditions
+    ? await insertPublication(
+        context,
+        documentId,
+        { id: documentVersionId, version: 1, section: "affidavits", title: affidavit.title },
+        conditions,
+        null,
+      )
+    : { documentId, documentVersionId, version: 1, section: "affidavits", title: affidavit.title, published: false };
   return { documentId, documentVersionId, audit };
 }
 
@@ -1099,8 +1109,8 @@ export const addDirectorEntry = defineCommand<
     if (!isCalendarDate(input.tookOfficeOn)) {
       throw new CommandRefused(this.name, `Enter the date the director was ${input.tookOfficeBy}.`);
     }
-    const { today } = await associationCalendar(tx, associationId, now);
-    if (input.tookOfficeOn > today) {
+    const association = await associationCalendar(tx, associationId, now);
+    if (input.tookOfficeOn > association.today) {
       throw new CommandRefused(this.name, `The date the director was ${input.tookOfficeBy} can't be after today.`);
     }
     const serving = await tx
@@ -1127,7 +1137,7 @@ export const addDirectorEntry = defineCommand<
       })
       .execute();
     return {
-      output: { directorEntryId, certificateDueOn: certificateDueOn(input.tookOfficeOn) },
+      output: { directorEntryId, certificateDueOn: certificateDueOn(input.tookOfficeOn, await correctedTo718On(tx, association)) },
       audit: { directorEntryId, directorName, tookOfficeOn: input.tookOfficeOn, tookOfficeBy: input.tookOfficeBy },
     };
   },
@@ -1207,17 +1217,53 @@ async function servingEntry(command: string, tx: Tx, directorEntryId: string) {
   return entry;
 }
 
+/** The signed delivery affidavit is kept as a PDF, like a scanned signature page. */
+const AFFIDAVIT_TYPES = ["pdf"] as const;
+
+/** A condominium's financial report delivery affidavit, as ticking C3 takes it (§ 718.111(13); D-283). */
+export interface DeliveryAffidavit {
+  uploadId: string;
+  fileName?: string | null;
+  /** YYYY-MM-DD: the day it was signed. */
+  signedOn: string;
+  /** Required while the site is live: the director authorising the Publish (D-010). */
+  authorisingDirector?: string | null;
+  /** Required while the site is live: the (c)5 checklist items the Manager ticked, in the words shown. */
+  redactionConfirmed?: readonly string[];
+}
+
+/**
+ * Ticks a copy-or-notice duty "done on <date>" (D-097). A condominium's
+ * financial report delivery is ticked with its affidavit, "executed by an
+ * officer or director" (§ 718.111(13); D-283): the signed PDF and the day it
+ * was signed. While the site is live the same step Publishes it under
+ * Affidavits, with the (c)5 confirmation and the authorising director, as a
+ * notice affidavit is (D-275); before launch, or while offline, it is saved
+ * there unpublished, and S12 asks for it.
+ */
 export const tickCopyOrNotice = defineCommand<
-  { associationId: string; documentId: string; /** YYYY-MM-DD: when the copies or notice went to members. */ doneOn: string },
-  { doneOn: string }
+  {
+    associationId: string;
+    documentId: string;
+    /** YYYY-MM-DD: when the copies or notice went to members. */
+    doneOn: string;
+    /** A condominium's financial report only, and required for it: the signed delivery affidavit (D-283). */
+    affidavit?: DeliveryAffidavit | null;
+  },
+  { doneOn: string; affidavitDocumentId: string | null; affidavitPublished: boolean }
 >({
   name: "copy_or_notice.done",
   actors: ["manager"],
   associationId: (input) => input.associationId,
-  async execute({ tx, now, actor, associationId }, input) {
-    const { document, today } = await openDuty(this.name, tx, associationId, input.documentId, now);
+  async execute(context, input) {
+    const { tx, now, actor, associationId } = context;
+    const { document, kind, today, chapter } = await openDuty(this.name, tx, associationId, input.documentId, now);
     if (!isCalendarDate(input.doneOn)) throw new CommandRefused(this.name, "Enter the date the copies or notice went to members.");
     if (input.doneOn > today) throw new CommandRefused(this.name, "The date the copies or notice went to members can't be after today.");
+
+    const affidavit = needsDeliveryAffidavit(kind, chapter)
+      ? await fileDeliveryAffidavit(this.name, context, document, input.affidavit ?? null, today)
+      : null;
 
     await tx
       .insertInto("copyOrNoticeDone")
@@ -1228,14 +1274,89 @@ export const tickCopyOrNotice = defineCommand<
         recordedAt: now,
         recordedById: actor.id,
         recordedByName: actor.name,
+        affidavitDocumentId: affidavit?.documentId ?? null,
       })
       .execute();
     return {
-      output: { doneOn: input.doneOn },
-      audit: { documentId: input.documentId, title: document.title, section: document.section, doneOn: input.doneOn },
+      output: {
+        doneOn: input.doneOn,
+        affidavitDocumentId: affidavit?.documentId ?? null,
+        affidavitPublished: affidavit?.published ?? false,
+      },
+      audit: {
+        documentId: input.documentId,
+        title: document.title,
+        section: document.section,
+        doneOn: input.doneOn,
+        affidavit: affidavit?.audit,
+      },
     };
   },
 });
+
+/**
+ * Keeps a condominium's financial report delivery affidavit and files it under
+ * Affidavits: Published at once while the site is live, saved unpublished
+ * otherwise (D-283).
+ */
+async function fileDeliveryAffidavit(
+  command: string,
+  context: CommandContext,
+  report: { title: string; fiscalYear: number | null },
+  affidavit: DeliveryAffidavit | null,
+  today: string,
+): Promise<{ documentId: string; published: boolean; audit: AuditDetail }> {
+  const { tx, associationId, keepUpload } = context;
+  if (!affidavit?.uploadId.trim()) {
+    throw new CommandRefused(
+      command,
+      "Choose the signed delivery affidavit's PDF. A condominium's delivery is proved by an officer's or director's affidavit (§ 718.111(13)).",
+    );
+  }
+  const signedOn = affidavit.signedOn.trim();
+  if (!isCalendarDate(signedOn)) throw new CommandRefused(command, "Enter the date the affidavit was signed.");
+  if (signedOn > today) throw new CommandRefused(command, "The date the affidavit was signed can't be after today.");
+  const live = (await siteStatus(tx, associationId)) === "live";
+  const conditions = live
+    ? await publishConditions(command, tx, associationId, {
+        authorisingDirector: affidavit.authorisingDirector ?? "",
+        redactionConfirmed: affidavit.redactionConfirmed ?? [],
+      })
+    : null;
+
+  let file: StoredFile;
+  let accessibility: PdfAccessibility = { hasTextLayer: false, tagged: false };
+  try {
+    file = await keepUpload({
+      uploadId: affidavit.uploadId,
+      types: AFFIDAVIT_TYPES,
+      maxBytes: MAX_FILE_BYTES,
+      fileName: optionalText(affidavit.fileName),
+      inspect: (bytes) => (accessibility = checkPdfAccessibility(bytes)),
+    });
+  } catch (error) {
+    if (error instanceof FileRefused) throw new CommandRefused(command, `The affidavit: ${error.message}`);
+    throw error;
+  }
+  const title =
+    report.fiscalYear === null
+      ? `Affidavit of financial report delivery: ${report.title}`
+      : `Affidavit of financial report delivery: fiscal year ${report.fiscalYear}`;
+  const { documentId, audit } = await fileAffidavit(context, { title, signedOn, file, accessibility }, conditions);
+  return {
+    documentId,
+    published: conditions !== null,
+    audit: {
+      ...audit,
+      signedOn,
+      fileId: file.id,
+      fileName: file.fileName ?? undefined,
+      contentType: file.contentType,
+      sizeBytes: file.sizeBytes,
+      sha256: file.sha256,
+    },
+  };
+}
 
 /**
  * Closes a copy-or-notice duty as Not done, with the reason, once its due date
@@ -1276,7 +1397,8 @@ export const markCopyOrNoticeNotDone = defineCommand<{ associationId: string; do
 /**
  * A document's copy-or-notice duty, refused unless it has one still open: an
  * amendment, an adopted budget or a financial report, neither ticked nor closed
- * as Not done (D-097).
+ * as Not done (D-097). A condominium has the financial report's only, on its own
+ * clock (D-283).
  */
 async function openDuty(command: string, tx: Tx, associationId: string, documentId: string, now: Date) {
   const document = isId(documentId)
@@ -1316,15 +1438,22 @@ async function openDuty(command: string, tx: Tx, associationId: string, document
     throw new CommandRefused(command, `“${document.title}” is already ticked done on ${formatCalendarDate(document.doneOn)}.`);
   }
   if (document.closedAt) throw new CommandRefused(command, `“${document.title}” is already closed as Not done.`);
-  const { today, timeZone, calendar } = await associationCalendar(tx, associationId, now);
+  const { today, timeZone, calendar, chapter } = await associationCalendar(tx, associationId, now);
+  if (!hasCopyOrNoticeDuty(kind, chapter)) {
+    throw new CommandRefused(
+      command,
+      `A condominium has no duty to send copies of an adopted ${kind === "budget" ? "budget" : "amendment"} (§ 718.110; § 718.112(2)(e)–(f)).`,
+    );
+  }
   const { dueOn } = copyOrNoticeDuty({
     kind,
     documentDate: document.documentDate,
     fiscalYear: document.fiscalYear,
     addedOn: localDate(document.createdAt, timeZone),
     fiscalYearStartMonth: calendar.fiscalYearStartMonth,
+    chapter,
   });
-  return { document, dueOn, today };
+  return { document, kind, dueOn, today, chapter };
 }
 
 /** Only a Chapter 720 Association has a retention rules section; Chapter 718 asks a condominium to post none. */

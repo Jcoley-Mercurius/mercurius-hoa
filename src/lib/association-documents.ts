@@ -297,7 +297,7 @@ export const CONDOMINIUM_SECTIONS: readonly SectionInfo[] = [
     generated: false,
     required: true,
     noneAllowed: false,
-    hint: "Each director's certification, added from the director's entry.",
+    hint: "Each director's written certification, education certificate and continuing-education certificates, added from the director's entry.",
   },
   {
     section: "director_officer_contracts",
@@ -484,10 +484,27 @@ export function isDirectorCertifications(section: Section): section is "director
   return section === "director_certifications";
 }
 
-/** A director certificate: the 90-day education certificate, or an annual continuing-education one (L-27). */
-export type CertificateKind = "education" | "continuing_education";
+/**
+ * A director certificate: the education certificate, an annual
+ * continuing-education one (L-27), or a condominium director's written
+ * certification (§ 718.112(2)(d)5.b.(I); D-282).
+ */
+export type CertificateKind = "written_certification" | "education" | "continuing_education";
 
-export const CERTIFICATE_KINDS: readonly { kind: CertificateKind; label: string; hint: string }[] = [
+interface CertificateKindInfo {
+  kind: CertificateKind;
+  label: string;
+  hint: string;
+}
+
+const WRITTEN_CERTIFICATION: CertificateKindInfo = {
+  kind: "written_certification",
+  label: "Written certification",
+  hint: "The director's written certification to the secretary that they have read the declaration, articles, bylaws and current written policies (§ 718.112(2)(d)5.b.(I)).",
+};
+
+/** Chapter 720's certificates, in the order the entry offers them. */
+export const CERTIFICATE_KINDS: readonly CertificateKindInfo[] = [
   {
     kind: "education",
     label: "Education certificate",
@@ -500,8 +517,32 @@ export const CERTIFICATE_KINDS: readonly { kind: CertificateKind; label: string;
   },
 ];
 
+/** A condominium's certificates: the written certification as well as the education certificate (D-282). */
+const CONDOMINIUM_CERTIFICATE_KINDS: readonly CertificateKindInfo[] = [
+  WRITTEN_CERTIFICATION,
+  {
+    kind: "education",
+    label: "Education certificate",
+    hint: "The certificate of the 4-hour course approved by the Division, due within 1 year before or 90 days after election or appointment and valid for 7 years (§ 718.112(2)(d)5.b.(II)).",
+  },
+  {
+    kind: "continuing_education",
+    label: "Continuing-education certificate",
+    hint: "A certificate of the annual hour of continuing education on recent changes to Chapter 718. The app doesn't count hours.",
+  },
+];
+
+/** The certificates a director's entry takes under the chapter. */
+export function certificateKindsFor(chapter: GoverningChapter): readonly CertificateKindInfo[] {
+  return chapter === "718" ? CONDOMINIUM_CERTIFICATE_KINDS : CERTIFICATE_KINDS;
+}
+
+/**
+ * A certificate's label, whatever the chapter. A written certification stays on
+ * its entry after a correction to Chapter 720 (D-282).
+ */
 export function certificateKindLabel(kind: CertificateKind): string {
-  return CERTIFICATE_KINDS.find((candidate) => candidate.kind === kind)!.label;
+  return [WRITTEN_CERTIFICATION, ...CERTIFICATE_KINDS].find((candidate) => candidate.kind === kind)!.label;
 }
 
 /**

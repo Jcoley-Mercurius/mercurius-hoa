@@ -37,7 +37,7 @@ export type CompetitiveBidsAnswer = "no" | "unsure" | "yes";
 
 export type ContractChange = "corrected" | "entered" | "renewed";
 
-export type DirectorCertificateKind = "continuing_education" | "education";
+export type DirectorCertificateKind = "continuing_education" | "education" | "written_certification";
 
 export type GeneralLiabilityCover = "not_provided" | "on_file";
 
@@ -530,6 +530,7 @@ export interface ContractVersion {
 }
 
 export interface CopyOrNoticeDone {
+  affidavitDocumentId: string | null;
   associationId: string;
   documentId: string;
   doneOn: string | null;

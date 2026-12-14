@@ -31,6 +31,7 @@ const LAUNCH: NonNullable<SnapshotDocuments["launch"]> = {
 function documents(parts: Partial<SnapshotDocuments> = {}): SnapshotDocuments {
   return {
     chapter: "720",
+    correctedTo718On: null,
     launch: LAUNCH,
     calendar: { fiscalYearStartMonth: 1, financialReportBylawsDate: null },
     sections: [],
@@ -85,7 +86,9 @@ describe("every documents line and L1 wait for launch, and stop while offline (D
     budgetYears: [],
     reportYears: [],
     policies: [{ documentId: "policy", title: "Liability", expiresOn: "2026-11-20" }],
-    directors: [{ id: "d", name: "Tasha Brooks", tookOfficeOn: "2026-10-07", educationOn: null, lastCertificateOn: null }],
+    directors: [
+      { id: "d", name: "Tasha Brooks", tookOfficeOn: "2026-10-07", educationOn: null, writtenOn: null, lastCertificateOn: null },
+    ],
     noneConfirmed: [
       { section: "conflict_documents", heading: "Conflict-of-interest documents", noneAsOf: "2025-11-20", answer: "none_as_of" },
     ],
@@ -252,6 +255,7 @@ describe("S6 to S8: director certifications (§ 720.3033(1)(a), L-27, D-093, D-1
     name: "Tasha Brooks",
     tookOfficeOn: "2026-10-07",
     educationOn: null,
+    writtenOn: null,
     lastCertificateOn: null,
     ...parts,
   });
@@ -315,6 +319,94 @@ describe("S6 to S8: director certifications (§ 720.3033(1)(a), L-27, D-093, D-1
   it("S8 is due on the anniversary of the latest certificate of either kind", () => {
     const lines = raised("S8", { directors: [director({ educationOn: "2024-03-01", lastCertificateOn: "2025-12-01" })] });
     expect(lines.map((r) => [r.due, r.title])).toEqual([[date("2026-12-01"), "Add this year's continuing-education certificate"]]);
+  });
+});
+
+describe("S6 to S8 for a condominium (§ 718.112(2)(d)5.b., D-282, L-49)", () => {
+  const director = (parts: Partial<SnapshotDirector>): SnapshotDirector => ({
+    id: "brooks",
+    name: "Tasha Brooks",
+    tookOfficeOn: "2026-10-07",
+    educationOn: null,
+    writtenOn: null,
+    lastCertificateOn: null,
+    ...parts,
+  });
+  const condo = (parts: Partial<SnapshotDirector>, more: Partial<SnapshotDocuments> = {}) => ({
+    chapter: "718" as const,
+    directors: [director(parts)],
+    ...more,
+  });
+
+  it("S6 names both documents while neither is on the entry, due 90 days after taking office", () => {
+    expect(raised("S6", condo({}))).toMatchObject([
+      {
+        key: "S6:brooks",
+        title: "Add the director's written certification and education certificate",
+        due: date("2027-01-05"),
+        group: "later",
+      },
+    ]);
+  });
+
+  it.each<[string, Partial<SnapshotDirector>, string]>([
+    ["the written certification alone", { educationOn: "2026-10-20", lastCertificateOn: "2026-10-20" }, "written certification"],
+    ["the education certificate alone", { writtenOn: "2026-10-20" }, "education certificate"],
+  ])("S6 names %s once the other is on the entry", (_, parts, missing) => {
+    expect(raised("S6", condo(parts)).map((r) => r.title)).toEqual([`Add the director's ${missing}`]);
+  });
+
+  it("S6 clears once both are on the entry", () => {
+    expect(raised("S6", condo({ writtenOn: "2026-10-20", educationOn: "2026-10-20", lastCertificateOn: "2026-10-20" }))).toEqual([]);
+  });
+
+  it("S6 says the director is suspended once it is Overdue, and the app changes nothing else", () => {
+    expect(raised("S6", condo({ tookOfficeOn: "2026-08-01", writtenOn: "2026-08-02" }))).toMatchObject([
+      {
+        title: "Add the director's education certificate: the director is suspended from the board until they file it",
+        due: date("2026-10-30"),
+        group: "overdue",
+      },
+    ]);
+    expect(raised("S6", condo({ tookOfficeOn: "2026-08-01" }))[0]?.title).toBe(
+      "Add the director's written certification and education certificate: the director is suspended from the board until they file both",
+    );
+  });
+
+  it("S6 is due 90 days after a correction to Chapter 718 if that is later, and not Overdue before then", () => {
+    expect(raised("S6", condo({ tookOfficeOn: "2026-03-01" }, { correctedTo718On: "2026-11-10" }))).toMatchObject([
+      { title: "Add the director's written certification and education certificate", due: date("2027-02-08"), group: "later" },
+    ]);
+    expect(raised("S6", condo({ tookOfficeOn: "2026-11-15" }, { correctedTo718On: "2026-11-10" }))[0]?.due).toEqual(date("2027-02-13"));
+  });
+
+  it("S6 ignores a correction date under Chapter 720", () => {
+    expect(raised("S6", { directors: [director({ tookOfficeOn: "2026-03-01" })], correctedTo718On: "2026-11-10" })[0]?.due).toEqual(
+      date("2026-05-30"),
+    );
+  });
+
+  it.each<[string, string, string | null]>([
+    ["S7: 7 years less 31 days: not yet", "2019-12-17", null],
+    ["S7: 7 years less 30 days: appears", "2019-12-16", "later"],
+    ["S7: past 7 years: Overdue, for a director serving without a break too (L-49)", "2019-11-01", "overdue"],
+    ["S7: 4 years old: nothing yet, unlike Chapter 720", "2022-11-01", null],
+  ])("%s", (_, educationOn, group) => {
+    expect(
+      groups("S7", condo({ educationOn, writtenOn: educationOn, lastCertificateOn: "2026-11-01" })),
+    ).toEqual(group ? [group] : []);
+  });
+
+  it("S7 is due 7 years after the education certificate", () => {
+    expect(raised("S7", condo({ educationOn: "2019-12-16", writtenOn: "2019-12-16", lastCertificateOn: "2026-11-01" })).map((r) => [r.due, r.title])).toEqual([
+      [date("2026-12-16"), "Add a new education certificate: the one from December 16, 2019 is valid for 7 years"],
+    ]);
+  });
+
+  it("S8 keeps its timing, and asks for the hour on recent changes to Chapter 718", () => {
+    expect(raised("S8", condo({ educationOn: "2024-03-01", writtenOn: "2024-03-01", lastCertificateOn: "2025-12-01" })).map((r) => [r.due, r.title])).toEqual([
+      [date("2026-12-01"), "Add this year's continuing-education certificate: 1 hour on recent changes to Chapter 718"],
+    ]);
   });
 });
 
@@ -468,6 +560,34 @@ describe("C1 to C3: copy-or-notice duties (§ 720.306(1)(b), § 720.303(6)(a), (
 
   it("clears once ticked done or closed as Not done", () => {
     expect(openReminders(snapshot({ openDuties: [] }), R)).toEqual([]);
+  });
+});
+
+describe("C3 for a condominium, and no C1 or C2 (§ 718.111(13), D-283)", () => {
+  it("asks each Unit Owner's copy or notice, ticked with the delivery affidavit, before launch too", () => {
+    const lines = openReminders(
+      snapshot({
+        chapter: "718",
+        launch: null,
+        openDuties: [{ documentId: "r", title: "Report 2025", kind: "financial_report", dueOn: "2026-06-29" }],
+      }),
+      R,
+    );
+    expect(lines.map((r) => [r.code, r.title, r.due])).toEqual([
+      [
+        "C3",
+        "Send each Unit Owner a copy of the financial report, or notice it is available, then tick it done with the delivery affidavit",
+        date("2026-06-29"),
+      ],
+    ]);
+  });
+
+  it("raises no C1 or C2, even for a duty left open from Chapter 720", () => {
+    const openDuties = [
+      { documentId: "a", title: "Amendment 1", kind: "amendment" as const, dueOn: "2026-12-10" },
+      { documentId: "b", title: "Budget 2027", kind: "budget" as const, dueOn: "2027-01-01" },
+    ];
+    expect(openReminders(snapshot({ chapter: "718", openDuties }), R).filter((r) => /^C/.test(r.code))).toEqual([]);
   });
 });
 

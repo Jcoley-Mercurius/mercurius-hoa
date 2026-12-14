@@ -10,6 +10,7 @@ import {
   type SectionInfo,
   type UploadSection,
 } from "@/lib/association-documents";
+import { sql } from "kysely";
 import { localDate } from "@/server/clock/calendar";
 import { flaggedContractsShown, lastFlaggedPublishes, type ContractAsItStands } from "@/server/contracts/queries";
 import { isShown, lastDayShown } from "@/server/owner-area/visibility";
@@ -18,11 +19,10 @@ import { accessibilityWarning } from "@/server/files/pdf-accessibility";
 import { documentDisposal, type DisposalDate } from "@/server/retention/disposal-dates";
 import { retentionRulesDraft } from "@/server/retention/draft";
 import type { GoverningChapter } from "@/server/associations/governing-chapter";
-import { copyOrNoticeDuty, type CopyOrNoticeKind } from "./copy-or-notice";
+import { copyOrNoticeDuty, hasCopyOrNoticeDuty, needsDeliveryAffidavit, type CopyOrNoticeKind } from "./copy-or-notice";
+import { certificationOf, type Certification, type CertificationDocument } from "./director-certification";
 import {
-  certificateDueOn,
   checklistSectionsFor,
-  renewalDueOn,
   sectionStatus,
   type ChecklistSection,
   type FiscalCalendar,
@@ -125,7 +125,15 @@ export interface WorkspaceDuty {
   citation: string;
   /** YYYY-MM-DD. */
   dueOn: string;
-  done: { doneOn: string; recordedAt: Date; recordedByName: string } | null;
+  done: {
+    doneOn: string;
+    recordedAt: Date;
+    recordedByName: string;
+    /** A condominium's delivery affidavit, filed under Affidavits with the tick (D-283). */
+    affidavit: { documentId: string; title: string } | null;
+  } | null;
+  /** Ticking it done takes the delivery affidavit: a condominium's financial report (§ 718.111(13); D-283). */
+  needsAffidavit: boolean;
   /** Closed as Not done, with the reason, once its due date had passed (D-135). */
   notDone: { reason: string; recordedAt: Date; recordedByName: string } | null;
 }
@@ -168,7 +176,8 @@ export interface WorkspaceSection {
 
 /** Where a director's certification stands, from the certificates added to the entry (D-093). */
 export type DirectorStanding =
-  | { kind: "pending"; dueOn: string }
+  /** A condominium's names what is still missing (D-282). */
+  | { kind: "pending"; dueOn: string; missing?: CertificationDocument[] }
   | { kind: "certified"; certifiedOn: string; renewalDueOn: string }
   | { kind: "no_longer_serving"; leftOn: string };
 
@@ -182,7 +191,12 @@ export interface WorkspaceDirector {
   createdByName: string;
   departure: { leftOn: string; recordedAt: Date; recordedByName: string } | null;
   standing: DirectorStanding;
-  /** Education certificates first, then continuing education, each newest first. */
+  /** The certificates' dates as S6 to S8 read them, under the chapter (D-219, D-282). */
+  certification: Certification;
+  /**
+   * Written certifications first, then education certificates, then continuing
+   * education, each newest first.
+   */
   certificates: WorkspaceDocument[];
 }
 
@@ -390,6 +404,24 @@ export async function associationCalendar(tx: Tx, associationId: string, now: Da
   };
 }
 
+/**
+ * The day staff last corrected the governing chapter to 718, on the
+ * Association's calendar, while it is 718; null otherwise. A condominium
+ * director's certificates are due no sooner than 90 days after it (D-282).
+ */
+export async function correctedTo718On(tx: Tx, { chapter, timeZone }: Pick<AssociationCalendar, "chapter" | "timeZone">): Promise<string | null> {
+  if (chapter !== "718") return null;
+  const correction = await tx
+    .selectFrom("auditLog")
+    .select("occurredAt")
+    .where("command", "=", "association.change_chapter")
+    .where(sql<string>`detail->>'to'`, "=", "718")
+    .orderBy("occurredAt", "desc")
+    .limit(1)
+    .executeTakeFirst();
+  return correction ? localDate(correction.occurredAt, timeZone) : null;
+}
+
 /** How many documents each section has in the Owner Area now. */
 export async function postedDocumentCounts(tx: Tx, today: string): Promise<Map<UploadSection, number>> {
   const counts = new Map<UploadSection, number>();
@@ -465,10 +497,11 @@ export async function listAssociationDocuments(
 export async function associationDocumentsIn(tx: Tx, associationId: string, now: Date): Promise<WorkspaceDocuments> {
   const association = await associationCalendar(tx, associationId, now);
   const { today, calendar, chapter } = association;
+  const corrected = await correctedTo718On(tx, association);
   const documents = await workspaceDocuments(tx, association);
   const posted = await postedDocuments(tx, today);
   const none = await standingNoneConfirmations(tx);
-  const directors = await directorEntries(tx, documents);
+  const directors = await directorEntries(tx, documents, chapter, corrected);
   const servingDirectors = directors.filter((director) => director.departure === null);
   const flagged = new Map<UploadSection, ContractAsItStands[]>();
   for (const section of ["director_officer_contracts", "conflict_documents"] as const) {
@@ -501,13 +534,12 @@ export async function associationDocumentsIn(tx: Tx, associationId: string, now:
           ? servingDirectors.map((director) => ({
               name: director.directorName,
               tookOfficeOn: director.tookOfficeOn,
-              certifiedOn: latestDate(
-                inSection.filter(
-                  (document) => document.directorEntryId === director.id && document.certificateKind === "education",
-                ),
-              ),
+              certificates: inSection
+                .filter((document) => document.directorEntryId === director.id)
+                .map((document) => ({ kind: document.certificateKind!, on: document.documentDate })),
             }))
           : undefined,
+        correctedTo718On: isDirectorCertifications(section) ? corrected : undefined,
         flaggedContracts: flagged.get(section)?.map((contract) => ({
           party: contract.party,
           subject: contract.subject,
@@ -556,7 +588,7 @@ export async function associationDocumentsIn(tx: Tx, associationId: string, now:
     heading: headingOf(section),
     status: statusOf(section, [...posted, ...waiting]),
   }));
-  const duties = (await copyOrNoticeDuties(tx, documents, calendar)).toSorted(
+  const duties = (await copyOrNoticeDuties(tx, documents, association)).toSorted(
     (a, b) =>
       Number(isClosed(a)) - Number(isClosed(b)) || a.dueOn.localeCompare(b.dueOn) || a.title.localeCompare(b.title),
   );
@@ -611,12 +643,13 @@ export async function getAssociationDocumentDetail(
   if (!isId(documentId)) return null;
   return database.inAssociation(associationId, async (tx) => {
     const association = await associationCalendar(tx, associationId, new Date());
-    const { calendar } = association;
     const documents = await workspaceDocuments(tx, association);
     const document = documents.find((candidate) => candidate.id === documentId);
     if (!document) return null;
-    const directors = document.directorEntryId ? await directorEntries(tx, documents) : [];
-    const [duty = null] = await copyOrNoticeDuties(tx, [document], calendar);
+    const directors = document.directorEntryId
+      ? await directorEntries(tx, documents, association.chapter, await correctedTo718On(tx, association))
+      : [];
+    const [duty = null] = await copyOrNoticeDuties(tx, [document], association, documents);
     return {
       document,
       base: documents.find((candidate) => candidate.id === document.amendsDocumentId) ?? null,
@@ -635,7 +668,13 @@ export async function getDirectorEntry(
 ): Promise<WorkspaceDirector | null> {
   if (!isId(directorEntryId)) return null;
   return database.inAssociation(associationId, async (tx) => {
-    const directors = await directorEntries(tx, await workspaceDocuments(tx, await associationCalendar(tx, associationId, new Date())));
+    const association = await associationCalendar(tx, associationId, new Date());
+    const directors = await directorEntries(
+      tx,
+      await workspaceDocuments(tx, association),
+      association.chapter,
+      await correctedTo718On(tx, association),
+    );
     return directors.find((director) => director.id === directorEntryId) ?? null;
   });
 }
@@ -730,13 +769,13 @@ function isId(value: string): boolean {
   return /^[0-9a-f-]{36}$/.test(value);
 }
 
-/** The latest document date among some documents, or null. */
-function latestDate(documents: readonly { documentDate: string }[]): string | null {
-  return documents.reduce<string | null>((latest, { documentDate }) => (latest && latest > documentDate ? latest : documentDate), null);
-}
-
-/** Every director's entry, with the certificates added to it (D-093). */
-async function directorEntries(tx: Tx, documents: readonly WorkspaceDocument[]): Promise<WorkspaceDirector[]> {
+/** Every director's entry, with the certificates added to it (D-093), its standing under the chapter (D-282). */
+async function directorEntries(
+  tx: Tx,
+  documents: readonly WorkspaceDocument[],
+  chapter: GoverningChapter,
+  corrected: string | null,
+): Promise<WorkspaceDirector[]> {
   const rows = await tx
     .selectFrom("directorEntry as entry")
     .leftJoin("directorDeparture as departure", "departure.directorEntryId", "entry.id")
@@ -752,13 +791,21 @@ async function directorEntries(tx: Tx, documents: readonly WorkspaceDocument[]):
       "departure.recordedByName",
     ])
     .execute();
-  const kindOrder = (document: WorkspaceDocument) => (document.certificateKind === "education" ? 0 : 1);
+  const KIND_ORDER: Record<CertificateKind, number> = { written_certification: 0, education: 1, continuing_education: 2 };
+  const kindOrder = (document: WorkspaceDocument) => KIND_ORDER[document.certificateKind!];
   return rows
     .map((row): WorkspaceDirector => {
       const certificates = documents
         .filter((document) => document.directorEntryId === row.id)
         .toSorted((a, b) => kindOrder(a) - kindOrder(b) || b.documentDate.localeCompare(a.documentDate));
-      const certifiedOn = latestDate(certificates.filter((document) => document.certificateKind === "education"));
+      const certification = certificationOf(
+        {
+          tookOfficeOn: row.tookOfficeOn,
+          certificates: certificates.map((document) => ({ kind: document.certificateKind!, on: document.documentDate })),
+        },
+        chapter,
+        corrected,
+      );
       const departure =
         row.leftOn === null ? null : { leftOn: row.leftOn, recordedAt: row.recordedAt!, recordedByName: row.recordedByName! };
       return {
@@ -769,11 +816,8 @@ async function directorEntries(tx: Tx, documents: readonly WorkspaceDocument[]):
         createdAt: row.createdAt,
         createdByName: row.createdByName,
         departure,
-        standing: departure
-          ? { kind: "no_longer_serving", leftOn: departure.leftOn }
-          : certifiedOn
-            ? { kind: "certified", certifiedOn, renewalDueOn: renewalDueOn(certifiedOn) }
-            : { kind: "pending", dueOn: certificateDueOn(row.tookOfficeOn) },
+        standing: standingOf(departure, certification, chapter),
+        certification,
         certificates,
       };
     })
@@ -785,6 +829,17 @@ async function directorEntries(tx: Tx, documents: readonly WorkspaceDocument[]):
     );
 }
 
+/** A director's standing: no longer serving, certified once nothing is missing, or pending until then (D-093, D-282). */
+function standingOf(
+  departure: { leftOn: string } | null,
+  { dueOn, missing, educationOn, renewalDueOn }: Certification,
+  chapter: GoverningChapter,
+): DirectorStanding {
+  if (departure) return { kind: "no_longer_serving", leftOn: departure.leftOn };
+  if (missing.length === 0 && educationOn !== null) return { kind: "certified", certifiedOn: educationOn, renewalDueOn: renewalDueOn! };
+  return chapter === "718" ? { kind: "pending", dueOn, missing } : { kind: "pending", dueOn };
+}
+
 /** Which copy-or-notice duty a document carries, if any (D-097). */
 function dutyKind(document: Pick<WorkspaceDocument, "amendsDocumentId" | "section" | "proposed">): CopyOrNoticeKind | null {
   if (document.amendsDocumentId !== null) return "amendment";
@@ -793,11 +848,18 @@ function dutyKind(document: Pick<WorkspaceDocument, "amendsDocumentId" | "sectio
   return null;
 }
 
-/** The copy-or-notice duties of some documents, each with whether it was ticked done. */
+/**
+ * The copy-or-notice duties of some documents, each with whether it was ticked
+ * done. A condominium's open duties are its financial reports' only, on its
+ * own clock; a duty ticked or closed before staff corrected the chapter stays as
+ * it was (D-283).
+ */
 async function copyOrNoticeDuties(
   tx: Tx,
   documents: readonly WorkspaceDocument[],
-  calendar: FiscalCalendar,
+  { calendar, chapter }: AssociationCalendar,
+  /** Where to look for the delivery affidavits: every document, when `documents` is only some. */
+  allDocuments: readonly WorkspaceDocument[] = documents,
 ): Promise<WorkspaceDuty[]> {
   const withDuty = documents.flatMap((document) => {
     const kind = dutyKind(document);
@@ -808,7 +870,7 @@ async function copyOrNoticeDuties(
     (
       await tx
         .selectFrom("copyOrNoticeDone")
-        .select(["documentId", "doneOn", "notDoneReason", "recordedAt", "recordedByName"])
+        .select(["documentId", "doneOn", "notDoneReason", "recordedAt", "recordedByName", "affidavitDocumentId"])
         .where(
           "documentId",
           "in",
@@ -817,33 +879,50 @@ async function copyOrNoticeDuties(
         .execute()
     ).map((row) => [row.documentId, row]),
   );
-  return withDuty.map(({ document, kind }) => {
+  const titleOf = (documentId: string) => allDocuments.find((document) => document.id === documentId)?.title ?? "Delivery affidavit";
+  return withDuty.flatMap(({ document, kind }) => {
+    const row = closed.get(document.id);
+    if (!row && !hasCopyOrNoticeDuty(kind, chapter)) return [];
     const duty = copyOrNoticeDuty({
       kind,
       documentDate: document.documentDate,
       fiscalYear: document.fiscalYear,
       addedOn: document.addedOn,
       fiscalYearStartMonth: calendar.fiscalYearStartMonth,
+      chapter,
     });
-    return {
-      documentId: document.id,
-      title: document.title,
-      section: document.section,
-      kind,
-      ...duty,
-      ...closedAs(closed.get(document.id)),
-    };
+    return [
+      {
+        documentId: document.id,
+        title: document.title,
+        section: document.section,
+        kind,
+        ...duty,
+        needsAffidavit: !row && needsDeliveryAffidavit(kind, chapter),
+        ...closedAs(row, titleOf),
+      },
+    ];
   });
 }
 
 /** How a duty's line was closed, from its row: ticked done, Not done, or neither yet. */
 function closedAs(
-  row: { doneOn: string | null; notDoneReason: string | null; recordedAt: Date; recordedByName: string } | undefined,
+  row:
+    | {
+        doneOn: string | null;
+        notDoneReason: string | null;
+        recordedAt: Date;
+        recordedByName: string;
+        affidavitDocumentId: string | null;
+      }
+    | undefined,
+  titleOf: (documentId: string) => string,
 ): Pick<WorkspaceDuty, "done" | "notDone"> {
   if (!row) return { done: null, notDone: null };
-  const { recordedAt, recordedByName } = row;
+  const { recordedAt, recordedByName, affidavitDocumentId } = row;
+  const affidavit = affidavitDocumentId === null ? null : { documentId: affidavitDocumentId, title: titleOf(affidavitDocumentId) };
   return row.doneOn !== null
-    ? { done: { doneOn: row.doneOn, recordedAt, recordedByName }, notDone: null }
+    ? { done: { doneOn: row.doneOn, recordedAt, recordedByName, affidavit }, notDone: null }
     : { done: null, notDone: { reason: row.notDoneReason!, recordedAt, recordedByName } };
 }
 
