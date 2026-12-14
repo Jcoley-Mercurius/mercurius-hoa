@@ -25,6 +25,10 @@ import type { GoverningChapter } from "@/server/associations/governing-chapter";
  * days of the report's own date, completed or received, and no later than 180
  * days after its fiscal year ends, proved by an officer's or director's
  * affidavit (§ 718.111(13)).
+ *
+ * Both limits, 120 and 180 days, ignore the bylaws' "other date": the bylaws
+ * date the Association holds is the preparation date, not a delivery date
+ * (D-285, L-51).
  */
 
 export type CopyOrNoticeKind = "amendment" | "budget" | "financial_report";
