@@ -115,7 +115,7 @@ export interface AssociationRecordChanges {
   boardMeetingBylawsOwnRule?: boolean;
   /** That rule in brief; it replaces the statutory lines on the notice checklist (D-079). */
   boardMeetingBylawsRuleSummary?: string | null;
-  /** When the § 720.303(2)(c)1 website-notice rule was adopted, as YYYY-MM-DD, or null if not (L-5). */
+  /** When the website-notice rule (§ 720.303(2)(c)1, L-5; § 718.112(2)(c)2., D-287) was adopted, as YYYY-MM-DD, or null if not. */
   websiteNoticeRuleAdoptedOn?: string | null;
   /** The bylaws' annual financial-report date, or null for 90 days after the fiscal year (D-094). */
   financialReportBylawsDate?: { month: number; day: number } | null;

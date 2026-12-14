@@ -39,13 +39,16 @@ export type { NoticeDuty } from "@/server/db/schema.generated";
  *   needs no notice, so it has none (D-077).
  *
  * A condominium's lines follow Chapter 718 instead (D-264), whatever the bylaws
- * settings say:
+ * settings say; only the website-notice answer carries over (D-287):
  *
  * - A regular Board Meeting: post it conspicuously at the place on the
  *   condominium property the Board's rule designates, 48 continuous hours
  *   before; or, for a special assessment or unit-use rule change, mail, deliver
  *   or e-mail it and post it 14 days before, with an affidavit
  *   (§ 718.112(2)(c)1.–2.).
+ * - Any Board Meeting, once the Board has adopted the § 718.112(2)(c)2. website
+ *   rule: the hyperlinked e-mail to unit owners whose e-mail addresses are in
+ *   the official records, beside the posting line, never in place of it (D-287).
  * - A Unit Owners' Meeting: mail, deliver or e-mail it, with its agenda, and post
  *   it, by its delivery deadline, with an affidavit or certificate of mailing
  *   (§ 718.112(2)(d)4.).
@@ -55,7 +58,8 @@ export type { NoticeDuty } from "@/server/db/schema.generated";
  *   meeting's start, like L-15. Uploading it Publishes it under Affidavits
  *   (§ 718.111(12)(g)2.r, D-275).
  *
- * Website posting never does any of these (D-264).
+ * Website posting never does any of these (D-264), and a Unit Owners' Meeting
+ * gets no hyperlinked e-mail line (L-52).
  *
  * Every due time is the same working reading as the Notice's deadline: counted
  * back from the meeting's start by clock time in the Association's time zone
@@ -71,7 +75,7 @@ export interface DutySettings {
   membersMeetingBylawsOwnRule: boolean;
   /** The bylaws' own Board Meeting notice rule, summarised; null when they set none (D-079). */
   boardMeetingBylawsRule: string | null;
-  /** Whether the Association has adopted the § 720.303(2)(c)1 website-posting rule (L-5). */
+  /** Whether the Association has adopted the website-posting rule: § 720.303(2)(c)1 (L-5) or § 718.112(2)(c)2. (D-287). */
   websiteNoticeRuleAdopted: boolean;
 }
 
@@ -110,7 +114,7 @@ export function noticeDuties(meeting: DutyMeeting, settings: DutySettings, timeZ
     publishAt: meeting.startsAt,
   });
   if (deadline.period === null) return [];
-  if (settings.governingChapter === "718") return condominiumDuties(meeting, deadline, words);
+  if (settings.governingChapter === "718") return condominiumDuties(meeting, deadline, settings, words);
 
   if (meeting.meetingType === "members_meeting" && deadline.deliveryDeadline) {
     const lines: DutyLine[] = [
@@ -180,6 +184,7 @@ const BUDGET_NOTICE_DAYS = 14;
 function condominiumDuties(
   meeting: DutyMeeting,
   deadline: Extract<NoticeDeadline, { period: string }>,
+  settings: DutySettings,
   words: Words,
 ): DutyLine[] {
   const owners = words.parcelOwner.toLowerCase();
@@ -209,6 +214,14 @@ function condominiumDuties(
       duty: "board_posting",
       text: `Post the notice, with every agenda item, conspicuously at the place on the condominium property your Board's rule designates, at least ${BOARD_MEETING_NOTICE_HOURS} continuous hours before. Posting on the website doesn't do this.`,
       citation: "§ 718.112(2)(c)1.–2.",
+      dueAt: deadline.websiteDeadline,
+    });
+  }
+  if (meeting.meetingType === "board_meeting" && settings.websiteNoticeRuleAdopted) {
+    lines.push({
+      duty: "hyperlinked_email",
+      text: `E-mail the notice, with a hyperlink to it on the website, to each ${owners} whose e-mail address is in the official records.`,
+      citation: "§ 718.112(2)(c)2.",
       dueAt: deadline.websiteDeadline,
     });
   }

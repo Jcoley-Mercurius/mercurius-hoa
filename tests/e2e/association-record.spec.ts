@@ -75,6 +75,9 @@ test("a Manager keeps the record and homepage, and the homepage shows on the Pub
 
   // A refusal is shown on the form, and what was typed stays.
   const notices = page.getByRole("region", { name: "Notice settings" });
+  await expect(
+    notices.getByRole("group", { name: "Has the Board adopted the § 720.303(2)(c)1 website-notice rule?" }),
+  ).toBeVisible();
   await notices.getByLabel("Bylaws set their own Board Meeting notice rule").check();
   await notices.getByRole("button", { name: "Save notice settings" }).click();
   await expect(notices.getByRole("alert")).toHaveText("Summarise the bylaws' Board Meeting notice rule.");
@@ -202,6 +205,18 @@ test("a condominium's Manager records timeshare units, and the voluntary note gi
   );
   await expect(timeshare.getByLabel("Yes")).toBeChecked();
   await expectAxeClean(page);
+
+  // The website-notice question cites Chapter 718, never Chapter 720 (D-287).
+  const notices = page.getByRole("region", { name: "Notice settings" });
+  const websiteRule = notices.getByRole("group", {
+    name: "Has the Board adopted the § 718.112(2)(c)2. website-notice rule?",
+  });
+  await expect(websiteRule).toContainText("each unit owner whose e-mail address is in the official records");
+  await expect(notices).not.toContainText("720.303");
+  await websiteRule.getByLabel("Yes").check();
+  await notices.getByLabel("Date the Board adopted it").fill("2026-11-02");
+  await notices.getByRole("button", { name: "Save notice settings" }).click();
+  await expect(notices.getByRole("status")).toHaveText("Saved.");
 });
 
 test("a Manager downloads the full records export, contacts only if chosen, and each is logged", async ({ page }) => {
