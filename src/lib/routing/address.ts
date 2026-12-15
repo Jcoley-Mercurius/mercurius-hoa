@@ -19,8 +19,11 @@ export type Surface =
   | { kind: "staff" }
   | { kind: "none" };
 
-/** Labels that name a surface or are kept back, so no Association can take them. */
-const RESERVED_SUBDOMAINS = new Set(["app", "staff", "www", "api", "admin", "mail", "static", "assets"]);
+/**
+ * Labels that name a surface or are kept back, so no Association can take them.
+ * "staging" names the protected staging addresses (app.staging. and so on, #75).
+ */
+const RESERVED_SUBDOMAINS = new Set(["app", "staff", "www", "api", "admin", "mail", "static", "assets", "staging"]);
 
 const SUBDOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 

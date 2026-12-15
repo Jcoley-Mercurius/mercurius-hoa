@@ -31,7 +31,7 @@ import {
   resendManagerInvitationFromConsole,
 } from "@/server/staff-console/associations";
 import { createStaffConsoleDatabase } from "@/server/staff-console/database";
-import { addStaffLogin, staffLoginProblem } from "@/server/staff-console/logins";
+import { addStaffLogin, NOT_FIRST_STAFF_LOGIN, staffLoginProblem } from "@/server/staff-console/logins";
 import {
   createStaffServices,
   requestStaffPasswordReset,
@@ -151,6 +151,22 @@ describe("staff logins (D-126)", () => {
     await expect(addStaffLogin({ name: "Pat", email: "pat@test.invalid", password: PASSWORD })).rejects.toThrow(
       "Mercurius e-mail address",
     );
+  });
+
+  it("are made by the operator's script only while no staff member can sign in (D-247)", async () => {
+    await addStaffLogin({ name: "First", email: staffEmail(), password: PASSWORD }); // someone can sign in now
+    const email = staffEmail();
+    await expect(addStaffLogin({ name: "Second", email, password: PASSWORD }, { onlyFirst: true })).rejects.toThrow(
+      NOT_FIRST_STAFF_LOGIN,
+    );
+    const client = new pg.Client({ connectionString: databaseUrl() });
+    await client.connect();
+    try {
+      const { rows } = await client.query(`select 1 from staff."user" where email = $1`, [email]);
+      expect(rows).toEqual([]);
+    } finally {
+      await client.end();
+    }
   });
 
   it("refuse a non-Mercurius address as a wrong password", async () => {

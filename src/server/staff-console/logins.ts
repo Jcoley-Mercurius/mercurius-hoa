@@ -54,17 +54,43 @@ export async function prepareStaffLogin(login: NewStaffLogin): Promise<PreparedS
   };
 }
 
-/** Makes a staff login as the database owner: the first staff member only (D-247). Returns its id. */
+/** Why the operator's script refuses: someone can already sign in to the Staff Console (D-247). */
+export const NOT_FIRST_STAFF_LOGIN =
+  "A staff member can already sign in, so invite this one from the Staff Console's Staff page (D-247).";
+
+/**
+ * Makes a staff login as the database owner. Returns its id. The operator's
+ * script passes onlyFirst, as D-247 allows it only the first staff member: it
+ * then refuses once any real staff login isn't removed (a fictional actor, D-152,
+ * never counts). Tests make staff logins freely.
+ */
 export async function addStaffLogin(
   login: NewStaffLogin,
-  { connectionString = databaseUrl(), now = new Date() }: { connectionString?: string; now?: Date } = {},
+  {
+    connectionString = databaseUrl(),
+    now = new Date(),
+    onlyFirst = false,
+  }: { connectionString?: string; now?: Date; onlyFirst?: boolean } = {},
 ): Promise<string> {
   const { name, email, passwordHash } = await prepareStaffLogin(login);
   const id = randomUUID();
   const client = new pg.Client({ connectionString });
   await client.connect();
   try {
+    await client.query("begin");
+    // Two runs at once can't both see no staff member.
+    if (onlyFirst) await client.query('lock table staff."user" in share row exclusive mode');
+    if (onlyFirst) {
+      const { rows } = await client.query<{ count: string }>(
+        `select count(*) from staff."user" u where not u.sign_in_disabled and not staff.is_removed(u.id)`,
+      );
+      if (Number(rows[0]!.count) > 0) throw new Error(NOT_FIRST_STAFF_LOGIN);
+    }
     await client.query("select staff.create_login($1, $2, $3, $4, $5)", [id, name, email, passwordHash, now]);
+    await client.query("commit");
+  } catch (error) {
+    await client.query("rollback").catch(() => undefined);
+    throw error;
   } finally {
     await client.end();
   }
