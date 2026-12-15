@@ -1,156 +1,317 @@
 # Launch runbook: mercuriuscommunities.com (#75)
 
-For the founder, who authorises each hosted change, and for reviewers of `scripts/launch-wizard.sh`. Decisions are D-290 to D-295 in `docs/product/decisions.md`. Facts below were checked read-only on 2026-12-14.
+For the founder, who authorises each hosted change, and for the independent reviewer of `scripts/launch-wizard.sh`.
 
-Nothing here has been run against a hosted service. Every stage of the wizard that changes one asks for its own typed phrase.
+- **Decisions:** D-290 to D-295 are approved; D-296 (protected staging addresses) is proposed. All are in `docs/product/decisions.md`.
+- **Facts:** checked read-only on 2026-12-14.
+- **Status:** nothing here has been run against a hosted service. HOA-LAUNCH-001A authorises repository work, tests and read-only investigation only.
 
-## What was verified
+## Order, in one screen
+
+Production deploys every merge to `main`, and the code deployed now already expects 23 migrations that neither database has. So the release goes in this order. Each step needs the one before it, for the same approved commit.
+
+1. **Protect everything.** Vercel Authentication → All Deployments (stage 2). Nothing can be reached unauthenticated from here on.
+2. **Back up.** Dump both databases (stage 3).
+3. **Staging environment.** Preview gets its staging addresses, the staging database, Turnstile test keys and no e-mail (stage 4).
+4. **Migrate staging, then accept on staging.** Migrate staging (stage 5). Deploy the approved commit to the `release` branch and accept it there, protected (stage 6).
+5. **Migrate production** (stage 7). This is offered only after step 4.
+6. **Production configuration.** Domains, mail, Turnstile and new credentials (stages 8–12).
+7. **Redeploy production** with the approved commit; the deployment ID is recorded (stage 13).
+8. **First staff login and presenter** (stage 14). Then the signed-in security acceptance (stage 15).
+9. **Retire the legacy keys** (stage 16).
+10. **Open.** Only with the founder's acceptance on #75 naming the deployment and commit. Previews are then shown to stay protected (stage 17).
+
+**Founder demonstration (milestone 1)** needs stages 1–16, with All Deployments left on: the founder and presenter sign in to Vercel. **Public commercial demonstration (milestone 2)** adds stage 17.
+
+## What was verified (read-only, 2026-12-14)
 
 | Area | Finding |
 |---|---|
-| Domains | `mercuriuscommunities.com` and `mercuriushoa.com` are in the "Mercurius' projects" Vercel team. Registered 2026-12-14 through Vercel (registrar Name.com), expire 2027-12-14, auto-renew on, transfer-locked. The .com registry agrees. |
-| Nameservers | `ns1/ns2.vercel-dns.com` at the registry and answering. Vercel marks them verified. Nothing is waiting on propagation. |
-| DNS | Only Vercel's defaults: apex and `*` ALIAS, CAA for Let's Encrypt, Google and Sectigo. No MX, SPF, DKIM or DMARC yet. No project holds either domain, so every name answers 404. |
-| Vercel project | `mercurius-hoa` (`prj_dM7Ui47EBd4jzXwKvkHFDKw3AkAq`), Git-connected. Every merge to `main` deploys to production; the latest is `1d914bb`. Deployment Protection is Vercel Authentication, Standard (`all_except_custom_domains`): production custom domains would be public. No custom firewall rules. |
-| Variables set | `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PEOPLE_AUTH_SECRET`, `STAFF_AUTH_SECRET` (separate Production and Preview values); `CRON_SECRET` (Production); `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID`, `MERCURIUS_STAFF_EMAIL` (both). |
-| Variables missing | `HOA_DOMAIN` (so every production request fails today), `RESEND_API_KEY`, `EMAIL_FROM`, `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `MERCURIUS_HELP_EMAIL`. `VERCEL_API_TOKEN` stays unset by decision (D-290). |
-| Supabase | Organisation `ttxymskhfjvjzqguhodc` (Free plan), separate from the Marketplace's. Projects `bdxfvyrivtworcqqrqiq` (production) and `sgotjfitvwjkgffpyyre` (staging), both `us-east-1`. Each has its legacy `anon` and `service_role` keys **and** a `default` publishable and `default` secret key. Which one Vercel holds can't be read back, because it's stored as sensitive. |
-| Schema | The #75 notes record both databases migrated through `20270109000000_reminder_digest` on 2026-12-09. `main` has 23 migrations after that, so production code is probably ahead of its schema. Stage 3 checks this before anything is served. |
-| Token gap | Without `VERCEL_API_TOKEN`, building the Staff Console's services threw in production, which would have blocked every Staff Console page and every Association onboarding. Fixed in this branch (D-290): production now gets hosting that refuses only own-domain calls. |
+| Domains | `mercuriuscommunities.com` and `mercuriushoa.com` are in the "Mercurius' projects" Vercel team, registered through Vercel (Name.com) on 2026-12-14. They expire 2027-12-14, with auto-renew on and transfer lock on. |
+| Nameservers and DNS | `ns1/ns2.vercel-dns.com`, verified. Only Vercel's defaults exist (apex and `*` ALIAS, CAA). No MX, SPF, DKIM or DMARC. No project holds either domain. |
+| Vercel project | `mercurius-hoa` (`prj_dM7Ui47EBd4jzXwKvkHFDKw3AkAq`) in team `team_zluDhTEetiYkyTDXePcbq3Tj`. Protection is Vercel Authentication, Standard (`all_except_custom_domains`), so a production custom domain would be public. No firewall rules. |
+| Supabase | Organisation `ttxymskhfjvjzqguhodc` (Free plan), separate from the Marketplace's. Production is `bdxfvyrivtworcqqrqiq` and staging is `sgotjfitvwjkgffpyyre`. Each has legacy `anon`/`service_role` keys and `default` publishable and secret keys. |
+| Migrations | Through the Management API, read-only: both databases have 41 applied, the newest `20270109000000`. Both lack the same 23 (listed below). Neither has a migration the repository lacks. |
+| Data | Each database holds one Association, `heronreach-demo`, with `demo = true`. Each has one staff login, the fictional Morgan Reyes, who can't sign in. People logins: 47, all at `example.com` addresses. No real person has a login, so replacing the auth secrets locks no one out. |
+| Constraint check | Read-only queries against both databases: no existing row breaks the checks the 23 migrations add (0 violations). |
 
 ## Execution sequence
 
-Run `bash scripts/launch-wizard.sh --preflight` first: it changes nothing. `--dry-run` walks every stage and changes nothing. `--stage N` resumes at stage N.
+```
+bash scripts/launch-wizard.sh --preflight                       # read-only
+bash scripts/launch-wizard.sh --dry-run                         # walks every stage, changes nothing
+bash scripts/launch-wizard.sh --approved-sha <40-char SHA>      # the real run
+bash scripts/launch-wizard.sh --approved-sha <SHA> --stage N    # resume
+```
 
-| # | Stage | Phrase to type | What changes | Recovery |
-|---|---|---|---|---|
-| 1 | Preflight | none | Nothing. Checks tools, the Vercel login and project, variable names, DNS, Supabase key names (never values) and migration count. | n/a |
-| 2 | Exposure gate | `protect production` | Deployment Protection → All Deployments. No cost. | Set it back in the same screen. |
-| 3 | Database schema | `migrate staging`, `migrate production` | `supabase db push` to each database, staging first, after listing what's pending. | Migrations only add. A failure stops at the failing file; fix it and push again. Supabase's daily backup is the last resort. |
-| 4 | Domain | `attach domains` | Adds `app.`, `staff.` and `*.` to mercurius-hoa (never the apex, `www` or mercuriushoa.com). Sets `HOA_DOMAIN` and `MERCURIUS_EMAIL_DOMAINS` on both targets. | Remove the domains from the project. The gate keeps them private meanwhile. |
-| 5 | Google Workspace | `set up workspace mail` | Secondary domain, apex TXT, MX, SPF, DKIM and DMARC (`p=none`), the alias `jcoley@`, and Groups `help@`, `referrals@`, `staff@`, `sales@`. Sets `MERCURIUS_HELP_EMAIL` = `help@` and `MERCURIUS_STAFF_EMAIL` = `referrals@`. | Delete the records or the secondary domain. No licence is involved. |
-| 6 | Resend | `set up resend` | A free account of its own. `mail.` records, a production-only sending key restricted to `mail.`, and `EMAIL_FROM` = `Mercurius HOA <no-reply@mail.mercuriuscommunities.com>`. Previews lose any Resend key and get `HOA_ALLOW_UNSENT_EMAIL=1`, so they log mail instead of sending it. | Revoke the key in Resend. Previews already send nothing. |
-| 7 | Turnstile | `set up turnstile` | A free Cloudflare account of its own, with Production and Preview widgets for `mercuriuscommunities.com`. | Delete or recreate a widget and set its keys again. |
-| 8 | Credentials | one phrase per part (below) | New auth and cron secrets; a new named Supabase secret key per project; optionally a new database password per project. | See [Credential rotation](#credential-rotation). |
-| 9 | Acceptance | `redeploy production` | Redeploys the same commit, then walks the security acceptance list below in the browser. | Roll back to the previous deployment in Vercel. |
-| 10 | Staff login | `add first staff login` | `npm run staff:add` makes the first staff login in production (D-247). It refuses shared mailboxes (D-292). The presenter is then invited from the Staff Console. | Remove the login from the Staff Console once a second staff member exists. Before that, re-run with the right details. |
-| 11 | Open | `open production` | Only after stage 9 passed and the founder recorded it on #75: Deployment Protection back to Standard, so production domains become public. Previews stay protected. | Switch back to All Deployments. |
+Before a real run, the founder:
 
-Ordering rules:
+- checks out the approved commit, clean;
+- runs `npm ci`;
+- installs Vercel CLI `69.2.0` globally;
+- signs in to `vercel`, `supabase` and `gh` themselves.
 
-- The gate goes on before any domain is attached (D-294).
-- The schema matches the code before anything is served.
-- Credentials are replaced before any login exists. `PEOPLE_AUTH_SECRET` and `STAFF_AUTH_SECRET` also encrypt authenticator secrets, so replacing them later would lock out enrolled users.
+The wizard installs nothing and signs in to nothing.
 
-## Security acceptance
+| # | Stage | Phrase(s) | What changes | Evidence the wizard checks | Recovery |
+|---|---|---|---|---|---|
+| 1 | Preflight | none | Nothing | Tools and exact versions; clean approved checkout; project id, name and team; Supabase organisation and names; the Vercel Authentication value; Preview e-mail (every branch); no `VERCEL_API_TOKEN` or test switch on production; migration inventory; Heron Reach; staff census | n/a |
+| 2 | Exposure gate | `protect all deployments` | Vercel Authentication → All Deployments ($0) | Reads `ssoProtection.deploymentType` back and requires `all`. Anything else stops the run. | Same screen |
+| 3 | Backups | none (read-only on the databases) | Writes schema and data dumps to a folder outside the repository | Each dump exists and isn't empty; sha256 shown | n/a |
+| 4 | Preview and staging | `configure preview`, `replace preview secrets`, `new staging storage key` | Preview variables, including removing every Preview `RESEND_API_KEY` (all branches); the three staging domains on branch `release` | Re-reads the variables (no Preview Resend key left), the domains and their branch, and protection | Re-set or remove each variable; remove the domains |
+| 5 | Migrate staging | `migrate staging` | `supabase db push` on staging, after a `--dry-run` plan | Inventory is exact afterwards; a failure or a partial apply stops the run | Fix forward, or restore the stage 3 dump, or rebuild staging from the seed |
+| 6 | Staging acceptance | `deploy staging` | The `release` branch, and its Preview deployment | The newest `release` Preview is the approved commit, READY, built after the last variable change. All three staging names refuse unauthenticated requests. Five signed-in checks (below). | Redeploy |
+| 7 | Migrate production | `migrate production` | `supabase db push` on production | Exact inventory afterwards | Fix forward, or restore the dump (production holds only seed data) |
+| 8 | Domains | `attach domains` | `app.`, `staff.` and `*.` on mercurius-hoa; `HOA_DOMAIN` and `MERCURIUS_EMAIL_DOMAINS` on production | All three are on production with no branch; the apex, `www` and `mercuriushoa.com` are not attached; each name refuses unauthenticated requests | Remove the domains |
+| 9 | Google Workspace | `set up workspace mail` | Secondary domain, apex MX, SPF, DKIM and DMARC (`p=none`), Groups, the `jcoley@` alias | Confirmed by the founder | Delete the records |
+| 10 | Resend | `set up resend` | A free account of its own; `mail.` records; a sending-only key on production | The key looks like a Resend key; still no Preview Resend key | Revoke the key |
+| 11 | Turnstile | `set up turnstile` | A free Cloudflare account and one production widget | Site key format | Recreate the widget |
+| 12 | Credentials | `replace production app secrets`, `new production storage key`, `reset production database password` | New `PEOPLE_AUTH_SECRET`, `STAFF_AUTH_SECRET` and `CRON_SECRET`; a named `sb_secret_` key; a new database password and `DATABASE_URL` | Key kind; `DATABASE_URL` names the production project | The old values still work until stage 16 |
+| 13 | Production deployment | `redeploy production` | A redeploy of the approved commit | The newest production deployment is the approved commit, READY, built after the last variable change. Its ID is recorded. Four names refuse unauthenticated requests. | Roll back in Vercel |
+| 14 | Staff and presenter | `add first staff login` | One staff login in production | Not a shared mailbox; the `DATABASE_URL` is production's; no real staff login exists (a read-only count, and `staff:add` refuses in a locked transaction too); `MERCURIUS_EMAIL_DOMAINS` is passed as approved | Remove the login from the Staff Console |
+| 15 | Security acceptance | none | Nothing | Production is still the recorded deployment; protection is still `all`; nine signed-in checks (below) | n/a |
+| 16 | Retire legacy keys | `disable staging legacy keys`, `disable production legacy keys` | Disables the legacy JWT-based API keys on each project | Files still upload and download | Re-enable them (reversible) |
+| 17 | Open | `open production` | Vercel Authentication → Standard | See [Opening](#opening) | Back to All Deployments |
 
-Stage 9 checks each line in the browser, signed in to Vercel. The founder records the result on #75 before stage 11.
+**Wizard behaviour:**
 
-| Check | How | Proves |
+- **Progress.** A stage runs only when every earlier stage is recorded done for the same approved commit. A stage that touches a deployment is also bound to its ID.
+- **Evidence.** Re-running a stage clears its own evidence and that of every later stage. Evidence from another commit is cleared at the start of a run.
+- **Declines and failures.**
+  - A declined phrase or an unconfirmed check stops the run with exit status 3, "not complete".
+  - A failed command, a refused write or removal, or a failed read-back stops it with status 1.
+  - It never reports success while anything is unfinished.
+- **The state file.** `.env.launch` holds only public values and evidence. It is written atomically and is refused if it is a link or isn't yours.
+
+## Opening
+
+Stage 17 reads the founder's comment on #75 through `gh`. It requires that:
+
+- the author is `Jcoley-Mercurius`;
+- the comment is on #75;
+- its text records a security acceptance and names both the recorded deployment ID and the approved commit;
+- production is still that deployment, and protection is still `all`.
+
+Only then does it ask for `open production`. After the switch it reads the setting back and requires exactly `all_except_custom_domains`, which is Standard: production domains public, previews protected. `none` stops the run, with the instruction to restore protection.
+
+It then requires that:
+
+- the three staging names still refuse unauthenticated requests;
+- an unknown name answers 404;
+- the demo answers 200 with `X-Robots-Tag: noindex`.
+
+## Migration inventory and review
+
+Missing from both databases, in order. Each file runs in its own transaction under `supabase db push`.
+
+| Version | File | Review |
 |---|---|---|
-| Unknown names serve nothing | `no-such-association.`, the apex and `www.` show the not-found page | The address router answers only names it knows (`surfaceForHost` → `/no-site` → 404). |
-| Protected surfaces ask for sign-in | `app.` and `staff.`, and an Owner Area page, signed out | Workspace, Staff Console and Owner Area are behind their own logins (D-126). |
-| Protected pages aren't cached or indexed | `curl -sI` a Workspace page: `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow` | The proxy's headers for private surfaces. |
-| Demo is fictional and hidden | `heronreach-demo.` shows "Demonstration: not a real association", and its source has `robots noindex, nofollow` | D-072. |
-| Tenant isolation | CI's `npm run test:db` (50 pgTAP files) on the deployed commit, plus a Manager of the demo seeing only Heron Reach | Association-scoped rows under row-level security (D-120). |
-| Outbound mail is controlled | A preview's log shows `[e-mail]` lines and Resend shows nothing from previews. A demo keeps every message except to real Managers ("Not sent: demonstration", D-151). | D-293 and D-151. |
-| Storage works with the new key | As the demo's Manager, upload and download a file | The Supabase secret key replaced the legacy one. |
-| Cron gets through | Vercel logs: `/api/cron/reminder-digest` answers 200 on a weekday | Vercel's docs don't say whether cron calls pass Deployment Protection, so this is the test. If they don't, add Vercel's Protection Bypass for Automation before stage 11. |
-| Schema matches code | Stage 3's `migration list` shows nothing pending on either database | No code runs against an older schema. |
-| Setup credentials replaced | Stage 8 parts done, and old keys revoked (rotation step 5) | Nothing that passed through an agent session still works. |
+| 20270110000000 | previous_website_notices | New objects; function bodies only |
+| 20270111000000 | contracts_and_bids_section | Enum value, alone in its file (Postgres needs it committed before use) |
+| 20270111000001 | previous_website_bid_lists | New check constraint; 0 existing violations |
+| 20270112000000 | demo_reset | Adds `revoke delete, truncate on all tables in schema public from hoa_app` |
+| 20270113000000 | staff_password_reset | New staff tables and functions |
+| 20270114000000 | own_domain_unconfigured_event | Enum value, alone |
+| 20270114000001 | own_domain_unconfigured | Drops and recreates `staff_console.record_own_domain_check` with a new signature |
+| 20270115000000 | own_domain_other_form | Function changes |
+| 20270116000000 | staff_resend_invitation | Function changes |
+| 20270117000000 | declined_reason | New check; 0 violations |
+| 20270118000000 | staff_open_bid_file | Function changes |
+| 20270119000000 | staff_invite_remove | New staff invitation and membership tables |
+| 20270120000000 | governing_chapter | `staff_console.create_association` goes from 8 to 9 arguments (dropped and recreated); new checks; 0 violations |
+| 20270121000000 | condominium_sections | Enum value, alone |
+| 20270121000001 | condominium_catalog | Drops and re-adds the `association_document_none` section check; 2 rows, both in allowed sections |
+| 20270122000000 | condominium_notice_values | Enum value, alone |
+| 20270122000001 | condominium_notices | New check; 0 violations |
+| 20270123000000 | video_conference_notices | Replaces `association_document_version_check` with three checks; makes `posted_*` nullable; 0 violations |
+| 20270124000000 | bid_summaries | New objects |
+| 20270125000000 | condominium_launch_lines | Function changes |
+| 20270126000000 | correct_governing_chapter | Function changes |
+| 20270127000000 | written_certification_kind | Enum value, alone |
+| 20270127000001 | condominium_copy_or_notice | New check; 0 violations (10 `copy_or_notice_done` rows) |
 
-## Credential rotation
+There is no top-level DML: every insert or update sits inside a function body. The deployed `main` code already calls the recreated functions, which is why production's Staff Console can't work until stage 7.
 
-**Dependency inventory.** What the app uses, and where:
+## Recovery strategy
 
-| Credential | Used by | Production | Preview | Notes |
-|---|---|---|---|---|
-| `DATABASE_URL` (postgres password, pooler 6543) | All server code; `staff:add`; the seed | prod project | staging project | Login role needs `hoa_app`, `hoa_people_auth`, `hoa_staff`, `hoa_staff_auth`. |
-| `SUPABASE_SERVICE_ROLE_KEY` | `src/server/files/object-storage.ts` only: Storage REST, sent as both `apikey` and `Authorization: Bearer` | prod | staging | Legacy JWT or `sb_secret_…`; see the risk below. |
-| `SUPABASE_URL` | Storage, and browser uploads | prod | staging | Not secret. |
-| Legacy `anon` key, publishable keys | Nothing | | | Can be disabled. |
-| Legacy JWT secret | Nothing in the app: logins use Better Auth, not Supabase Auth | | | Still signs the legacy keys, so it must be retired too. |
-| `PEOPLE_AUTH_SECRET`, `STAFF_AUTH_SECRET` | Better Auth cookies; encrypts authenticator secrets | own value | own value | Rotate only while no logins exist. |
-| `CRON_SECRET` | `/api/cron/*` | set | none (no previews have crons) | |
-| `RESEND_API_KEY`, Turnstile keys | Mail; Access Request check | new in stages 6 and 7 | Turnstile only | |
-| Supabase CLI login, Vercel CLI login | The person running the wizard | | | Personal; never stored by the wizard. |
+| What | How | Restorable to |
+|---|---|---|
+| Staging database | The stage 3 dump; or reset and re-seed (staging holds only seed data) | The dump's moment |
+| Production database | The stage 3 dump. Before launch it holds only the Heron Reach seed, so re-seeding is equivalent. | The dump's moment |
+| Storage files | Not in any database dump. Before launch they are seed files, reproducible from `src/seed/files`. | Re-seed |
+| After real data exists | Needs Supabase Pro (daily backups, 7 days) and #76's R2 backups with a timed restore drill | Pro: daily. PITR: to the second. |
 
-**Supabase's current position.** Its knowledge-base article says "it is no longer possible to rotate the legacy anon, service and JWT secrets", and that legacy keys are deprecated in early 2027. So rotation means moving to the new keys:
+**Restore drill, before migrating production:**
 
-1. **New named secret key** (stage 8, `new staging storage key`, then `new production storage key`). Settings → API Keys → New secret key, named `hoa_storage_<environment>`, set as `SUPABASE_SERVICE_ROLE_KEY`. Staging first.
-2. **Verify** (stage 9): upload and download a file on that environment.
-   - **Risk:** the app sends the key as `Authorization: Bearer` too, and Supabase's docs say new keys belong in the `apikey` header only. If Storage rejects the upload, put the previous key back (it's still valid) and ship the header change tracked in [#202](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/202) first.
-3. **Database password** (optional, `reset <environment> database password`). Dashboard → Database settings → Reset. Supabase updates its own pooler. `DATABASE_URL` in Vercel must be replaced, then redeployed. Production fails to connect between the reset and the redeploy, which is acceptable before launch.
-4. **Redeploy** (stage 9).
-5. **Revoke the old credentials.** This is a separate authorisation, done by hand after stage 9 passes. Settings → API Keys:
-   - delete the `default` secret key;
-   - deactivate the legacy `anon` and `service_role` keys (reversible);
-   - then JWT Keys → move off the legacy JWT secret and revoke it. Until that's revoked, a leaked legacy secret could still sign a `service_role` token.
-   - Repeat for staging.
+1. Load the staging dump into a local stack: `supabase db reset --local`, then `psql` the dump into it.
+2. Check the row counts against staging.
 
-**Recovery.** Every step before 5 keeps the previous credential working, so going back means setting the old value in Vercel and redeploying. Deactivated legacy keys can be reactivated. A deleted secret key or a revoked JWT secret can't be restored: make a new key and set it.
+This is local only, and touches no hosted database.
 
-Not authorised yet: resetting a database password, revoking or deactivating any key, or creating new Supabase keys.
+**Paid options, for approval only.** None is authorised. Prices are from Supabase's docs as read on 2026-12-14; recheck them before upgrading.
+
+| Option | Cost | Gives |
+|---|---|---|
+| Supabase Pro, organisation | About $25/month, including $10 of compute credit | Daily backups kept 7 days, no pausing |
+| Second project's compute (Micro) | About $10/month, beyond the credit | Staging on Pro too |
+| Point-in-time recovery | About $100/month per 7 days kept, per project | Restore to any second |
+
+## Staging acceptance (stage 6)
+
+These checks are signed in to Vercel, on the recorded `release` deployment:
+
+- the sign-in pages on `app.staging.` and `staff.staging.`;
+- the demo labelling and noindex;
+- a file uploaded, kept and downloaded with the new `sb_secret_` key;
+- an invitation kept as a copy with `[e-mail]` in the log;
+- a Staff Console sign-in with an authenticator code.
+
+## Security acceptance (stage 15)
+
+These checks are signed in, on the recorded production deployment. The founder records the result on #75, naming the deployment ID and commit, before stage 17.
+
+| Check | Proves |
+|---|---|
+| Sign-in on `app.` and `staff.`, each asking for an authenticator code | Both login surfaces and MFA work with the new auth secrets |
+| A staff login doesn't open the Workspace; a Manager can't open the Staff Console | Role separation (D-126) |
+| The Owner Area shows an Owner only their own Association's records | Tenant isolation at the surface; row-level security is tested in CI (`npm run test:db`) |
+| An attachment's address opens nothing signed out, or for another Association | Attachment privacy (D-123) |
+| `heronreach-demo.` shows "Demonstration: not a real association" and robots noindex | D-072 |
+| `no-such-association.`, the apex and `www` serve nothing | The router serves only known names |
+| Files upload and download | Storage on the new `sb_secret_` key (#202) |
+| `/api/cron/reminder-digest` answered 200 at its daily 13:00 UTC run (Vercel logs) | Cron reaches the app. If it is refused while protected, Vercel's Protection Bypass for Automation is the remedy, separately authorised. |
+| Preview logs show `[e-mail]` copies only | Previews send nothing (D-293) |
+
+## Credentials
+
+| Credential | Used by | Stage | Separate operation |
+|---|---|---|---|
+| `SUPABASE_SERVICE_ROLE_KEY` | `src/server/files/object-storage.ts` only | 4 (staging), 12 (production): a named `sb_secret_` key | Yes |
+| `DATABASE_URL` | All server code; `staff:add` | 4 (staging, same password, project verified); 12 (production, after a password reset) | The production reset has its own phrase |
+| `PEOPLE_AUTH_SECRET`, `STAFF_AUTH_SECRET` | Better Auth; they also encrypt authenticator secrets | 4 (preview), 12 (production) | Only while no real login exists, which is true today |
+| `CRON_SECRET` | `/api/cron/*` | 12 | |
+| Legacy `anon`/`service_role` keys | Nothing, after #202 | 16: disabled, which is reversible | One phrase per project |
+| The `default` secret key | Nothing | Not in the wizard. Delete it once stage 16 holds. | Its own authorisation; irreversible |
+| The legacy JWT secret | Nothing; it signs the legacy keys | Not in the wizard: JWT signing-key rotation and revocation | Its own authorisation; irreversible |
+
+**#202 is resolved in the approved commit:**
+
+- A secret key is sent only as `apikey`.
+- A publishable key is refused.
+- A wrong key now fails loudly, instead of looking like a missing file.
+
+Integration tests run the file store with both a legacy JWT and a secret key, covering:
+
+- signed browser uploads;
+- quarantine to records;
+- downloads and made-file writes;
+- another Association's upload;
+- unauthenticated and publishable-key access.
+
+The local gateway, like Supabase's, ignores a `Bearer sb_…` header, so locally the header change can't be told apart. Stage 6 proves it on staging.
+
+**#203 is resolved:** one rule refuses `help@`, `referrals@`, `staff@` and `sales@` at every Mercurius domain as any login. That covers staff, invited colleagues, staff sessions, Managers (demo or not), Owners and e-mail changes.
+
+## Cron
+
+`vercel.json` schedules `/api/cron/reminder-digest` at `0 13 * * *`: once a day, at 13:00 UTC. Vercel calls the production deployment.
 
 ## Infrastructure cost register
 
-No new spending is authorised. Figures are from the providers' docs as read on 2026-12-14. Recheck them before anything is upgraded.
+No new spending is authorised.
 
 | Item | Now | Needed by | Cost |
 |---|---|---|---|
-| Domains (2) | Bought; auto-renew | n/a | As charged at purchase; renews yearly |
-| Vercel Pro team | Existing, shared (D-225) | n/a | Existing subscription; usage beyond the plan is metered |
-| Vercel Authentication, All Deployments | Off | Stage 2 | $0 on every plan |
-| Vercel Password Protection | Not used | n/a | $20/month per project on Pro. Not authorised. |
-| Vercel WAF custom rules and IP blocking | Not used | n/a | $0 on every plan |
-| Wildcard domain and certificates | Not attached | Stage 4 | No per-subdomain charge found in Vercel's docs |
-| Supabase | Free, 2 projects | Pro before the first live Association (D-118, D-124) | Pro is a paid plan with compute per project. Price to be confirmed before upgrading. |
-| Resend | None | Stage 6 | Free tier; paid only if volume outgrows it |
-| Cloudflare Turnstile | None | Stage 7 | Free: 10 hostnames per widget (#197) |
-| Google Workspace | Existing | Stage 5 | Secondary domain, aliases and Groups add no licence |
-| Sentry | None | Before real customers (D-130) | Free plan |
-| Uptime check | None | Before real customers (D-130) | Free tier of a provider to be chosen |
-| R2 backups (#76) | None | Before the first live Association (D-124) | Free tier, then storage-based |
-| Virus scanning (D-123) | None | Before the first live Association | To be costed |
-
-**Per Association:** $0 in domains and certificates. It adds marginal Vercel usage, database and file storage, and Resend volume.
+| Domains (2) | Bought; auto-renew | n/a | Renews yearly |
+| Vercel Pro team | Existing, shared (D-225) | n/a | Existing |
+| Vercel Authentication, All Deployments | Off | Stage 2 | $0 |
+| Vercel Password Protection | Not used | n/a | $20/month per project. Not authorised. |
+| Wildcard domain and certificates | Not attached | Stage 8 | No per-subdomain charge found |
+| Supabase | Free, 2 projects | Before real data (D-118, D-124) | See Recovery: about $25/month plus about $10 for the second project |
+| Resend, Turnstile, Google Workspace Groups | None | Stages 9–11 | $0 |
+| Sentry, uptime check (D-130) | None | Before real customers | Free tiers |
+| R2 backups (#76), virus scanning (D-123) | None | Before the first live Association | Free tier for R2; scanning to be costed |
 
 ## Commercial website capability (D-295)
 
 | Requirement | Coverage | Where |
 |---|---|---|
-| Subdomain at onboarding | Yes: the Staff Console's new-Association form requires one | `createAssociationWithManager` (D-065) |
-| Wildcard DNS and TLS | Ready once stage 4 runs; Vercel issues the wildcard certificate on its nameservers | D-119, D-291 |
-| Unique slugs | Yes: database `unique`, and a former subdomain stays held and redirects | `association.subdomain`, `former_subdomain` |
-| Reserved names | Partly: `app`, `staff`, `www`, `api`, `admin`, `mail`, `static`, `assets`. Ecosystem names (marketplace, communities, university and others) aren't reserved. | `RESERVED_SUBDOMAINS`; [#198](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/198) |
-| Branding and contact | Display name, description, homepage photo, Management Firm name, address, phone and e-mail. No logo or colours. | D-071; logo in [#201](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/201); richer design is premium (D-295) |
-| Public versus protected | Public Site versus Owner Area behind sign-in, with private cache and noindex headers, and download-forcing files | D-066, D-123, D-126 |
-| Tenant isolation | One database, Association-scoped rows under row-level security, plus one data module | D-120; `supabase/tests` |
-| Activation, suspension, offboarding | Launch and take offline (Manager, recorded director); departure (Staff Console), after which nothing is served | D-071, D-073 |
-| Own domains | Built, but off in production until a narrower credential exists | D-290; [#199](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/199) |
-| Incremental cost | See the register above | |
-
-There's no "Mercurius Commercial System" document in this repository. D-295 records the requirement here; reconciling it with that system happens outside the repository.
+| A subdomain at onboarding | Yes | `createAssociationWithManager` (D-065) |
+| Wildcard DNS and TLS | Ready at stage 8 | D-119, D-291 |
+| Unique, held slugs | Yes | `association.subdomain`, `former_subdomain` |
+| Reserved names | `app`, `staff`, `www`, `api`, `admin`, `mail`, `static`, `assets`, `staging`. Ecosystem names are not yet reserved. | `RESERVED_SUBDOMAINS`; [#198](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/198) |
+| Branding | Text, photo and contact details; no logo | D-071; [#201](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/201) |
+| Own domains | Off in production without a token | D-290; [#199](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/199) |
 
 ## Blockers
 
-**Before the first demonstration** (Heron Reach, presenter):
+**Protected founder demonstration** (milestone 1):
 
-- stages 2–4 and 6–10;
-- the security acceptance passed;
-- stage 11 is needed only if prospects must open the demo without a Vercel login.
+- the founder approves D-296;
+- PR "launch runtime" (#202, #203, D-290, first-only `staff:add`, `staging` reserved) is reviewed and merged, then this PR;
+- the founder names the approved commit;
+- stages 1–16 run, each phrase authorised in turn (see [Authorisation sequence](#authorisation-sequence));
+- the database password reset in stage 12 and the key disabling in stage 16 are separately authorised;
+- Heron Reach exists in production (verified). If it is ever missing, re-seeding production is a separately authorised synthetic-demo procedure: `npm run seed` against production, with its own phrase. It is not in the wizard.
 
-**Before the first real Association**, on top of the above:
+**Public commercial demonstration** (milestone 2), on top of the above:
 
-- Supabase Pro (D-118, D-124);
-- backups and a timed restore drill (#76);
+- the founder's security acceptance on #75, naming the deployment and commit;
+- stage 17;
+- the cron check answered (Protection Bypass for Automation if needed, separately authorised).
+
+**First real customer**, on top of both:
+
+- Supabase Pro, approved with its cost (D-118, D-124);
+- #76 backups with a timed restore drill;
 - virus scanning (D-123);
 - Sentry and an uptime check (D-130);
-- an automatic way to apply migrations on deploy (#75);
-- protected preview routing (#75);
+- migrations applied by a controlled step, not by hand;
 - ecosystem names reserved (#198);
-- shared mailboxes refused as logins in the app ([#203](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/203));
-- revocation of the old credentials (rotation step 5);
-- an isolated demonstration environment, if adopted ([#200](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/200)).
+- an isolated demonstration environment (#200), so real tenants and the demo don't share a database;
+- deletion of the `default` secret key, and JWT signing-key rotation, each separately authorised.
 
-Not blocking: own domains (D-290, #199), Turnstile on own domains (#197), logo branding (#201).
+Not blocking: own domains (#199), Turnstile on own domains (#197), the logo (#201), premium domains and design (D-295).
+
+## Authorisation sequence
+
+Each item is a separate founder authorisation, in this order. Nothing may start before the one above it.
+
+1. Approve or amend D-296. Merge the runtime PR, then the wizard PR, after independent review.
+2. Name the approved commit (40 characters) on #75.
+3. Stage 2: `protect all deployments`.
+4. Stages 3–6: backups, Preview configuration, `migrate staging`, `deploy staging`.
+5. Stage 7: `migrate production`.
+6. Stages 8–11: domains, Workspace, Resend, Turnstile.
+7. Stage 12: the app secrets, the storage key, then the database password reset, each separately.
+8. Stages 13–15: redeploy, first staff login, acceptance.
+9. Stage 16: disable the legacy keys, one project at a time.
+10. Founder demonstration (milestone 1).
+11. The security acceptance comment on #75; then stage 17, `open production` (milestone 2).
+12. Later and separately: Supabase Pro, deleting the `default` secret key, JWT signing-key rotation.
+
+## Remediation matrix (HOA-LAUNCH-001A)
+
+| Finding | Remediation | Where | Test |
+|---|---|---|---|
+| 1 Protection assumed | Read back from Vercel's API, require `all`, fail closed; re-read before each exposing stage; after opening, require exactly Standard | `require_all_deployments`, stage 17 | "protection is read back", "opening … is never unsafe" |
+| 1 Project and environment | Project id, name and team; Supabase organisation and names; `DATABASE_URL` project checked before use | `check_project`, `check_supabase_project`, `url_for_ref` | "preflight fails closed" |
+| 1 Checkout and CLIs | Requires the approved 40-character SHA and a clean tree; Vercel CLI exactly 69.2.0; Supabase CLI from `package-lock.json`; no `npx`, no logins, no installs | `check_tools`, `check_checkout` | wrong CLIs; "calls nothing forbidden" |
+| 1 Read-only preflight and dry run | No writes of any kind; no state file | | "changes nothing", "writes no state" |
+| 6 Resume and dependencies | Every earlier stage required for this commit; resume passes over recorded stages only | `begin`, `stage_done` | "a stage needs every earlier one", "interrupted, then resumed" |
+| 6 State file | Atomic write via a temp file and rename; links, non-regular files and other owners refused; mode 600 | `state_guard`, `state_rewrite`; template `write_env` | "through a symlinked state file", "keeps state at mode 600" |
+| 6 Evidence | Bound to commit and deployment; cleared on redo or on another commit | `mark_done`, `invalidate_from` | "evidence is invalidated" |
+| 6 Success status | Exit 3 when unfinished, 1 on failure; "complete" only when all 17 are recorded; the template's `finish` also says "incomplete" and fails | `unfinished`, `die` | "a declined gate stops the run unfinished" |
+| 7 Cron, Turnstile, ShellCheck | Cron is daily at 13:00 UTC; Preview uses Turnstile test keys (verification doesn't check hostnames); ShellCheck is clean on the wizard, harness and template (SC1087 fixed) | This runbook; CI | CI `launch-wizard` job |
+| 7 Acceptance binding | Deployment ID and SHA in the founder's #75 comment, read through `gh` | stage 17 | four "opening" refusals |
+| 2 Migration inventory | Read-only from the Management API; a version only the database has stops the run; exact after a push | `migration_inventory` | "a partial migration stops" |
+| 2 Unapplied review | The table above, with constraint checks against live rows | This runbook | n/a |
+| 3 Recovery | Dumps before migrating; Storage seed; paid options costed | stage 3; [Recovery](#recovery-strategy) | "dumps both databases first" |
+| 3 Staging first | Staging is migrated and accepted on the approved commit before production is offered | stages 5–7 | "a failed staging migration stops … production is never migrated" |
+| 4 #202 | `apikey`-only for secret keys; loud failure on a wrong key | `object-storage.ts` | `tests/integration/object-storage.test.ts`, `tests/unit/object-storage.test.ts` |
+| 4 Writes and removals | Every `env add`/`env rm` failure stops the stage; Preview Resend absence re-read | `vercel_env`, `vercel_env_remove` | "failures stop the stage" |
+| 4 Separate key operations | New key, password reset, legacy disabling, and deletion or JWT rotation are distinct phrases or out of the wizard | stages 12, 16 | dry-run phrases |
+| 5 Preview e-mail | Every branch's Resend key removed and re-checked; `HOA_ALLOW_UNSENT_EMAIL=1` | stage 4 | "removes the branch's preview Resend key" |
+| 5 Staff and presenter | First-only enforced in `staff:add` (locked); census before; approved domains passed; database project verified; presenter invited after MFA | stage 14; `addStaffLogin({ onlyFirst })` | staff bootstrap cases; integration test |
+| 5 #203 | One rule for every login path | `people/addresses.ts` | `tests/unit/staff-login-rules.test.ts`, Manager invitation test |
+| 5 Heron Reach | Verified in preflight; any re-seed is a separate procedure | stage 1 | preflight |

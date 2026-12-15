@@ -17,6 +17,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  launch-wizard:
+    # The launch wizard (#75): ShellCheck, then its harness, which stubs every
+    # outside tool and touches no service. No secrets, no Supabase stack.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: ShellCheck
+        # ubuntu-latest ships ShellCheck.
+        run: shellcheck scripts/launch-wizard.sh scripts/launch-wizard.test.sh .claude/skills/wizard/template.sh
+
+      - name: Launch wizard harness
+        run: bash scripts/launch-wizard.test.sh
+
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30

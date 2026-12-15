@@ -315,3 +315,4 @@ Nothing is pending from the grilling session of 2026-11-28. The open items it le
 | OPEN | The **Referral Fee** rate (D-032). | Product owner |
 | OPEN | What the **Association** pays for Mercurius HOA (D-031). | Before a live pilot |
 | OPEN | Florida counsel review of L-1 to L-11. | Before a live pilot |
+| D-296 (proposed) | Protected staging addresses. Preview deployments get `HOA_DOMAIN=staging.mercuriuscommunities.com`, and `app.staging.`, `staff.staging.` and `heronreach-demo.staging.` are attached to the `release` branch only, so the approved commit can be accepted on the staging database before production is migrated. They stay behind Vercel Authentication, send no e-mail (D-293) and use Cloudflare's always-pass Turnstile test keys. `staging` is reserved as an **Association** subdomain. Under the production `HOA_DOMAIN` these names serve nothing. See [#75](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/75). | Founder, before wizard stage 4 |
