@@ -59,10 +59,22 @@ export const NOT_FIRST_STAFF_LOGIN =
   "A staff member can already sign in, so invite this one from the Staff Console's Staff page (D-247).";
 
 /**
+ * Counts the staff logins that can sign in: not disabled (a fictional actor,
+ * D-152, never can) and not removed (D-247). The bootstrap policy is "no usable
+ * staff login", not "no staff login ever". The launch wizard (#75) runs this exact
+ * text through Supabase's read-only query endpoint, whose role may not call
+ * staff.is_removed, so the removal test is spelt out as the staff_invitation view
+ * spells it. A login at a shared mailbox (D-292) counts: it must be disabled, not
+ * worked around, before a bootstrap.
+ */
+export const USABLE_STAFF_LOGINS_SQL =
+  `select count(*)::int as n from staff."user" u where not u.sign_in_disabled and coalesce((select c.change from staff.membership_change c where c.staff_id = u.id order by c.sequence desc limit 1), '') <> 'removed'`;
+
+/**
  * Makes a staff login as the database owner. Returns its id. The operator's
  * script passes onlyFirst, as D-247 allows it only the first staff member: it
- * then refuses once any real staff login isn't removed (a fictional actor, D-152,
- * never counts). Tests make staff logins freely.
+ * then refuses once USABLE_STAFF_LOGINS_SQL counts any. Tests make staff logins
+ * freely.
  */
 export async function addStaffLogin(
   login: NewStaffLogin,
@@ -81,10 +93,8 @@ export async function addStaffLogin(
     // Two runs at once can't both see no staff member.
     if (onlyFirst) await client.query('lock table staff."user" in share row exclusive mode');
     if (onlyFirst) {
-      const { rows } = await client.query<{ count: string }>(
-        `select count(*) from staff."user" u where not u.sign_in_disabled and not staff.is_removed(u.id)`,
-      );
-      if (Number(rows[0]!.count) > 0) throw new Error(NOT_FIRST_STAFF_LOGIN);
+      const { rows } = await client.query<{ n: number }>(USABLE_STAFF_LOGINS_SQL);
+      if (rows[0]!.n > 0) throw new Error(NOT_FIRST_STAFF_LOGIN);
     }
     await client.query("select staff.create_login($1, $2, $3, $4, $5)", [id, name, email, passwordHash, now]);
     await client.query("commit");

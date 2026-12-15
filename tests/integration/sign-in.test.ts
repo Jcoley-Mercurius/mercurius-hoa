@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 
+import pg from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { FakeClock } from "@/server/clock/clock";
 import { createDatabase } from "@/server/db/database";
+import { databaseUrl } from "@/server/env";
 import { listEmailCopies, ONE_TIME_LINK_PLACEHOLDER } from "@/server/mail/outbox";
 import { acceptAsExistingLogin, acceptAsNewLogin, withCookies } from "@/server/people/accept";
 import { inviteManager, managedAssociations } from "@/server/people/invitations";
@@ -236,5 +238,33 @@ describe("password reset", () => {
     request = keep(request, (await signIn(services, request, { email, password: newPassword })) as { cookies: Headers });
     // The authenticator still guards the login.
     expect((await verifySecondFactor(services, request, { code: totpCode(setupKey) })).kind).toBe("signed-in");
+  });
+});
+
+describe("a People login at a shared Mercurius mailbox, made before D-292 (#203)", () => {
+  it("signs in nowhere, keeps no session and is sent no reset link", async () => {
+    const clock = new FakeClock(new Date());
+    const services = testServices({ database, clock });
+    const { associationId } = await createTestAssociation(services.run);
+    const { email, request } = await enrolledManager(services, associationId);
+    expect(await signedInPerson(services, request.headers)).toMatchObject({ email });
+
+    // As it would be had it been made before the rule: no path makes one now.
+    const shared = `help@legacy-${randomUUID().slice(0, 8)}.mercuriusmarketplace.com`;
+    const client = new pg.Client({ connectionString: databaseUrl() });
+    await client.connect();
+    try {
+      await client.query(`update people."user" set email = $1 where email = $2`, [shared, email]);
+    } finally {
+      await client.end();
+    }
+
+    expect(await signedInPerson(services, request.headers)).toBeNull();
+    expect(await signIn(services, browser(), { email: shared, password: PASSWORD })).toMatchObject({
+      kind: "refused",
+      message: "That e-mail address and password don't match a login.",
+    });
+    expect(await requestPasswordReset(services, browser(), { email: shared })).toEqual({ kind: "requested" });
+    expect(services.mailer.to(shared)).toEqual([]);
   });
 });

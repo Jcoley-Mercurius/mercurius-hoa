@@ -247,6 +247,8 @@ export async function resendStaffInvitation(
 ): Promise<{ invitationId: string; email: string }> {
   const previous = (await listPendingStaffInvitations(services)).find((i) => i.id === invitationId);
   if (!previous) throw new CommandRefused(RESEND, CHANGED);
+  // An invitation made to a shared mailbox before D-292 is never sent again (#203).
+  if (isSharedMailbox(previous.email)) throw new CommandRefused(RESEND, SHARED_MAILBOX_REFUSAL);
   const now = services.clock.now();
   try {
     const written = await issue(services, staff, previous.name, previous.email, (written) =>

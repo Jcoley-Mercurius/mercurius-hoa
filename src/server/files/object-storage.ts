@@ -59,9 +59,9 @@ export function supabaseObjectStorage({
 
     async read(bucket, key) {
       const response = await fetch(`${api}/object/${path(bucket, key)}`, { headers, cache: "no-store" });
-      // Storage answers a missing object with 400 or 404 and "not_found". It
-      // answers a key it doesn't accept the same way but with "Bucket not
-      // found", since the key sees no buckets: that is a failure, never "missing".
+      // Storage answers a missing object with 400 or 404. It answers a key it
+      // doesn't accept, or a bucket it can't see, with the same statuses: only
+      // the body tells them apart, and anything but a missing object is a failure.
       if (response.status === 404 || response.status === 400) {
         const body = await response.text().catch(() => "");
         if (objectNotFound(body)) return null;
@@ -96,12 +96,24 @@ export function supabaseObjectStorage({
   };
 }
 
-/** Whether Storage's error body says the object, rather than its bucket, isn't there. */
-function objectNotFound(body: string): boolean {
+/**
+ * Whether Storage's error body says the object, and not its bucket or the key's
+ * access, is missing. Storage's error codes (supabase.com/docs/guides/storage/
+ * debugging/error-codes) give a missing object `NoSuchKey`; the legacy format
+ * gives `not_found` both to a missing object and to one the key may not see, so a
+ * legacy body counts only with the message "Object not found". Anything else
+ * (`NoSuchBucket`, `AccessDenied`, a bare `not_found`, a body that isn't JSON) is
+ * a failure the caller must hear about, never an empty result.
+ */
+export function objectNotFound(body: string): boolean {
+  let error: { code?: unknown; error?: unknown; message?: unknown };
   try {
-    const error = JSON.parse(body) as { error?: string; code?: string };
-    return error.error === "not_found" || error.code === "NoSuchKey";
+    error = JSON.parse(body) as typeof error;
   } catch {
     return false;
   }
+  if (error === null || typeof error !== "object") return false;
+  if (error.code === "NoSuchKey") return true;
+  if (error.code !== undefined && error.code !== "not_found") return false;
+  return (error.error === "not_found" || error.code === "not_found") && error.message === "Object not found";
 }

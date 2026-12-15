@@ -15,7 +15,7 @@ import { withCookies } from "@/server/people/accept";
 import { INVITATION_LIFETIME_MS } from "@/server/people/invitation-status";
 import { beginEnrolment, completeEnrolment, signedInPerson, type Request } from "@/server/people/sign-in";
 import { createStaffConsoleDatabase } from "@/server/staff-console/database";
-import { addStaffLogin } from "@/server/staff-console/logins";
+import { addStaffLogin, USABLE_STAFF_LOGINS_SQL } from "@/server/staff-console/logins";
 import { openReferralRequest } from "@/server/staff-console/referral-requests";
 import {
   createStaffServices,
@@ -417,3 +417,62 @@ async function addStaffLoginAsFictional(id: string): Promise<void> {
     await client.end();
   }
 }
+
+describe("a pending staff invitation to a shared Mercurius mailbox, made before D-292 (#203)", () => {
+  it("is never sent again", async () => {
+    const services = staffServices();
+    const sam = await enrolledStaff(services, "Sam Staff");
+    const { invitationId } = await inviteStaffMember(services, sam.staff, { name: "Legacy Invite", email: staffEmail() });
+    const shared = `staff@legacy-${randomUUID().slice(0, 8)}.mercuriusmarketplace.com`;
+    const client = new pg.Client({ connectionString: databaseUrl() });
+    await client.connect();
+    try {
+      await client.query(`update staff.invitation set email = $1 where id = $2`, [shared, invitationId]);
+    } finally {
+      await client.end();
+    }
+
+    expect(await refusal(resendStaffInvitation(services, sam.staff, invitationId))).toMatch(
+      /shared Mercurius mailbox.*D-292/,
+    );
+    expect(services.mailer.to(shared)).toEqual([]);
+  });
+});
+
+describe("the operator script's count of usable staff logins (D-247, #75)", () => {
+  /** Whether the count's test holds for one login, read as the database owner. */
+  async function counts(id: string): Promise<boolean> {
+    const where = USABLE_STAFF_LOGINS_SQL.slice(USABLE_STAFF_LOGINS_SQL.indexOf(" where ") + " where ".length);
+    const client = new pg.Client({ connectionString: databaseUrl() });
+    await client.connect();
+    try {
+      const { rows } = await client.query<{ n: number }>(
+        `select count(*)::int as n from staff."user" u where u.id = $1 and ${where}`,
+        [id],
+      );
+      return rows[0]!.n === 1;
+    } finally {
+      await client.end();
+    }
+  }
+
+  it("counts a login that can sign in, and neither a removed nor a fictional one", async () => {
+    const services = staffServices();
+    const sam = await enrolledStaff(services, "Sam Staff");
+    const riley = await enrolledStaff(services, "Riley Staff");
+    expect(await counts(riley.staff.id)).toBe(true);
+
+    await removeStaffMember(services, sam.staff, riley.staff.id);
+    expect(await counts(riley.staff.id)).toBe(false);
+    expect(await counts(sam.staff.id)).toBe(true);
+
+    const fictional = randomUUID();
+    await addStaffLoginAsFictional(fictional);
+    expect(await counts(fictional)).toBe(false);
+  });
+
+  it("uses no function the read-only query role can't call", () => {
+    expect(USABLE_STAFF_LOGINS_SQL).not.toMatch(/staff\.is_removed/);
+    expect(USABLE_STAFF_LOGINS_SQL).toMatch(/^select count\(\*\)::int as n from staff\."user" u where /);
+  });
+});
