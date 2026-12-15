@@ -15,7 +15,7 @@ import { withCookies } from "@/server/people/accept";
 import { INVITATION_LIFETIME_MS } from "@/server/people/invitation-status";
 import { beginEnrolment, completeEnrolment, signedInPerson, type Request } from "@/server/people/sign-in";
 import { createStaffConsoleDatabase } from "@/server/staff-console/database";
-import { addStaffLogin, USABLE_STAFF_LOGINS_SQL } from "@/server/staff-console/logins";
+import { addStaffLogin, USABLE_STAFF_LOGIN, USABLE_STAFF_LOGINS_SQL } from "@/server/staff-console/logins";
 import { openReferralRequest } from "@/server/staff-console/referral-requests";
 import {
   createStaffServices,
@@ -442,12 +442,11 @@ describe("a pending staff invitation to a shared Mercurius mailbox, made before 
 describe("the operator script's count of usable staff logins (D-247, #75)", () => {
   /** Whether the count's test holds for one login, read as the database owner. */
   async function counts(id: string): Promise<boolean> {
-    const where = USABLE_STAFF_LOGINS_SQL.slice(USABLE_STAFF_LOGINS_SQL.indexOf(" where ") + " where ".length);
     const client = new pg.Client({ connectionString: databaseUrl() });
     await client.connect();
     try {
       const { rows } = await client.query<{ n: number }>(
-        `select count(*)::int as n from staff."user" u where u.id = $1 and ${where}`,
+        `select count(*)::int as n from staff."user" u where u.id = $1 and ${USABLE_STAFF_LOGIN}`,
         [id],
       );
       return rows[0]!.n === 1;
