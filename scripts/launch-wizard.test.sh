@@ -1,0 +1,747 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2015,SC2012
+# SC2016: each stub's body is single-quoted on purpose, to expand when it runs.
+# SC2015: pass and fail always succeed, so "test && pass || fail" is if/else.
+# SC2012: ls lists migration files this harness named itself.
+#
+# Checks scripts/launch-wizard.sh without touching any service or this
+# checkout. Each case runs the wizard in a throwaway git repository, with every
+# outside tool (vercel, supabase, curl, gh, npm, date, browsers) a stub that
+# answers as Vercel, Supabase, GitHub and the network would, and logs each call.
+#
+# The stubs are strict: they accept only the command forms the pinned CLIs
+# document (Vercel CLI 69.2.0's own help, Supabase CLI 2.116.0, gh, curl as the
+# wizard uses it), and log anything else as UNKNOWN, which every case rejects.
+#
+#   bash scripts/launch-wizard.test.sh
+#
+# CI runs it (.github/workflows/ci.yml).
+
+set -euo pipefail
+
+[[ -f scripts/launch-wizard.sh ]] || { echo "Run from the repository root."; exit 2; }
+WIZARD="$(pwd)/scripts/launch-wizard.sh"
+
+W=$(mktemp -d)
+trap 'rm -rf "$W"' EXIT
+STUBS="$W/stubs"; mkdir -p "$STUBS" "$W/home/.supabase" "$W/tmp" "$W/dpl"
+chmod 755 "$W/home"
+printf 'TOKENLEAK' > "$W/home/.supabase/access-token"
+LOG="$W/calls.log"
+LH="$W/home/.mercurius-hoa-launch"; STATE_FILE="$LH/state"
+REAL_DATE=$(command -v date)
+PROD=bdxfvyrivtworcqqrqiq; STAGING=sgotjfitvwjkgffpyyre
+TEAM=team_zluDhTEetiYkyTDXePcbq3Tj; PROJECT=prj_dM7Ui47EBd4jzXwKvkHFDKw3AkAq
+D=mercuriuscommunities.com
+export W STUBS LOG LH STATE_FILE REAL_DATE PROD STAGING TEAM PROJECT D
+
+# ── a throwaway repository holding the wizard ─────────────────────────────
+# make_repo [UNAPPROVED_DECISION]: D-296 and D-297 approved unless named.
+make_repo() {
+  rm -rf "$W/repo"; mkdir -p "$W/repo/scripts" "$W/repo/supabase/migrations" "$W/repo/node_modules/.bin" "$W/repo/docs/product"
+  cd "$W/repo"
+  cp "$WIZARD" scripts/launch-wizard.sh
+  printf '// stub\n' > scripts/add-staff-member.ts
+  printf '{"name":"t","scripts":{"staff:add":"true"}}\n' > package.json
+  printf '{"packages":{"node_modules/supabase":{"version":"2.116.0"}}}\n' > package-lock.json
+  printf '.env*\nnode_modules/\nsupabase/.temp/\n' > .gitignore
+  printf 'project_id = "t"\n' > supabase/config.toml
+  for v in 20270101000000 20270102000000 20270103000000; do printf 'select 1;\n' > "supabase/migrations/${v}_m.sql"; done
+  { printf '# Decisions\n\n## Approved\n\n| ID | Date | Decision |\n|---|---|---|\n'
+    for d in D-296 D-297; do [[ "$d" == "${1:-}" ]] || printf '| %s | 2026-12-14 | approved |\n' "$d"; done
+    printf '\n## Proposed / Open\n\n'
+    [[ -n "${1:-}" ]] && printf '| %s | (proposed) | not yet |\n' "$1"
+  } > docs/product/decisions.md
+  stub_supabase > node_modules/.bin/supabase; chmod +x node_modules/.bin/supabase
+  git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm init
+  # The repository's own Supabase link: the wizard must never touch it.
+  mkdir -p supabase/.temp; echo sentinel > supabase/.temp/project-ref
+  SHA=$(git rev-parse HEAD); export SHA
+}
+
+# ── stubs ─────────────────────────────────────────────────────────────────
+stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$STUBS/$1"; chmod +x "$STUBS/$1"; }
+
+stub vercel '
+log() { echo "$*" >> "$LOG"; }
+unknown() { log "UNKNOWN vercel $*"; exit 64; }
+if [[ "$*" == --version ]]; then printf "Vercel CLI %s\n%s\n" "${STUB_VERCEL_VERSION:-69.2.0}" "${STUB_VERCEL_VERSION:-69.2.0}"; exit 0; fi
+[[ "${1:-}" == --scope && "${2:-}" == "$TEAM" ]] || unknown "$@"
+[[ "${VERCEL_ORG_ID:-}" == "$TEAM" && "${VERCEL_PROJECT_ID:-}" == "$PROJECT" ]] || unknown "(no VERCEL_ORG_ID/VERCEL_PROJECT_ID)" "$@"
+shift 2
+case "$1" in
+  whoami) [[ $# == 1 ]] || unknown "$@"; echo tester ;;
+  api)
+    path="$2"; shift 2
+    [[ "${1:-} ${2:-}" == "-X GET" ]] || unknown api "$path" "$@"
+    shift 2; query=""
+    while [[ "${1:-}" == -q ]]; do query+=" $2"; shift 2; done
+    [[ "$*" == --raw && "$query" == *" teamId=$TEAM"* ]] || unknown api "$path$query" "$@"
+    log "vercel api GET $path$query"
+    node "$STUBS/vercel-api.js" "$path" ;;
+  env)
+    sub="$2"; name="$3"; shift 3
+    case "$sub" in
+      add)
+        [[ $# == 7 && "$1" == --environment && "$2" =~ ^(production|preview)$ && "$3" =~ ^--(no-)?sensitive$ \
+           && "$4 $5 $6 $7" == "--force --yes --project $PROJECT" ]] || unknown env add "$name" "$@"
+        value=$(cat); log "vercel env add $name $2 $3"
+        [[ "$name" == "${STUB_ENV_ADD_FAIL:-}" ]] && exit 1
+        [[ "$name" == "${STUB_ENV_ADD_NOOP:-}" ]] && exit 0
+        [[ -n "$value" ]] || { log "EMPTY VALUE for $name"; exit 1; }
+        node "$STUBS/env.js" add "$name" "$2" "${3#--}" ;;
+      remove)
+        [[ "${1:-}" == --environment ]] || unknown env remove "$name" "$@"
+        target="$2"; branch=""; shift 2
+        if [[ "${1:-}" == --git-branch ]]; then branch="$2"; shift 2; fi
+        [[ "$*" == "--confirm-name $name --project $PROJECT" ]] || unknown env remove "$name" "$@"
+        log "vercel env remove $name $target ${branch:-*}"
+        [[ -n "${STUB_ENV_RM_FAIL:-}" ]] && exit 1
+        node "$STUBS/env.js" remove "$name" "$target" "$branch" ;;
+      *) unknown env "$sub" "$name" "$@" ;;
+    esac ;;
+  project)
+    [[ "$*" == "project protection enable mercurius-hoa --vercel-authentication --deployment-type all --yes" ]] || unknown "$@"
+    log "vercel project protection enable all"
+    [[ -n "${STUB_PROTECT_FAIL:-}" ]] && exit 1
+    echo all > "$W/protection" ;;
+  *) unknown "$@" ;;
+esac
+exit 0'
+
+cat > "$STUBS/vercel-api.js" <<'JS'
+const fs = require("fs"), e = process.env, W = e.W, P = e.PROJECT, path = process.argv[2];
+const read = (f) => fs.readFileSync(W + "/" + f, "utf8");
+const out = (o) => process.stdout.write(JSON.stringify(o));
+let m;
+if (path === `/v9/projects/${P}`) {
+  const p = read("protection").trim();
+  out({ id: P, name: e.STUB_PROJECT_NAME || "mercurius-hoa", accountId: e.STUB_ACCOUNT || e.TEAM,
+        link: { type: "github", org: "Jcoley-Mercurius", repo: e.STUB_REPO || "mercurius-hoa", productionBranch: "main" },
+        ssoProtection: p === "none" ? null : { deploymentType: p },
+        protectionBypass: JSON.parse(read("bypass.json")), optionsAllowlist: null });
+} else if (path === `/v10/projects/${P}/env`) {
+  if (e.STUB_ENV_BROKEN) out({ error: { code: "forbidden" } });
+  else { const o = JSON.parse(read("envs.json")); if (e.STUB_ENV_PAGED) o.pagination = { next: 123 }; out(o); }
+} else if (path === `/v9/projects/${P}/domains`) {
+  out(JSON.parse(read("domains.json")));
+} else if ((m = path.match(/^\/v4\/aliases\/(.+)$/))) {
+  const host = decodeURIComponent(m[1]), aliases = JSON.parse(read("aliases.json"));
+  if (!aliases[host]) process.exit(1);
+  out({ alias: host, deploymentId: aliases[host], projectId: P });
+} else if ((m = path.match(/^\/v13\/deployments\/(dpl_[A-Za-z0-9]+)$/))) {
+  if (!fs.existsSync(`${W}/dpl/${m[1]}.json`)) process.exit(1);
+  process.stdout.write(read(`dpl/${m[1]}.json`));
+} else {
+  fs.appendFileSync(e.LOG, `UNKNOWN vercel api path ${path}\n`); process.exit(64);
+}
+JS
+
+cat > "$STUBS/env.js" <<'JS'
+const fs = require("fs"), f = process.env.W + "/envs.json";
+const [op, key, target, arg] = process.argv.slice(2);
+const o = JSON.parse(fs.readFileSync(f, "utf8"));
+if (op === "add") {
+  o.envs = o.envs.filter((e) => !(e.key === key && e.target.includes(target) && !e.gitBranch));
+  o.envs.push({ id: "env_" + Math.random().toString(36).slice(2, 10), key, target: [target],
+                type: arg === "sensitive" ? "sensitive" : "encrypted", updatedAt: Date.now() });
+} else {
+  o.envs = o.envs.filter((e) => !(e.key === key && e.target.includes(target) && (e.gitBranch || "") === (arg || "")));
+}
+fs.writeFileSync(f, JSON.stringify(o));
+JS
+
+stub_supabase() { cat <<'EOF'
+#!/usr/bin/env bash
+unknown() { echo "UNKNOWN supabase $*" >> "$LOG"; exit 64; }
+if [[ "$*" == --version ]]; then echo "${STUB_SUPABASE_VERSION:-2.116.0}"; exit 0; fi
+[[ "${1:-}" == --workdir ]] || unknown "$@"
+wd="$2"; shift 2
+case "$wd" in "$LH"/supabase.*) ;; *) unknown "--workdir $wd $*" ;; esac
+[[ -d "$wd/supabase/migrations" && -f "$wd/supabase/config.toml" ]] || unknown "nothing copied to $wd"
+echo "supabase $* pw=${SUPABASE_DB_PASSWORD:+set} workdir=private" >> "$LOG"
+case "$1 ${2:-}" in
+  "link --project-ref")
+    [[ $# == 3 ]] || unknown "$@"
+    mkdir -p "$wd/supabase/.temp"; echo "${STUB_LINK_REF:-$3}" > "$wd/supabase/.temp/project-ref" ;;
+  "db dump")
+    ref=$(cat "$wd/supabase/.temp/project-ref"); shift 2
+    [[ "${1:-}" == --linked ]] || unknown db dump "$@"; shift
+    [[ "${1:-}" == --role-only || "${1:-}" == --data-only ]] && shift
+    [[ "${1:-}" == -f && $# == 2 ]] || unknown db dump "$@"
+    echo "-- dump of $ref $RANDOM" > "$2" ;;
+  "db push")
+    ref=$(cat "$wd/supabase/.temp/project-ref"); shift 2
+    [[ "$*" == --linked || "$*" == "--linked --dry-run" ]] || unknown db push "$@"
+    if [[ "$*" != *--dry-run* ]]; then
+      [[ "${STUB_PUSH_FAIL:-}" == "$ref" ]] && { echo "ERROR: migration failed" >&2; exit 1; }
+      if [[ "${STUB_PUSH_PARTIAL:-}" == "$ref" ]]; then ls "$wd/supabase/migrations" | cut -d_ -f1 | head -n2 > "$W/remote-$ref"
+      else ls "$wd/supabase/migrations" | cut -d_ -f1 > "$W/remote-$ref"; fi
+    fi ;;
+  *) unknown "$@" ;;
+esac
+exit 0
+EOF
+}
+
+stub curl '
+unknown() { echo "UNKNOWN curl $*" >> "$LOG"; exit 64; }
+url=""; mode=get; body=""; bearer=none
+while (( $# )); do
+  case "$1" in
+    -s|-sS|--fail) ;;
+    --max-time) shift ;;
+    -o) [[ "$2" == /dev/null ]] || unknown "-o $2"; shift ;;
+    -D) [[ "$2" == - ]] || unknown "-D $2"; mode=headers; shift ;;
+    -H) case "$2" in
+          @*) f="${2#@}"
+              if [[ "$f" == /dev/fd/* ]] && grep -qx "Authorization: Bearer TOKENLEAK" "$f"; then bearer=fd; else bearer=FILE; fi ;;
+          "Content-Type: application/json"|"accept: application/dns-json") ;;
+          *) unknown "-H $2" ;;
+        esac; shift ;;
+    --data-binary) [[ "$2" == @- ]] || unknown "--data-binary $2"; body=$(cat); shift ;;
+    https://*) url="$1" ;;
+    *) unknown "$1" ;;
+  esac
+  shift
+done
+echo "curl $url $mode bearer=$bearer" >> "$LOG"
+host="${url#https://}"; host="${host%%/*}"
+[[ "$host" == api.supabase.com && "$bearer" != fd ]] && unknown "Supabase call without a piped token: $url"
+[[ -n "$body" && "$url" != */database/query/read-only ]] && unknown "a body sent to $url"
+case "$url" in
+  https://api.supabase.com/v1/projects/*/database/migrations)
+    ref="${url#*/projects/}"; ref="${ref%%/*}"
+    node -e "process.stdout.write(JSON.stringify(require(\"fs\").readFileSync(process.argv[1],\"utf8\").split(\"\n\").filter(Boolean).map(v=>({version:v}))))" "$W/remote-$ref" ;;
+  https://api.supabase.com/v1/projects/*/database/query/read-only) node "$STUBS/query.js" "$body" ;;
+  https://api.supabase.com/v1/projects/*)
+    ref="${url##*/}"; name=mercurius-hoa; [[ $ref == "$STAGING" ]] && name=mercurius-hoa-staging
+    echo "{\"id\":\"$ref\",\"organization_id\":\"${STUB_ORG:-ttxymskhfjvjzqguhodc}\",\"name\":\"$name\"}" ;;
+  *dns-query*) echo "{\"Answer\":[{\"data\":\"ns1.vercel-dns.com.\"}]}" ;;
+  *)
+    [[ "$mode" == headers ]] || unknown "a page fetched without -D -: $url"
+    p=$(cat "$W/protection"); protected=0
+    case "$host" in
+      *.staging.$D|*.vercel.app) [[ $p != none ]] && protected=1 ;;
+      *) [[ $p == all ]] && protected=1 ;;
+    esac
+    [[ " ${STUB_PUBLIC_HOSTS:-} " == *" $host "* ]] && protected=0
+    if (( protected )); then code=401; elif [[ $host == no-such-association.* ]]; then code=404; else code=200; fi
+    [[ -n "${STUB_HTTP:-}" ]] && code="$STUB_HTTP"
+    printf "HTTP/2 %s\r\nserver: %s\r\n" "$code" "${STUB_SERVER:-Vercel}"
+    [[ -n "${STUB_MITIGATED:-}" ]] && printf "x-vercel-mitigated: %s\r\n" "$STUB_MITIGATED"
+    [[ -n "${STUB_LOCATION:-}" ]] && printf "location: %s\r\n" "$STUB_LOCATION"
+    [[ $host == heronreach-demo.$D && $code == 200 ]] && printf "x-robots-tag: noindex, nofollow\r\n"
+    printf "\r\n" ;;
+esac
+exit 0'
+
+cat > "$STUBS/query.js" <<'JS'
+const e = process.env, q = JSON.parse(process.argv[2]).query;
+const log = (s) => require("fs").appendFileSync(e.LOG, s + "\n");
+const out = (o) => process.stdout.write(JSON.stringify(o));
+if (/live_associations/.test(q)) {
+  log("query fixtures");
+  out([{ live_associations: +(e.STUB_LIVE || 0), real_people: +(e.STUB_PEOPLE || 0), staff_logins: +(e.STUB_FIXTURE_STAFF || 0), stored_files: 3 }]);
+} else if (/heronreach-demo/.test(q)) out([{ n: +(e.STUB_DEMO_N ?? 1) }]);
+else if (/membership_change/.test(q) && /u\.email = '[a-z0-9._%+-]+@[a-z0-9.-]+'$/.test(q)) { log("query usable staff at address"); out([{ n: +(e.STUB_MINE || 0) }]); }
+else if (/membership_change/.test(q)) { log("query usable staff"); out([{ n: +(e.STUB_STAFF_COUNT || 0) }]); }
+else { log("UNKNOWN query " + q); process.exit(64); }
+JS
+
+stub gh '
+echo "gh $*" >> "$LOG"
+case "$*" in
+  "auth status") exit 0 ;;
+  "api repos/Jcoley-Mercurius/mercurius-hoa/issues/comments/"[0-9]*) node "$STUBS/receipt.js" comment "${2##*/}" ;;
+  "api --paginate --slurp repos/Jcoley-Mercurius/mercurius-hoa/issues/75/comments") node "$STUBS/receipt.js" thread ;;
+  *) echo "UNKNOWN gh $*" >> "$LOG"; exit 64 ;;
+esac'
+
+# The founder's comment on #75, built from what the wizard recorded at stage
+# 15, then spoiled as STUB_RECEIPT says.
+cat > "$STUBS/receipt.js" <<'JS'
+const fs = require("fs"), e = process.env, mode = e.STUB_RECEIPT || "ok";
+const st = Object.fromEntries(fs.readFileSync(e.STATE_FILE, "utf8").split("\n").filter(Boolean)
+  .map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 2, -1)]; }));
+const acc = st.LAUNCH_ACCEPTED_AT, dep = st.LAUNCH_PRODUCTION_DEPLOYMENT;
+const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+const created = iso(Date.parse(acc) + (mode === "before" ? -60000 : 60000));
+const line = `LAUNCH-ACCEPT v1 project=${mode === "wrong-project" ? "prj_other" : e.PROJECT} sha=${e.SHA}` +
+  ` deployment=${mode === "wrong-deployment" ? "dpl_other" : dep}` +
+  ` aliases=app.${e.D},staff.${e.D},*.${e.D} acceptance=${acc} decision=${mode === "reject" ? "reject" : "approve"}`;
+const founder = { login: "Jcoley-Mercurius", id: 284688086 };
+const c = { id: 123, user: mode === "other-user" ? { login: "someone-else", id: 5 } : mode === "wrong-id" ? { login: "Jcoley-Mercurius", id: 999 } : founder,
+  author_association: mode === "other-user" ? "CONTRIBUTOR" : "OWNER",
+  issue_url: "https://api.github.com/repos/Jcoley-Mercurius/mercurius-hoa/issues/75",
+  created_at: created, updated_at: mode === "edited" ? iso(Date.parse(created) + 5000) : created,
+  body: "Reviewed.\r\n\r\n" + line + (mode === "extra-line" ? "\r\nLAUNCH-ACCEPT v1 decision=approve" : "") };
+if (process.argv[2] === "comment") {
+  if (process.argv[3] !== "123") process.exit(1);
+  process.stdout.write(JSON.stringify(c));
+} else {
+  const page = [{ id: 1, user: founder, created_at: "2026-01-01T00:00:00Z", body: "LAUNCH-REVOKE an older one" }, c,
+                { id: 2, user: { login: "someone-else", id: 5 }, created_at: iso(Date.parse(created) + 1000), body: "LAUNCH-REVOKE (not the founder)" }];
+  if (mode === "revoked") page.push({ id: 124, user: founder, created_at: iso(Date.parse(created) + 60000), body: "LAUNCH-REVOKE v1 deployment=" + dep });
+  process.stdout.write(JSON.stringify([page]));
+}
+JS
+
+stub npm '
+[[ "$*" == "run -s staff:add" ]] || { echo "UNKNOWN npm $*" >> "$LOG"; exit 64; }
+ref=$(printf %s "${DATABASE_URL:-}" | grep -o "postgres\.[a-z]*" || true)
+echo "npm staff:add domains=${MERCURIUS_EMAIL_DOMAINS:-unset} db=$ref email=${STAFF_EMAIL:-}" >> "$LOG"
+exit "${STUB_NPM_FAIL:-0}"'
+
+stub date '
+for a in "$@"; do [[ "$a" == "+%H%M" ]] && { echo "${STUB_HM:-0900}"; exit 0; }; done
+exec "$REAL_DATE" "$@"'
+
+for opener in wslview explorer.exe xdg-open open; do
+  stub "$opener" '
+echo "OPENED $*" >> "$LOG"
+if [[ "$1" == *deployment-protection* && -s "$W/protection-next" ]]; then
+  head -n1 "$W/protection-next" > "$W/protection"; sed -i 1d "$W/protection-next"
+fi'
+done
+
+# ── the hosted world each case starts from ────────────────────────────────
+# deployment ID TARGET BRANCH [SHA] [STATE]: a deployment of this project, built in an hour.
+deployment() {
+  local later=$(( ($("$REAL_DATE" +%s) + 3600) * 1000 ))
+  node -e 'const [id,t,b,sha,state,at]=process.argv.slice(1);
+    process.stdout.write(JSON.stringify({id, projectId: process.env.PROJECT, target: t === "preview" ? null : t,
+      readyState: state, createdAt: +at, url: "mercurius-hoa-" + id.slice(4) + ".vercel.app",
+      meta: {githubCommitSha: sha, githubCommitRef: b}}))' "$1" "$2" "$3" "${4:-$SHA}" "${5:-READY}" "$later" > "$W/dpl/$1.json"
+}
+# alias HOST DEPLOYMENT
+alias_to() { node -e 'const f=process.env.W+"/aliases.json",fs=require("fs");const o=fs.existsSync(f)?JSON.parse(fs.readFileSync(f)):{};o[process.argv[1]]=process.argv[2];fs.writeFileSync(f,JSON.stringify(o))' "$1" "$2"; }
+world() {
+  : > "$LOG"
+  echo all_except_custom_domains > "$W/protection"          # before stage 2
+  printf 'all\nall_except_custom_domains\n' > "$W/protection-next"
+  echo '{}' > "$W/bypass.json"
+  local old=$(( ($("$REAL_DATE" +%s) - 86400) * 1000 ))
+  printf '{"envs":[%s]}' \
+    "{\"id\":\"env_r\",\"key\":\"RESEND_API_KEY\",\"target\":[\"preview\"],\"gitBranch\":\"feature-x\",\"type\":\"sensitive\",\"updatedAt\":$old},{\"id\":\"env_d\",\"key\":\"DATABASE_URL\",\"target\":[\"preview\"],\"gitBranch\":\"feature-y\",\"type\":\"sensitive\",\"updatedAt\":$old},{\"id\":\"env_p\",\"key\":\"DATABASE_URL\",\"target\":[\"production\"],\"type\":\"sensitive\",\"updatedAt\":$old}" \
+    > "$W/envs.json"
+  ls "$W/repo/supabase/migrations" | cut -d_ -f1 | head -n1 > "$W/remote-$PROD"
+  cp "$W/remote-$PROD" "$W/remote-$STAGING"
+  rm -rf "$W/dpl" "$W/aliases.json"; mkdir "$W/dpl"
+  deployment dpl_stage1 preview release; deployment dpl_prod1 production main
+  for h in app staff heronreach-demo; do alias_to "$h.staging.$D" dpl_stage1; done
+  for h in app staff '*'; do alias_to "$h.$D" dpl_prod1; done
+  printf '{"domains":[%s]}' "{\"name\":\"app.staging.$D\",\"gitBranch\":\"release\"},{\"name\":\"staff.staging.$D\",\"gitBranch\":\"release\"},{\"name\":\"heronreach-demo.staging.$D\",\"gitBranch\":\"release\"},{\"name\":\"app.$D\"},{\"name\":\"staff.$D\"},{\"name\":\"*.$D\"}" > "$W/domains.json"
+}
+NB=0
+# fresh: no state, the starting world, an empty private folder for the dumps.
+fresh() { rm -f "$STATE_FILE"; world; NB=$((NB + 1)); BACKUPS="$W/backups.$NB"; mkdir -m 700 "$BACKUPS"; }
+# launched: the world and state right after the whole launch, protection back at All Deployments.
+snapshot() { rm -rf "$W/snap"; mkdir "$W/snap"; cp "$W/envs.json" "$W"/remote-* "$STATE_FILE" "$W/snap/"; }
+launched() {
+  world; cp "$W/snap/envs.json" "$W/snap"/remote-* "$W/"; cp "$W/snap/state" "$STATE_FILE"; chmod 600 "$STATE_FILE"
+  echo all > "$W/protection"; printf 'all_except_custom_domains\n' > "$W/protection-next"
+}
+
+# ── answers, stage by stage, on the path where everything is authorised ──
+PW="DBPWLEAK"
+STAGING_URL="postgresql://postgres.$STAGING:PWLEAKSTAGING@aws-0-us-east-1.pooler.supabase.com:6543/postgres"
+PROD_URL="postgresql://postgres.$PROD:PWLEAKPROD@aws-0-us-east-1.pooler.supabase.com:6543/postgres"
+COMMENT="https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/75#issuecomment-123"
+ans() {
+  case $1 in
+    1) printf '\n' ;;
+    2) printf '%s\n' "protect all deployments" "" y ;;
+    3) printf '%s\n' "$BACKUPS" "$PW" "$PW" y ;;
+    4) printf '%s\n' "configure preview" "replace preview secrets" "new staging storage key" sb_secret_LEAKSTAGING "${A_STAGING_URL:-$STAGING_URL}" "" ;;
+    5) printf '%s\n' "$PW" "migrate staging" ;;
+    6) printf '%s\n' "deploy staging" "" "Josh Founder" josh@$D "add staging staff login" STAFFPWLEAK "$STAGING_URL" y y y y y ;;
+    7) printf '%s\n' "$PW" "migrate production" ;;
+    8) printf '%s\n' "attach domains" "" ;;
+    9) printf '%s\n' "set up workspace mail" y ;;
+    10) printf '%s\n' "set up resend" y re_LEAKRESEND ;;
+    11) printf '%s\n' "set up turnstile" 0x4AAAAAAATEST TURNSTILELEAK ;;
+    12) printf '%s\n' "replace production app secrets" "new production storage key" sb_secret_LEAKPROD \
+                      "reset production database password" "$PROD_URL" ;;
+    13) printf '%s\n' "redeploy production" "" ;;
+    14) printf '%s\n' "Josh Founder" josh@$D "add production staff login" STAFFPWLEAK "$PROD_URL" y y ;;
+    15) printf 'y\n%.0s' 1 2 3 4 5 6 7 8 9 ;;
+    16) printf '%s\n' "disable staging legacy keys" y "disable production legacy keys" y ;;
+    17) printf '%s\n' "$COMMENT" y "open production" "" ;;
+  esac
+}
+answers() { local s; for (( s = 1; s <= $1; s++ )); do ans "$s"; done; }
+# redo N: answers to resume at a stage already done: preflight, "don't pass over", its answers.
+redo() { ans 1; printf 'n\n'; ans "$1"; }
+
+# run NAME INPUT_FILE ARGS…: runs the wizard; sets STATUS and OUT.
+run() {
+  local name="$1" input="$2"; shift 2
+  OUT="$W/$name.out"; STATUS=0
+  (cd "$W/repo" && HOME="$W/home" TMPDIR="$W/tmp" PATH="$STUBS:$PATH" bash scripts/launch-wizard.sh "$@" < "$input" > "$OUT" 2>&1) || STATUS=$?
+}
+input() { local f="$W/input.$RANDOM$RANDOM"; cat > "$f"; printf '%s' "$f"; }
+
+failures=0
+pass() { echo "  ok   $1"; }
+fail() { echo "  FAIL $1"; failures=$((failures + 1)); }
+status_is() { if [[ "$STATUS" == "$1" ]]; then pass "exits $1"; else fail "exits $1 (got $STATUS)"; tail -n 8 "$OUT" | sed 's/^/       | /'; fi; }
+has()    { if grep -qE -- "$2" "$3"; then pass "$1"; else fail "$1"; tail -n 4 "$3" | sed 's/^/       | /'; fi; }
+hasnt()  { if grep -qE -- "$2" "$3"; then fail "$1"; grep -E -- "$2" "$3" | head -3 | sed 's/^/       | /'; else pass "$1"; fi; }
+done_marks() { grep -c '^LAUNCH_STAGE_[0-9]*_DONE=' "$STATE_FILE" 2>/dev/null || true; }
+MUTATIONS='env add|env remove|db push|db dump|supabase link|staff:add|OPENED|protection enable'
+NEVER='UNKNOWN|EMPTY VALUE|npx|login|npm (ci|install|i )|VERCEL_API_TOKEN|bearer=FILE'
+LEAKS='TOKENLEAK|DBPWLEAK|PWLEAK|sb_secret_LEAK|re_LEAK|TURNSTILELEAK|STAFFPWLEAK'
+strict() { hasnt "uses only documented command forms, never anything forbidden" "$NEVER" "$LOG"; }
+no_leaks() {
+  hasnt "prints no secret" "$LEAKS" "$OUT"
+  hasnt "passes no secret on a command line" "$LEAKS" "$LOG"
+  if grep -rlE "$LEAKS" "$W/tmp" "$W/repo" "$W"/backups.* "$LH" >/dev/null 2>&1; then fail "writes no secret to disk"; else pass "writes no secret to disk"; fi
+}
+untouched_link() { [[ "$(cat "$W/repo/supabase/.temp/project-ref")" == sentinel ]] && pass "leaves the repository's Supabase link alone" || fail "leaves the repository's Supabase link alone"; }
+no_private_copies() { compgen -G "$LH/supabase.*" >/dev/null && fail "deletes its private Supabase copies" || pass "deletes its private Supabase copies"; }
+unchanged_protection() { [[ "$(cat "$W/protection")" == all ]] && pass "leaves every deployment protected" || fail "leaves every deployment protected (got $(cat "$W/protection"))"; }
+
+make_repo
+
+echo "preflight:"
+fresh; run preflight "$(input < /dev/null)" --preflight
+status_is 0
+has "reads the project by id, in the team, with GET" "vercel api GET /v9/projects/$PROJECT teamId=$TEAM" "$LOG"
+has "reports the protection setting" 'Vercel Authentication today: all_except_custom_domains' "$OUT"
+has "inventories each database's migrations" "behind by 2" "$OUT"
+has "classifies each database's data" "mercurius-hoa-staging: 0 live Association\(s\), 0 non-fictional login\(s\), 0 staff login\(s\), 3 stored file" "$OUT"
+has "finds a preview branch's Resend key for stage 4 (D-293)" 'RESEND_API_KEY on preview, branch feature-x: stage 4 removes it' "$OUT"
+has "finds a preview branch's own database (#204 re-review)" 'DATABASE_URL has a preview override for branch feature-y: stage 4 removes it' "$OUT"
+has "says D-296 and D-297 are approved" "D-297 approved in this commit" "$OUT"
+has "passes the Supabase token through a pipe only" "bearer=fd" "$LOG"
+hasnt "changes nothing" "$MUTATIONS" "$LOG"
+strict
+[[ -e "$LH" ]] && fail "creates no state folder" || pass "creates no state folder"
+no_leaks
+
+echo "preflight fails closed:"
+fresh; STUB_ENV_BROKEN=1 run broken "$(input < /dev/null)" --preflight
+status_is 1; has "an unreadable variable list is a failure, not an empty one" "can't read the project's variables" "$OUT"
+fresh; STUB_ENV_PAGED=1 run paged "$(input < /dev/null)" --preflight
+status_is 1; has "a paged variable list is a failure, not a short one" "can't read the project's variables" "$OUT"
+fresh; printf '{"envs":[{"id":"e1","key":"VERCEL_API_TOKEN","target":["production"],"type":"sensitive","updatedAt":1}]}' > "$W/envs.json"
+run token "$(input < /dev/null)" --preflight
+status_is 1; has "refuses a Vercel token (D-290)" 'VERCEL_API_TOKEN is set' "$OUT"
+fresh; printf '{"envs":[{"id":"e1","key":"HOA_DOMAIN","target":["production","preview"],"type":"plain","updatedAt":1}]}' > "$W/envs.json"
+run sharedenv "$(input < /dev/null)" --preflight
+status_is 0; has "warns of one entry shared by production and preview" 'HOA_DOMAIN is one entry shared by production and preview: split it' "$OUT"
+fresh; node -e 'const f=process.env.W+"/envs.json",fs=require("fs"),o=JSON.parse(fs.readFileSync(f));o.envs.push({id:"env_s",key:"MERCURIUS_STAFF_EMAIL",target:["production","preview"],type:"plain",updatedAt:1});fs.writeFileSync(f,JSON.stringify(o))'
+run sharedstage4 "$(answers 4 | input)" --approved-sha "$SHA"
+status_is 1; has "and stage 4 stops on it before changing anything" "MERCURIUS_STAFF_EMAIL is one entry shared by production and preview: split it by hand first" "$OUT"
+hasnt "nothing set or removed" "env add|env remove" "$LOG"
+fresh; printf '{"envs":[{"id":"e1","key":"HOA_FAKE_HUMAN_CHECK","target":["production"],"type":"plain","updatedAt":1}]}' > "$W/envs.json"
+run testswitch "$(input < /dev/null)" --preflight
+status_is 1; has "refuses a test switch on production" 'HOA_FAKE_HUMAN_CHECK is set on production' "$OUT"
+fresh; echo '{"abc":{"scope":"automation-bypass"}}' > "$W/bypass.json"; run bypass "$(input < /dev/null)" --preflight
+status_is 1; has "refuses a protection bypass" "protection bypass or shareable link is set" "$OUT"
+fresh; STUB_VERCEL_VERSION=69.1.0 run cli "$(input < /dev/null)" --preflight
+status_is 1; has "names the wrong Vercel CLI" "must be exactly 69.2.0" "$OUT"
+fresh; STUB_SUPABASE_VERSION=2.111.0 run cli2 "$(input < /dev/null)" --preflight
+status_is 1; has "names the wrong Supabase CLI" "pins 2.116.0" "$OUT"
+fresh; STUB_ACCOUNT=team_other run project "$(input < /dev/null)" --preflight
+status_is 1; has "refuses another team's project" "the Vercel project reads" "$OUT"
+fresh; STUB_REPO=other-repo run repo "$(input < /dev/null)" --preflight
+status_is 1; has "refuses a project deploying another repository" "other-repo" "$OUT"
+fresh; STUB_ORG=other-org run org "$(input < /dev/null)" --preflight
+status_is 1; has "refuses a Supabase project outside the HOA organisation" "isn't mercurius-hoa" "$OUT"
+hasnt "changed nothing" "$MUTATIONS" "$LOG"
+
+echo "dry run:"
+rm -rf "$LH"; fresh
+run dry "$(yes y | head -n 400 | input)" --dry-run
+status_is 0
+has "walks all seventeen stages" "Stage 17/17" "$OUT"
+has "says nothing changed" "Nothing was changed" "$OUT"
+for planned in "HOA_ALLOW_UNSENT_EMAIL → preview" "TURNSTILE_SECRET_KEY → preview \(plain\)" \
+               "SUPABASE_SERVICE_ROLE_KEY → production \(sensitive\)" "RESEND_API_KEY → production \(sensitive\)" \
+               "DATABASE_URL → preview \(sensitive\)" "HOA_DOMAIN → preview"; do
+  has "plans $planned" "would set $planned" "$OUT"
+done
+hasnt "never plans a preview Resend key" "would set RESEND_API_KEY → preview" "$OUT"
+has "plans each database command from a private copy" "against $STAGING, from a private copy" "$OUT"
+hasnt "changes nothing" "$MUTATIONS" "$LOG"
+strict
+[[ -e "$LH" ]] && fail "creates no state folder" || pass "creates no state folder"
+
+echo "refuses to start:"
+fresh; run nosha "$(answers 2 | input)"
+status_is 1; has "without the approved commit" "approved-sha" "$OUT"
+fresh; run wrongsha "$(answers 2 | input)" --approved-sha "$(printf 'a%.0s' {1..40})"
+status_is 1; has "on another commit" "not the approved" "$OUT"
+fresh; echo x >> "$W/repo/package.json"; run dirty "$(answers 2 | input)" --approved-sha "$SHA"
+status_is 1; has "on a changed checkout" "the checkout has changes" "$OUT"
+(cd "$W/repo" && git checkout -q package.json)
+fresh; (cd "$W/repo" && HOME="$W/home" PATH="$STUBS:$PATH" bash -x scripts/launch-wizard.sh --preflight < /dev/null > "$W/trace.out" 2>&1) && STATUS=0 || STATUS=$?
+OUT="$W/trace.out"; status_is 2; has "when traced" "Refusing to run with shell tracing" "$OUT"
+fresh; (cd "$W/repo" && LAUNCH_HOME="$W/repo/.launch" HOME="$W/home" PATH="$STUBS:$PATH" bash scripts/launch-wizard.sh --approved-sha "$SHA" < "$(answers 1 | input)" > "$W/inside.out" 2>&1) && STATUS=0 || STATUS=$?
+OUT="$W/inside.out"; status_is 1; has "with its state inside the repository" "LAUNCH_HOME must be outside this repository" "$OUT"
+[[ -e "$W/repo/.launch" ]] && fail "and creates nothing there" || pass "and creates nothing there"
+mkdir -p "$LH"; chmod 700 "$LH"
+fresh; ln -s "$W/elsewhere" "$STATE_FILE"; run symlink "$(answers 2 | input)" --approved-sha "$SHA"
+status_is 1; has "through a symlinked state file" "symbolic link" "$OUT"
+[[ -e "$W/elsewhere" ]] && fail "leaves the link's target untouched" || pass "leaves the link's target untouched"
+rm -f "$STATE_FILE"
+fresh; echo "x='1'" > "$STATE_FILE"; chmod 644 "$STATE_FILE"; run statemode "$(answers 2 | input)" --approved-sha "$SHA"
+status_is 1; has "with a state file others can read" "must be mode 600" "$OUT"
+rm -f "$STATE_FILE"
+fresh; chmod 755 "$LH"; run homemode "$(answers 2 | input)" --approved-sha "$SHA"
+status_is 1; has "with a state folder others can open" "mode 700" "$OUT"
+chmod 700 "$LH"
+fresh; chmod 775 "$W/home"; run parentmode "$(answers 2 | input)" --approved-sha "$SHA"
+status_is 1; has "inside a folder others can write to" "others can write to" "$OUT"
+chmod 755 "$W/home"
+fresh; mkdir "$LH/lock"; echo 4242 > "$LH/lock/pid"; run locked "$(answers 2 | input)" --approved-sha "$SHA"
+status_is 1; has "while another run holds the lock" "another run holds .* \(pid 4242\)" "$OUT"
+[[ -d "$LH/lock" ]] && pass "and leaves that run's lock alone" || fail "and leaves that run's lock alone"
+rm -rf "$LH/lock"
+hasnt "changed nothing" "$MUTATIONS" "$LOG"
+
+echo "a declined gate stops the run unfinished:"
+fresh; run decline "$( (answers 1; printf '\n') | input)" --approved-sha "$SHA"
+status_is 3
+has "says it isn't complete" "launch is not complete" "$OUT"
+hasnt "never claims success" "Launch complete" "$OUT"
+[[ "$(done_marks)" == 1 ]] && pass "records only stage 1" || fail "records only stage 1 (got $(done_marks))"
+[[ ! -e "$LH/lock" ]] && pass "releases its lock" || fail "releases its lock"
+hasnt "sets nothing" "env add" "$LOG"
+
+echo "protection is read back, never assumed:"
+fresh; printf 'all_except_custom_domains\n' > "$W/protection-next"
+run declined-protection "$(answers 2 | input)" --approved-sha "$SHA"
+status_is 1; has "names what Vercel reports" 'is "all_except_custom_domains", not "all"' "$OUT"
+grep -q LAUNCH_STAGE_2_DONE "$STATE_FILE" && fail "doesn't record stage 2" || pass "doesn't record stage 2"
+
+echo "a stage needs every earlier one:"
+fresh; run skipped "$(answers 5 | input)" --approved-sha "$SHA" --stage 5
+status_is 1; has "refuses stage 5 without stage 2" "stage 2 isn't recorded done" "$OUT"
+hasnt "migrates nothing" "db push" "$LOG"
+
+echo "data that isn't fixtures stops the backups (D-297):"
+fresh; STUB_LIVE=1 run live "$(answers 3 | input)" --approved-sha "$SHA"
+status_is 1; has "names what it found" "holds more than fixtures \(1 live Association" "$OUT"
+hasnt "and dumps nothing" "db dump" "$LOG"
+
+echo "the whole launch:"
+fresh
+run full "$(answers 17 | input)" --approved-sha "$SHA"
+status_is 0
+has "says it's complete" "Launch complete: all 17 stages" "$OUT"
+[[ "$(done_marks)" == 17 ]] && pass "records all 17 stages" || fail "records all 17 stages (got $(done_marks))"
+has "removes the branch's preview Resend key" "vercel env remove RESEND_API_KEY preview feature-x" "$LOG"
+has "removes the branch's own preview database" "vercel env remove DATABASE_URL preview feature-y" "$LOG"
+hasnt "never adds a preview Resend key" "env add RESEND_API_KEY preview" "$LOG"
+has "sets production's Resend key, sensitive" "vercel env add RESEND_API_KEY production --sensitive" "$LOG"
+has "gives previews Turnstile's test keys, readable" "vercel env add TURNSTILE_SECRET_KEY preview --no-sensitive" "$LOG"
+has "dumps roles, schema and data" "db dump --linked --role-only" "$LOG"
+has "dumps data" "db dump --linked --data-only" "$LOG"
+has "plans before migrating" "db push --linked --dry-run pw=set workdir=private" "$LOG"
+has "makes staging's staff login against staging" "staff:add domains=mercuriusmarketplace.com,mercuriuscommunities.com,mercuriushoa.com db=postgres.$STAGING" "$LOG"
+has "makes production's first staff login against production" "staff:add domains=mercuriusmarketplace.com,mercuriuscommunities.com,mercuriushoa.com db=postgres.$PROD" "$LOG"
+has "counts usable staff with the runtime's own test" "query usable staff" "$LOG"
+has "resolves the wildcard address to its deployment" "vercel api GET /v4/aliases/%2A.$D" "$LOG"
+has "reads the serving deployment" "vercel api GET /v13/deployments/dpl_prod1" "$LOG"
+has "reads the founder's receipt" "gh api repos/Jcoley-Mercurius/mercurius-hoa/issues/comments/123" "$LOG"
+has "and every later comment on #75" "gh api --paginate --slurp repos/Jcoley-Mercurius/mercurius-hoa/issues/75/comments" "$LOG"
+has "gives the exact receipt line" "LAUNCH-ACCEPT v1 project=$PROJECT sha=$SHA deployment=dpl_prod1 aliases=app.$D,staff.$D,\*.$D acceptance=20" "$OUT"
+has "opens with Standard Protection, read back" "open: production domains public, previews and generated addresses still protected" "$OUT"
+[[ "$(cat "$W/protection")" == all_except_custom_domains ]] && pass "leaves Standard Protection on" || fail "leaves Standard Protection on"
+hasnt "never rolls back a good opening" "protection enable" "$LOG"
+strict
+no_leaks
+untouched_link
+no_private_copies
+[[ "$(stat -c %a "$STATE_FILE")" == 600 && "$(stat -c %a "$LH")" == 700 ]] && pass "keeps state at 600 in a 700 folder" || fail "keeps state at 600 in a 700 folder"
+[[ ! -e "$LH/lock" ]] && pass "releases its lock" || fail "releases its lock"
+(cd "$BACKUPS" && [[ "$(wc -l < SHA256SUMS)" == 6 ]] && sha256sum -c --quiet SHA256SUMS) && pass "writes six dumps with full checksums" || fail "writes six dumps with full checksums"
+[[ -z "$(cd "$W/repo" && git status --porcelain)" ]] && pass "writes nothing into the checkout" || fail "writes nothing into the checkout"
+snapshot
+
+echo "interrupted, then resumed:"
+fresh
+run interrupted "$(answers 4 | input)" --approved-sha "$SHA"
+status_is 1; has "stops where the answers ran out" "Stopped in stage 5" "$OUT"
+has "says how to resume" "--stage 5" "$OUT"
+: > "$LOG"
+run resumed "$( (ans 1; ans 5; ans 6; ans 7) | input)" --approved-sha "$SHA" --stage 5
+status_is 3
+has "passes over stages 2 to 4" "Done before for this commit: passed over" "$OUT"
+has "rechecks protection from Vercel at each stage" "Vercel Authentication covers All Deployments" "$OUT"
+hasnt "redoes none of their work" "env add HOA_ALLOW_UNSENT_EMAIL" "$LOG"
+has "migrates both databases" "db push --linked pw=set" "$LOG"
+[[ "$(done_marks)" == 7 ]] && pass "records stages 1 to 7" || fail "records stages 1 to 7 (got $(done_marks))"
+echo all_except_custom_domains > "$W/protection"; : > "$LOG"
+run unprotected "$( (ans 1; ans 8) | input)" --approved-sha "$SHA" --stage 8
+status_is 1; has "won't resume once protection was loosened" 'is "all_except_custom_domains", not "all"' "$OUT"
+hasnt "and changes nothing" "$MUTATIONS" "$LOG"
+
+echo "redoing a stage clears what rests on it:"
+launched
+run redo "$( (ans 1; printf 'n\n\n') | input)" --approved-sha "$SHA" --stage 4
+status_is 3
+[[ "$(done_marks)" == 3 ]] && pass "redoing stage 4 clears stages 4 to 17" || fail "redoing stage 4 clears stages 4 to 17 (got $(done_marks))"
+for key in LAUNCH_STAGING_DEPLOYMENT LAUNCH_STAGING_CONFIG LAUNCH_PRODUCTION_DEPLOYMENT LAUNCH_PRODUCTION_CONFIG LAUNCH_ACCEPTED_AT; do
+  grep -q "^$key=" "$STATE_FILE" && fail "and $key" || pass "and $key"
+done
+grep -q '^LAUNCH_BACKUP_DIR=' "$STATE_FILE" && pass "but keeps stage 3's backups" || fail "but keeps stage 3's backups"
+launched; sed -i "s/|$SHA|/|$(printf 'b%.0s' {1..40})|/" "$STATE_FILE"
+run stale "$(answers 3 | input)" --approved-sha "$SHA" --stage 3
+status_is 1
+has "clears another commit's evidence" "Clearing evidence recorded for another commit" "$OUT"
+has "and won't trust it" "stage 2 isn't recorded done for this commit" "$OUT"
+
+echo "failures stop the stage:"
+fresh; STUB_ENV_ADD_FAIL=HOA_ALLOW_UNSENT_EMAIL run envfail "$(answers 4 | input)" --approved-sha "$SHA"
+status_is 1; has "a refused variable stops" "refused to set HOA_ALLOW_UNSENT_EMAIL" "$OUT"
+grep -q LAUNCH_STAGE_4_DONE "$STATE_FILE" && fail "and stage 4 isn't recorded" || pass "and stage 4 isn't recorded"
+fresh; STUB_ENV_ADD_NOOP=HOA_DOMAIN run envnoop "$(answers 4 | input)" --approved-sha "$SHA"
+status_is 1; has "a variable Vercel didn't keep is caught on read-back" "lists 0 preview-wide entries for it, not one" "$OUT"
+fresh; STUB_ENV_RM_FAIL=1 run rmfail "$(answers 4 | input)" --approved-sha "$SHA"
+status_is 1; has "a refused removal stops" "refused to remove RESEND_API_KEY" "$OUT"
+fresh; A_STAGING_URL="postgresql://postgres.$STAGING:PWLEAKX@aws-0-us-east-1.pooler.supabase.com.evil.example:6543/postgres"
+run badurl "$(answers 4 | input)" --approved-sha "$SHA"
+status_is 1; has "a look-alike database address is refused" "that DATABASE_URL isn't staging's" "$OUT"
+hasnt "without repeating it" "evil.example|PWLEAK" "$OUT"
+fresh; A_STAGING_URL="postgresql://postgres.$PROD:PWLEAKX@aws-0-us-east-1.pooler.supabase.com:6543/postgres"
+run produrl "$(answers 4 | input)" --approved-sha "$SHA"; A_STAGING_URL=""
+status_is 1; has "production's database is refused for previews" "that DATABASE_URL isn't staging's" "$OUT"
+fresh; STUB_PUSH_FAIL=$STAGING run push "$(answers 7 | input)" --approved-sha "$SHA"
+status_is 1; has "a failed staging migration stops" "supabase db push failed against $STAGING" "$OUT"
+hasnt "and production is never migrated" "migrate production" "$OUT"
+untouched_link; no_private_copies
+fresh; STUB_PUSH_PARTIAL=$STAGING run partial "$(answers 7 | input)" --approved-sha "$SHA"
+status_is 1; has "a partial migration stops" "is still missing: 20270103000000" "$OUT"
+fresh; STUB_LINK_REF=$PROD run wronglink "$(answers 5 | input)" --approved-sha "$SHA"
+status_is 1; has "a link to the wrong project stops" "isn't linked to $STAGING" "$OUT"
+hasnt "before any dump" "db dump" "$LOG"
+launched; STUB_HM=1356 run cron "$(redo 7 | input)" --approved-sha "$SHA" --stage 7
+status_is 1; has "production isn't migrated while the 13:00 UTC digest may run" "the 13:00 UTC reminder digest may be running" "$OUT"
+hasnt "and isn't touched" "db push" "$LOG"
+launched; dump=$(ls "$(grep '^LAUNCH_BACKUP_DIR=' "$STATE_FILE" | cut -d"'" -f2)"/production-*-data.sql)
+cp "$dump" "$W/dump.keep"; echo tampered >> "$dump"
+run tampered "$(redo 7 | input)" --approved-sha "$SHA" --stage 7
+status_is 1; has "a changed dump stops production's migration" "missing or changed since stage 3" "$OUT"
+cp "$W/dump.keep" "$dump"
+
+echo "probes accept only Vercel's own sign-in:"
+probe_case() { local name="$1" want="$2" msg="$3"; shift 3
+  launched
+  ( for kv in "$@"; do export "${kv?}"; done; run "$name" "$(redo 8 | input)" --approved-sha "$SHA" --stage 8; echo "$STATUS" > "$W/st" )
+  STATUS=$(cat "$W/st"); OUT="$W/$name.out"; status_is "$want"; has "$msg" "$msg" "$OUT"; }
+probe_case p403 1 "answered 403 to an unauthenticated request" STUB_HTTP=403
+probe_case pserver 1 "answered 401, but not from Vercel" STUB_SERVER=nginx
+probe_case pfirewall 1 "answered with Vercel's firewall" STUB_MITIGATED=challenge
+probe_case predirect 1 "redirects to https://example.com/, not to Vercel's sign-in" STUB_HTTP=307 STUB_LOCATION=https://example.com/
+probe_case psso 3 "→ Vercel's sign-in" STUB_HTTP=307 "STUB_LOCATION=https://vercel.com/sso-api?url=x"
+
+echo "staff logins:"
+launched; STUB_NPM_FAIL=1 run staff "$(redo 14 | input)" --approved-sha "$SHA" --stage 14
+status_is 1; has "a failed staff bootstrap stops" "staff:add refused or failed" "$OUT"
+launched; run shared "$( (ans 1; printf 'n\n%s\n%s\n' 'Team' "referrals@$D") | input)" --approved-sha "$SHA" --stage 14
+status_is 1; has "a shared mailbox is never a login (D-292)" "shared mailbox, never a login" "$OUT"
+hasnt "and staff:add never runs" "staff:add" "$LOG"
+launched; run gmail "$( (ans 1; printf 'n\n%s\n%s\n' 'Team' 'someone@gmail.com') | input)" --approved-sha "$SHA" --stage 14
+status_is 1; has "an outside address is refused" "isn't at a Mercurius domain" "$OUT"
+launched; STUB_STAFF_COUNT=1 run second "$(redo 14 | input)" --approved-sha "$SHA" --stage 14
+status_is 1; has "a second staff login is refused" "already has 1 usable staff login" "$OUT"
+launched; STUB_STAFF_COUNT=1 STUB_MINE=1 run resume14 "$( (ans 1; printf 'n\n%s\n%s\ny\ny\n' 'Josh Founder' "josh@$D") | input)" --approved-sha "$SHA" --stage 14
+status_is 3; has "resumes after its own login was made" "made by this launch: carrying on" "$OUT"
+hasnt "without making another" "staff:add" "$LOG"
+grep -q LAUNCH_STAGE_14_DONE "$STATE_FILE" && pass "and records stage 14" || fail "and records stage 14"
+launched; sed -i '/^LAUNCH_FIRST_STAFF=/d' "$STATE_FILE"
+STUB_STAFF_COUNT=1 STUB_MINE=1 run notmine "$(redo 14 | input)" --approved-sha "$SHA" --stage 14
+status_is 1; has "but not someone else's" "already has 1 usable staff login" "$OUT"
+
+echo "the serving deployment is resolved from each address, every time:"
+launched; deployment dpl_stage2 preview release; alias_to "heronreach-demo.staging.$D" dpl_stage2
+run split7 "$(redo 7 | input)" --approved-sha "$SHA" --stage 7
+status_is 1; has "staging addresses split across deployments stop stage 7" "heronreach-demo.staging.$D serves dpl_stage2, while the others serve dpl_stage1" "$OUT"
+hasnt "before production is migrated" "db push" "$LOG"
+launched; deployment dpl_prod2 production main; alias_to "staff.$D" dpl_prod2
+run split15 "$(redo 15 | input)" --approved-sha "$SHA" --stage 15
+status_is 1; has "production addresses split across deployments stop acceptance" "staff.$D serves dpl_prod2, while the others serve dpl_prod1" "$OUT"
+launched; deployment dpl_prod2 production main; for h in app staff '*'; do alias_to "$h.$D" dpl_prod2; done
+run moved16 "$(redo 16 | input)" --approved-sha "$SHA" --stage 16
+status_is 1; has "a redeployed production stops key retirement" "not the accepted dpl_prod1" "$OUT"
+hasnt "before any key is touched" "disable .* legacy keys" "$OUT"
+launched; deployment dpl_prod1 production main "$(printf 'c%.0s' {1..40})"
+run othersha "$(redo 15 | input)" --approved-sha "$SHA" --stage 15
+status_is 1; has "a deployment of another commit is refused" "is commit c+, not the approved" "$OUT"
+launched; deployment dpl_prod1 production main "$SHA" BUILDING
+run building "$(redo 15 | input)" --approved-sha "$SHA" --stage 15
+status_is 1; has "a deployment still building is refused" "dpl_prod1 is BUILDING, not READY" "$OUT"
+launched; node -e 'const f=process.env.W+"/envs.json",fs=require("fs"),o=JSON.parse(fs.readFileSync(f));const e=o.envs.find(e=>e.key==="CRON_SECRET");e.updatedAt=Date.now()+7200000;fs.writeFileSync(f,JSON.stringify(o))'
+run later "$(redo 16 | input)" --approved-sha "$SHA" --stage 16
+status_is 1; has "a variable changed after the build stops" "built before the last change to production's variables" "$OUT"
+launched; node -e 'const f=process.env.W+"/envs.json",fs=require("fs"),o=JSON.parse(fs.readFileSync(f));o.envs.find(e=>e.key==="CRON_SECRET").id="env_swapped";fs.writeFileSync(f,JSON.stringify(o))'
+run swapped "$(redo 16 | input)" --approved-sha "$SHA" --stage 16
+status_is 1; has "a variable replaced out of band stops" "production's variables changed after dpl_prod1 was accepted" "$OUT"
+
+echo "opening needs the founder's structured receipt:"
+open17() { redo 17 | input; }
+receipt_case() { local mode="$1" msg="$2"
+  launched; STUB_RECEIPT="$mode" run "r-$mode" "$(open17)" --approved-sha "$SHA" --stage 17
+  status_is 1; has "$mode: $msg" "$msg" "$OUT"
+  hasnt "$mode: never asks to open" 'Type "open production"' "$OUT"
+  unchanged_protection; }
+receipt_case reject "doesn't carry exactly the receipt line"
+receipt_case wrong-project "doesn't carry exactly the receipt line"
+receipt_case wrong-deployment "doesn't carry exactly the receipt line"
+receipt_case extra-line "doesn't carry exactly the receipt line"
+receipt_case other-user "isn't the founder's"
+receipt_case wrong-id "isn't the founder's"
+receipt_case edited "edited after it was posted"
+receipt_case before "older than the acceptance"
+receipt_case revoked "withdrawn or replaced on #75"
+launched; sed -i "s/^LAUNCH_ACCEPTED_EPOCH=.*/LAUNCH_ACCEPTED_EPOCH='$(( $("$REAL_DATE" +%s) - 73 * 3600 ))'/" "$STATE_FILE"
+run oldaccept "$(open17)" --approved-sha "$SHA" --stage 17
+status_is 1; has "a stale acceptance is refused" "older than 72 hours" "$OUT"; unchanged_protection
+launched; echo '{"abc":{"scope":"automation-bypass"}}' > "$W/bypass.json"
+run bypass17 "$(open17)" --approved-sha "$SHA" --stage 17
+status_is 1; has "a protection bypass blocks opening" "protection bypass or shareable link is set" "$OUT"; unchanged_protection
+launched; echo all_except_custom_domains > "$W/protection"
+run notall "$(open17)" --approved-sha "$SHA" --stage 17
+status_is 1; has "opening starts only from All Deployments" 'is "all_except_custom_domains", not "all"' "$OUT"
+
+echo "a failed check after opening closes it again:"
+rollback_case() { local name="$1" msg="$2"; shift 2
+  launched; "$@"
+  run "$name" "$(open17)" --approved-sha "$SHA" --stage 17
+  status_is 1; has "$name: $msg" "$msg" "$OUT"
+  has "$name: switches back to All Deployments" "vercel project protection enable all" "$LOG"
+  has "$name: says nothing is public" "rolled back to All Deployments: nothing is public" "$OUT"
+  unchanged_protection
+  grep -q LAUNCH_STAGE_17_DONE "$STATE_FILE" && fail "$name: doesn't record stage 17" || pass "$name: doesn't record stage 17"; }
+rollback_case off 'is "none", not Standard Protection' eval 'printf "none\n" > "$W/protection-next"'
+rollback_case legacy 'is "prod_deployment_urls_and_all_previews", not Standard Protection' eval 'printf "prod_deployment_urls_and_all_previews\n" > "$W/protection-next"'
+rollback_case apex "$D is attached: it is reserved" eval 'node -e "const f=process.env.W+\"/domains.json\",fs=require(\"fs\"),o=JSON.parse(fs.readFileSync(f));o.domains.push({name:process.env.D});fs.writeFileSync(f,JSON.stringify(o))"'
+launched; STUB_PUBLIC_HOSTS="app.staging.$D" run stagingopen "$(open17)" --approved-sha "$SHA" --stage 17
+status_is 1; has "staging answering signed-out rolls back" "app.staging.$D/ answered 200 to an unauthenticated request" "$OUT"
+has "back to All Deployments" "vercel project protection enable all" "$LOG"; unchanged_protection
+launched; STUB_PUBLIC_HOSTS="mercurius-hoa-prod1.vercel.app" run generatedopen "$(open17)" --approved-sha "$SHA" --stage 17
+status_is 1; has "production's generated address answering signed-out rolls back" "mercurius-hoa-prod1.vercel.app/ answered 200" "$OUT"; unchanged_protection
+launched; printf 'none\nall\n' > "$W/protection-next"
+STUB_PROTECT_FAIL=1 run dashboard "$( (redo 17; printf '\n') | input)" --approved-sha "$SHA" --stage 17
+status_is 1; has "when the CLI can't, the operator is sent to the dashboard" "couldn't restore it: do it by hand" "$OUT"
+has "and it's read back" "All Deployments restored and read back" "$OUT"; unchanged_protection
+
+echo "decisions must be approved in the commit (D-296, D-297):"
+make_repo D-297; fresh
+run d297 "$(answers 3 | input)" --approved-sha "$SHA"
+status_is 1; has "backups need D-297 approved" "D-297 isn't approved" "$OUT"
+hasnt "and dump nothing" "db dump" "$LOG"
+make_repo D-296; fresh
+run d296pre "$(input < /dev/null)" --preflight
+has "preflight says so" "D-296 isn't approved in this commit" "$OUT"
+fresh; run d296 "$(answers 4 | input)" --approved-sha "$SHA"
+status_is 1; has "preview settings need D-296 approved" "D-296 isn't approved" "$OUT"
+hasnt "and set nothing" "env add" "$LOG"
+
+echo
+if (( failures )); then echo "$failures failed"; exit 1; fi
+echo "all passed"
