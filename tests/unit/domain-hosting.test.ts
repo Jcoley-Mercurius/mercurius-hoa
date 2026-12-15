@@ -1,6 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fakeApex, otherFormOf, vercelHosting } from "@/server/domains/hosting";
+import {
+  defaultDomainHosting,
+  type DomainHosting,
+  FakeDomainHosting,
+  fakeApex,
+  HostingFailed,
+  HostingUnavailable,
+  otherFormOf,
+  UnavailableDomainHosting,
+  vercelHosting,
+} from "@/server/domains/hosting";
 
 /**
  * Ticket 113: an own domain's other form, and how the Vercel adapter adds it as
@@ -117,5 +127,36 @@ describe("the Vercel adapter", () => {
     await expect(hosting.connect("www.heronreach.org", { redirectTo: "heronreach.org" })).rejects.toThrow(
       "Vercel couldn't add www.heronreach.org (409: Another project holds it).",
     );
+  });
+});
+
+describe("choosing hosting (D-290)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  function deployment(env: Record<string, string>) {
+    for (const name of ["VERCEL_API_TOKEN", "VERCEL_PROJECT_ID", "HOA_FAKE_DOMAIN_HOSTING"]) vi.stubEnv(name, "");
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    return defaultDomainHosting();
+  }
+
+  it("starts in production without a Vercel token, with own domains unavailable", () => {
+    expect(deployment({ NODE_ENV: "production", VERCEL_PROJECT_ID: "p" })).toBeInstanceOf(UnavailableDomainHosting);
+  });
+
+  it("uses the fake outside production and on the end-to-end server", () => {
+    expect(deployment({ NODE_ENV: "development" })).toBeInstanceOf(FakeDomainHosting);
+    expect(deployment({ NODE_ENV: "production", HOA_FAKE_DOMAIN_HOSTING: "1" })).toBeInstanceOf(FakeDomainHosting);
+  });
+
+  it("refuses every own-domain call, as a hosting failure that trying again won't fix", async () => {
+    const hosting: DomainHosting = new UnavailableDomainHosting();
+    for (const call of [hosting.connect("heronreach.org"), hosting.check("heronreach.org"), hosting.release("heronreach.org")]) {
+      const error = await call.catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(HostingUnavailable);
+      expect(error).toBeInstanceOf(HostingFailed);
+      expect((error as Error).message).toBe(
+        "Connecting an Association's own domain isn't available yet. Its Mercurius subdomain keeps working.",
+      );
+    }
   });
 });
