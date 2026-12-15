@@ -7,7 +7,7 @@ import { CommandRefused, defineCommand, type CommandContext } from "@/server/com
 import type { Database, Tx } from "@/server/db/database";
 import { siteOrigin } from "@/server/env";
 import type { AcceptanceServices } from "@/server/people/accept";
-import { isMercuriusAddress, normaliseEmail } from "@/server/people/addresses";
+import { isMercuriusAddress, isSharedMailbox, normaliseEmail, SHARED_MAILBOX_REFUSAL } from "@/server/people/addresses";
 import { formatExpiry, loginForEmail, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/server/people/invitations";
 import type { Refusal, Request, SignedInPerson } from "@/server/people/sign-in";
 import { describeWait } from "@/server/people/throttle";
@@ -71,6 +71,7 @@ async function newEmailProblem(tx: Tx, personId: string, email: string): Promise
   const login = await loginForEmail(tx, email);
   if (login?.id === personId) return `${email} is already your login e-mail.`;
   if (login) return `${email} already belongs to another login. Each person has their own (D-059).`;
+  if (isSharedMailbox(email)) return SHARED_MAILBOX_REFUSAL;
   // A Mercurius address may be a Manager only of a demo (ADR-0001); the login may be one.
   if (isMercuriusAddress(email)) {
     const { rows } = await sql<{ demo: boolean }>`select demo from public.managed_associations(${personId}::uuid)`.execute(tx);

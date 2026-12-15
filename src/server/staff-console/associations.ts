@@ -10,7 +10,7 @@ import type { SiteStatus } from "@/server/associations/site-status";
 import { ARCHIVED_DEMO, CommandRefused, READ_ONLY } from "@/server/commands/command";
 import type { Tx } from "@/server/db/database";
 import { deliverRecorded, keptCopy, withheldAsDemonstration, type PendingEmail } from "@/server/mail/outbox";
-import { isMercuriusAddress, normaliseEmail } from "@/server/people/addresses";
+import { isMercuriusAddress, isSharedMailbox, normaliseEmail, SHARED_MAILBOX_REFUSAL } from "@/server/people/addresses";
 import {
   invitationExpiry,
   managerInvitationStatus,
@@ -376,6 +376,7 @@ export function checkNewAssociation(input: NewAssociation): NewAssociationProble
 
   const email = normaliseEmail(input.managerEmail);
   if (!email) problems.managerEmail = "Enter the first Manager's e-mail address.";
+  else if (isSharedMailbox(email)) problems.managerEmail = SHARED_MAILBOX_REFUSAL;
   // A new Association is never a demo, and a Mercurius address can manage only a demo (D-150, ADR-0001).
   else if (isMercuriusAddress(email)) {
     problems.managerEmail = "A Mercurius e-mail address can be a Manager only of a demo Association (ADR-0001).";

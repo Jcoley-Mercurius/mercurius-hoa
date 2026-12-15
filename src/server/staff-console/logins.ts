@@ -7,7 +7,7 @@ import pg from "pg";
 import type { Database } from "@/server/db/database";
 import { databaseUrl } from "@/server/env";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
-import { isFictionalAddress, isMercuriusAddress, normaliseEmail } from "@/server/people/addresses";
+import { isFictionalAddress, isMercuriusAddress, isSharedMailbox, normaliseEmail, SHARED_MAILBOX_REFUSAL } from "@/server/people/addresses";
 
 /**
  * Making staff logins. The operator's script makes the first one, connected as
@@ -30,6 +30,7 @@ export function staffLoginProblem(login: NewStaffLogin): string | null {
   const email = normaliseEmail(login.email);
   if (!email) return `"${login.email.trim()}" is not an e-mail address.`;
   if (!isMercuriusAddress(email)) return "A staff login needs a Mercurius e-mail address (D-126).";
+  if (isSharedMailbox(email)) return SHARED_MAILBOX_REFUSAL;
   if (login.password.length < MIN_PASSWORD_LENGTH) return `Choose a password of at least ${MIN_PASSWORD_LENGTH} characters.`;
   if (login.password.length > MAX_PASSWORD_LENGTH) return `Choose a password of at most ${MAX_PASSWORD_LENGTH} characters.`;
   return null;

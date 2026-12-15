@@ -2,7 +2,7 @@ import type { Clock } from "@/server/clock/clock";
 import { databaseUrl, staffAuthSecret, staffOrigin } from "@/server/env";
 import { createLoginAuth, type LoginAuth } from "@/server/logins/login-auth";
 import type { MailTransport } from "@/server/mail/transport";
-import { isMercuriusAddress } from "@/server/people/addresses";
+import { mayBeStaffLogin } from "@/server/people/addresses";
 import type { StaffConsoleDatabase } from "./database";
 import { staffPasswordResetSender } from "./password-reset";
 
@@ -12,7 +12,7 @@ import { staffPasswordResetSender } from "./password-reset";
  * it signs with its own secret. A staff login is not a People login, so it never
  * signs in to the Workspace or an Owner Area, and can never hold a Manager role.
  *
- * Only a Mercurius e-mail address may hold a session. A forgotten password is
+ * Only a Mercurius e-mail address that isn't a shared mailbox (D-292) may hold a session. A forgotten password is
  * reset by a one-time link e-mailed to that address, opening on the Staff
  * Console's own address (D-246); its reset tokens are in the staff schema, so a
  * People link opens nothing here. A lost second factor is reset by another staff
@@ -39,6 +39,6 @@ export function createStaffAuth({
     issuer: "Mercurius HOA Staff",
     connectionString,
     sendResetPassword: staffPasswordResetSender({ database, clock, mailer }),
-    mayHoldSession: ({ email }) => isMercuriusAddress(email),
+    mayHoldSession: ({ email }) => mayBeStaffLogin(email),
   });
 }
