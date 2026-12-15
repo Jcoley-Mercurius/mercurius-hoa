@@ -4,7 +4,7 @@ import type { Clock } from "@/server/clock/clock";
 import { staffOrigin } from "@/server/env";
 import { keptCopy } from "@/server/mail/outbox";
 import type { MailTransport } from "@/server/mail/transport";
-import { isMercuriusAddress } from "@/server/people/addresses";
+import { mayBeStaffLogin } from "@/server/people/addresses";
 import { deliverFromConsole } from "./associations";
 import type { StaffConsoleDatabase } from "./database";
 
@@ -28,7 +28,7 @@ export function staffPasswordResetSender({
 }) {
   return async ({ user, token }: { user: { email: string; signInDisabled?: boolean }; token: string }) => {
     // A fictional staff actor, or an address outside the Mercurius domains, is sent nothing.
-    if (user.signInDisabled || !isMercuriusAddress(user.email)) return;
+    if (user.signInDisabled || !mayBeStaffLogin(user.email)) return;
     const link = `${staffOrigin()}/reset-password/${token}`;
     const email = {
       to: user.email,

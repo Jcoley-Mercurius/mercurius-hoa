@@ -2,7 +2,7 @@ import type { Clock } from "@/server/clock/clock";
 import { defaultDomainHosting, type DomainHosting } from "@/server/domains/hosting";
 import { createFileStore, type FileStore } from "@/server/files/file-store";
 import type { MailTransport } from "@/server/mail/transport";
-import { isMercuriusAddress } from "@/server/people/addresses";
+import { mayBeStaffLogin } from "@/server/people/addresses";
 import {
   requestPasswordResetLink,
   signedInPerson,
@@ -75,7 +75,7 @@ export function signInStaff(
   request: Request,
   input: { email: string; password: string },
 ): Promise<SignInResult> {
-  return signInWithPassword(services, request, input, async (email) => !isMercuriusAddress(email));
+  return signInWithPassword(services, request, input, async (email) => !mayBeStaffLogin(email));
 }
 
 /**
@@ -89,12 +89,12 @@ export function requestStaffPasswordReset(
   request: Request,
   input: { email: string },
 ): Promise<ResetRequestResult> {
-  return requestPasswordResetLink(services, request, input, async (email) => !isMercuriusAddress(email));
+  return requestPasswordResetLink(services, request, input, async (email) => !mayBeStaffLogin(email));
 }
 
 /** The staff member signed in on this request, if any. */
 export async function signedInStaff(services: StaffServices, headers: Headers): Promise<SignedInStaff | null> {
   const staff = await signedInPerson(services, headers);
-  if (!staff || !isMercuriusAddress(staff.email)) return null;
+  if (!staff || !mayBeStaffLogin(staff.email)) return null;
   return staff;
 }

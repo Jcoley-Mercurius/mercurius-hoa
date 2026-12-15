@@ -18,18 +18,35 @@ export interface ObjectStorage {
 
 export type Bucket = "quarantine" | "records";
 
+/**
+ * The headers that carry Storage's service key (#202). A secret key
+ * (`sb_secret_…`) goes on `apikey` only, never as a Bearer token: the gateway
+ * swaps it for a short-lived service JWT. A legacy service-role JWT goes on both.
+ * A publishable key is refused: it can't reach the private buckets.
+ */
+export function storageHeaders(serviceKey: string): Record<string, string> {
+  if (serviceKey.startsWith("sb_publishable_")) {
+    throw new Error("SUPABASE_SERVICE_ROLE_KEY holds a publishable key; Storage needs a secret key.");
+  }
+  if (serviceKey.startsWith("sb_")) return { apikey: serviceKey };
+  return { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey };
+}
+
 /** Supabase Storage, called with the service key from server code only. */
 export function supabaseObjectStorage({
   url = supabaseUrl(),
   serviceKey = supabaseServiceRoleKey(),
 }: { url?: string; serviceKey?: string } = {}): ObjectStorage {
   const api = `${url}/storage/v1`;
-  const headers = { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey };
+  const headers = storageHeaders(serviceKey);
   const path = (bucket: Bucket, key: string) => `${bucket}/${key.split("/").map(encodeURIComponent).join("/")}`;
 
+  function refused(status: number, body: string, doing: string): never {
+    throw new Error(`Storage refused to ${doing} (${status}): ${body.slice(0, 200)}`);
+  }
+
   async function failed(response: Response, doing: string): Promise<never> {
-    const body = await response.text().catch(() => "");
-    throw new Error(`Storage refused to ${doing} (${response.status}): ${body.slice(0, 200)}`);
+    refused(response.status, await response.text().catch(() => ""), doing);
   }
 
   return {
@@ -42,8 +59,14 @@ export function supabaseObjectStorage({
 
     async read(bucket, key) {
       const response = await fetch(`${api}/object/${path(bucket, key)}`, { headers, cache: "no-store" });
-      // Storage answers a missing object with 400 or 404.
-      if (response.status === 404 || response.status === 400) return null;
+      // Storage answers a missing object with 400 or 404 and "not_found". It
+      // answers a key it doesn't accept the same way but with "Bucket not
+      // found", since the key sees no buckets: that is a failure, never "missing".
+      if (response.status === 404 || response.status === 400) {
+        const body = await response.text().catch(() => "");
+        if (objectNotFound(body)) return null;
+        refused(response.status, body, "read an object");
+      }
       if (!response.ok) await failed(response, "read an object");
       return new Uint8Array(await response.arrayBuffer());
     },
@@ -71,4 +94,14 @@ export function supabaseObjectStorage({
       if (!response.ok) await failed(response, "write an object");
     },
   };
+}
+
+/** Whether Storage's error body says the object, rather than its bucket, isn't there. */
+function objectNotFound(body: string): boolean {
+  try {
+    const error = JSON.parse(body) as { error?: string; code?: string };
+    return error.error === "not_found" || error.code === "NoSuchKey";
+  } catch {
+    return false;
+  }
 }
