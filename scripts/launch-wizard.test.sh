@@ -308,7 +308,8 @@ if (process.argv[2] === "comment") {
 JS
 
 # git: real, except a push (only the approved commit to release, never forced)
-# and the origin's address.
+# and origin's push addresses (STUB_PUSH_URLS, space-separated; by default the
+# fetch address, STUB_ORIGIN).
 stub git '
 case "$1" in
   push)
@@ -318,8 +319,11 @@ case "$1" in
     [[ -n "${STUB_GIT_PUSH_NOOP:-}" ]] && exit 0
     echo "${3%%:*}" > "$W/release-ref" ;;
   remote)
-    [[ "$*" == "remote get-url origin" ]] || exec "$REAL_GIT" "$@"
-    echo "${STUB_ORIGIN:-https://github.com/Jcoley-Mercurius/mercurius-hoa.git}" ;;
+    [[ "$2" == get-url ]] || exec "$REAL_GIT" "$@"
+    [[ "$*" == "remote get-url --push --all origin" ]] || { echo "UNKNOWN git $*" >> "$LOG"; exit 64; }
+    echo "git remote get-url --push --all origin" >> "$LOG"
+    fetch="${STUB_ORIGIN:-https://github.com/Jcoley-Mercurius/mercurius-hoa.git}"
+    for url in ${STUB_PUSH_URLS:-$fetch}; do echo "$url"; done ;;
   *) exec "$REAL_GIT" "$@" ;;
 esac'
 
@@ -670,8 +674,18 @@ hasnt "before any address is attached" "OPENED .*/settings/domains" "$LOG"
 after5; STUB_GIT_PUSH_NOOP=1 run pushnoop "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
 status_is 1; has "a push GitHub doesn't show stops" "release reads missing on GitHub, not the approved" "$OUT"
 after5; STUB_ORIGIN=https://github.com/someone-else/mercurius-hoa.git run fork "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
-status_is 1; has "never pushes to another repository" "origin isn't Jcoley-Mercurius/mercurius-hoa on GitHub" "$OUT"
-hasnt "and pushes nothing" "git push" "$LOG"
+status_is 1; has "never pushes to another repository" "origin pushes somewhere other than Jcoley-Mercurius/mercurius-hoa on GitHub" "$OUT"
+hasnt "and pushes nothing" "git push origin" "$LOG"
+after5; STUB_PUSH_URLS=https://github.com/someone-else/mercurius-hoa.git run pushurl "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "reads where git push goes, not where fetch comes from" "git remote get-url --push --all origin" "$LOG"
+has "a right fetch address with a push address elsewhere stops" "origin pushes somewhere other than Jcoley-Mercurius/mercurius-hoa on GitHub" "$OUT"
+hasnt "and pushes nothing" "git push origin" "$LOG"
+[[ -e "$W/release-ref" ]] && fail "and release isn't created" || pass "and release isn't created"
+hasnt "without printing the push address" "someone-else" "$OUT"
+after5; STUB_PUSH_URLS="https://github.com/Jcoley-Mercurius/mercurius-hoa.git https://github.com/someone-else/mercurius-hoa.git" \
+  run twopush "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "a second push address stops, even beside the right one" "origin pushes to 2 addresses, not exactly one" "$OUT"
+hasnt "and pushes nothing" "git push origin" "$LOG"
 after5; STUB_GH_BROKEN=1 run ghbroken "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
 status_is 1; has "an unreadable branch list is a failure, not \"no branch\"" "can't read the release branch from GitHub" "$OUT"
 hasnt "and nothing is pushed" "git push" "$LOG"

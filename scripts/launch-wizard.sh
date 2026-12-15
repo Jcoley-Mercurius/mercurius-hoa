@@ -668,10 +668,19 @@ release_sha() {
   REF="refs/heads/$STAGING_BRANCH" json '(() => { if (!Array.isArray(o)) throw new Error("not a list");
     return ((o.find(r => r.ref === process.env.REF) || {}).object || {}).sha || "" })()' <<< "$refs"
 }
-# origin_is_github: the checkout's origin is this repository on GitHub.
-origin_is_github() {
-  local url; url=$(git remote get-url origin 2>/dev/null) || return 1
-  [[ "$url" =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)${GITHUB_ORG}/${GITHUB_REPO}(\.git)?$ ]]
+# require_push_destination: git push origin would push to exactly one address,
+# and it is this repository on GitHub. Read as git push resolves it: the push
+# URLs (pushurl, else url), with insteadOf and pushInsteadOf applied, so a
+# fetch URL that looks right can't hide a push elsewhere. An address is never
+# printed: it may carry a credential.
+require_push_destination() {
+  local urls n
+  urls=$(git remote get-url --push --all origin 2>/dev/null) || die "this checkout has no origin to push to"
+  n=$(grep -c . <<< "$urls" || true)
+  [[ "$n" == 1 ]] || die "origin pushes to $n addresses, not exactly one: git push would go to each"
+  [[ "$urls" =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)${GITHUB_ORG}/${GITHUB_REPO}(\.git)?$ ]] \
+    || die "origin pushes somewhere other than $REPO on GitHub"
+  ok "origin pushes to one address: $REPO on GitHub"
 }
 # release_deployment: the newest READY Preview deployment of the approved commit
 # from release, or nothing. Listed with Vercel's own filters, then each read.
@@ -1163,7 +1172,7 @@ if begin "Staging: the approved commit on $STAGING_BRANCH, its addresses, accept
   else
     if real; then
       if [[ -z "$at" ]]; then note "$STAGING_BRANCH doesn't exist on GitHub yet"; else note "$STAGING_BRANCH is at $at"; fi
-      origin_is_github || die "this checkout's origin isn't $REPO on GitHub"
+      require_push_destination
     fi
     say "Vercel builds a Preview of whatever $STAGING_BRANCH holds, behind Vercel Authentication."
     authorise "push release" "GitHub's $STAGING_BRANCH branch, set to the approved commit (never forced), and its Preview build"
