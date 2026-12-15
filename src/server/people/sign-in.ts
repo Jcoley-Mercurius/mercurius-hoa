@@ -3,7 +3,7 @@ import { sql } from "kysely";
 import QRCode from "qrcode";
 
 import type { Database } from "@/server/db/database";
-import { normaliseEmail } from "./addresses";
+import { isSharedMailbox, normaliseEmail } from "./addresses";
 import type { LoginAuth } from "@/server/logins/login-auth";
 import { MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
 import { describeWait, type Throttle, type ThrottledAction } from "./throttle";
@@ -90,7 +90,7 @@ export async function signIn(
   request: Request,
   input: { email: string; password: string },
 ): Promise<SignInResult> {
-  return signInWithPassword(services, request, input, (email) => signInDisabled(services.database, email));
+  return signInWithPassword(services, request, input, (email) => mayNotSignIn(services.database, email));
 }
 
 /**
@@ -125,6 +125,14 @@ export async function signInWithPassword(
       throw error;
     }
   });
+}
+
+/**
+ * A disabled login, or one at a shared Mercurius mailbox (D-292), which several
+ * people read: a login made at one before that rule never signs in (#203).
+ */
+async function mayNotSignIn(database: Database, email: string): Promise<boolean> {
+  return isSharedMailbox(email) || (await signInDisabled(database, email));
 }
 
 async function signInDisabled(database: Database, email: string): Promise<boolean> {
@@ -293,7 +301,7 @@ export async function signedInPerson(services: Pick<LoginServices, "auth">, head
   const session = await services.auth.api.getSession({ headers });
   if (!session) return null;
   const user = session.user as typeof session.user & { twoFactorEnabled?: boolean | null; signInDisabled?: boolean };
-  if (user.signInDisabled) return null;
+  if (user.signInDisabled || isSharedMailbox(user.email)) return null;
   return { id: user.id, name: user.name, email: user.email, twoFactorEnabled: user.twoFactorEnabled === true };
 }
 
@@ -314,7 +322,7 @@ export async function requestPasswordReset(
   request: Request,
   input: { email: string },
 ): Promise<ResetRequestResult> {
-  return requestPasswordResetLink(services, request, input, (email) => signInDisabled(services.database, email));
+  return requestPasswordResetLink(services, request, input, (email) => mayNotSignIn(services.database, email));
 }
 
 /**
