@@ -15,7 +15,8 @@
 # Every stage runs only when every earlier stage is recorded done for the same
 # approved commit, and every stage after the exposure gate first reads back from
 # Vercel that every deployment is still protected. Every change to a hosted
-# service asks for its own typed phrase and is read back afterwards.
+# service asks for its own typed phrase and is read back afterwards. A Preview
+# secret this launch set is kept on a resumed stage 4, not rotated again.
 #
 # Secrets are read hidden and handed to the tool that needs them on standard
 # input or in its environment: this script never prints one, puts one on a
@@ -32,6 +33,7 @@ set -euo pipefail
 HOA_DOMAIN_VALUE="mercuriuscommunities.com"
 STAGING_DOMAIN="staging.$HOA_DOMAIN_VALUE"                # D-296
 STAGING_BRANCH="release"
+STAGING_STORAGE_KEY="hoa_storage_staging"                 # its named Supabase secret key
 PRODUCTION_BRANCH="main"
 TEAM_ID="team_zluDhTEetiYkyTDXePcbq3Tj"                   # Mercurius' projects
 TEAM_SLUG="mercurius-projects"
@@ -256,8 +258,10 @@ state_set() { state_rewrite "$1" "$1" "$2"; }
 # Stage evidence: LAUNCH_STAGE_N_DONE='<UTC time>|<approved commit>|<deployment or ->'.
 done_key() { printf 'LAUNCH_STAGE_%s_DONE' "$1"; }
 # What each stage records besides its mark; redoing it clears these too.
-# (The staff logins made in stages 6 and 14 are facts about a database, not
-# evidence, so they are kept.)
+# Facts about hosted services are not evidence, and are kept through a redo and
+# a new approved commit, as they stay true: the staff logins made in stages 6
+# and 14, the Preview secrets this launch set (LAUNCH_PREVIEW_<NAME>), and when
+# this launch first backed up (LAUNCH_FIRST_BACKUP_AT).
 evidence_of() {
   case "$1" in
     3) printf 'LAUNCH_BACKUP_DIR' ;;
@@ -325,10 +329,10 @@ vercel_get() {
   for q in "$@"; do query+=(-q "$q"); done
   vercel_cli api "$path" -X GET "${query[@]}" --raw 2>/dev/null
 }
-# json 'expression over o': reads JSON on standard input; fails on anything else.
+# json 'expression over o': reads JSON on standard input; fails on anything else, or when the expression throws.
 json() {
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let o;try{o=JSON.parse(s)}catch{process.exit(3)}
-    const v=(new Function("o","return ("+process.argv[1]+")"))(o);
+    let v;try{v=(new Function("o","return ("+process.argv[1]+")"))(o)}catch{process.exit(4)}
     process.stdout.write(v==null?"":typeof v==="object"?JSON.stringify(v):String(v))})' "$1"
 }
 supabase_cli() { "$SUPABASE_BIN" "$@"; }
@@ -363,7 +367,7 @@ check_tools() {
   for tool in vercel node npm curl git gh openssl; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool isn't installed. Install it yourself; this script installs nothing"
   done
-  vercel --version 2>&1 | grep -Eq "(^| )${VERCEL_VERSION//./\\.}\$" \
+  grep -Eq "(^| )${VERCEL_VERSION//./\\.}\$" <<< "$(vercel --version 2>&1)" \
     || die "Vercel CLI must be exactly $VERCEL_VERSION (npm i -g vercel@$VERCEL_VERSION); found: $(vercel --version 2>&1 | tail -n1)"
   ok "Vercel CLI $VERCEL_VERSION"
   [[ -x "$SUPABASE_BIN" ]] || die "no $SUPABASE_BIN: run npm ci in this checkout first"
@@ -399,7 +403,7 @@ check_checkout() {
 # decision_approved D-NNN: the decision is in the Approved section of this
 # commit's decision log, with a date: proposals don't count.
 decision_approved() {
-  awk '/^## Proposed \/ Open/ { exit } { print }' docs/product/decisions.md | grep -Eq "^\| $1 \| [0-9]{4}-[0-9]{2}-[0-9]{2} \|"
+  grep -Eq "^\| $1 \| [0-9]{4}-[0-9]{2}-[0-9]{2} \|" < <(awk '/^## Proposed \/ Open/ { exit } { print }' docs/product/decisions.md)
 }
 require_decision() {
   dry && { note "(dry run) would require $1 approved in docs/product/decisions.md"; return 0; }
@@ -544,6 +548,62 @@ vercel_env_remove() {
   ok "removed $name from $target${branch:+ (branch $branch)}, read back"
 }
 
+# ── Preview's secrets: set once per launch ────────────────────────────────
+# When this launch sets a Preview secret, it records Vercel's entry for it as
+# LAUNCH_PREVIEW_<NAME>='<entry id>|<updatedAt>'. While Vercel still holds that
+# exact entry, a repeated or resumed stage 4 keeps it, under this commit or a
+# later one: no second rotation, and no second Supabase key.
+# preview_entry NAME: "id|updatedAt|type|targets" of the one Preview-wide entry,
+# nothing when there is none, "many" when there are several.
+preview_entry() {
+  local out; out=$(env_json) || return 1
+  NAME="$1" json '(() => { const m = o.envs.filter(e => e.key === process.env.NAME && e.target.includes("preview") && !e.gitBranch);
+    return m.length > 1 ? "many" : m.length ? [m[0].id, m[0].updatedAt, m[0].type, m[0].target.slice().sort().join(",")].join("|") : "" })()' <<< "$out"
+}
+# remember_preview NAME: records the entry this launch has just set and read back.
+remember_preview() {
+  local entry id updated
+  dry && return 0
+  entry=$(preview_entry "$1") || die "can't read $1 back from Vercel"
+  IFS='|' read -r id updated _ <<< "$entry"
+  [[ "$id" =~ ^[A-Za-z0-9_]+$ && "$updated" =~ ^[0-9]+$ ]] || die "Vercel's entry for $1 (Preview) has no id or change time"
+  state_set "LAUNCH_PREVIEW_$1" "$id|$updated"
+}
+# first_backup_ms: when this launch first recorded its backups, in ms; 0 if never.
+first_backup_ms() {
+  local at; at=$(state_get LAUNCH_FIRST_BACKUP_AT)
+  [[ -n "$at" ]] || { printf 0; return 0; }
+  printf '"%s"' "$at" | json 'Date.parse(o) || 0'
+}
+# kept_preview NAME: succeeds when Preview's NAME is a secret this launch set and
+# no one has changed since, so it needn't be set again. A run from before these
+# records were kept (stage 4 of 2026-12-15) left none: an entry set after this
+# launch's first backups is offered to the operator to keep, once.
+kept_preview() {
+  local name="$1" entry id updated type targets record since
+  dry && return 1
+  entry=$(preview_entry "$name") || die "can't read $name (Preview) from Vercel"
+  [[ "$entry" != many ]] || die "Vercel lists more than one Preview-wide $name"
+  [[ -n "$entry" ]] || return 1
+  IFS='|' read -r id updated type targets <<< "$entry"
+  [[ "$type" == sensitive && "$targets" == preview && "$updated" =~ ^[0-9]+$ ]] || return 1
+  record=$(state_get "LAUNCH_PREVIEW_$name")
+  if [[ -n "$record" ]]; then
+    if [[ "$record" == "$id|$updated" ]]; then
+      ok "$name (Preview): kept, as this launch set it and nothing has changed it since"
+      return 0
+    fi
+    warn "$name (Preview) changed after this launch set it, so it is set again"
+    return 1
+  fi
+  since=$(first_backup_ms) || since=0
+  (( since > 0 && updated > since )) || return 1
+  note "$name (Preview) was set at $(printf '%s' "$updated" | json 'new Date(o).toISOString()'), after this launch's first backups, by a run that kept no record of it."
+  yes_no "Did this launch's stage 4 set it, and should it be kept" || return 1
+  state_set "LAUNCH_PREVIEW_$name" "$id|$updated"
+  ok "$name (Preview): kept"
+}
+
 # ── which deployment serves an address ────────────────────────────────────
 # alias_target HOST: the deployment this project's alias HOST serves now.
 alias_target() {
@@ -595,6 +655,65 @@ require_still_serving() {
   [[ "${served%% *}" == "$id" ]] || die "$1 now serves ${served%% *}, not the accepted $id"
   [[ "${served##* }" == "$config" ]] || die "$target's variables changed after $id was accepted: redeploy and accept again"
   ok "still the accepted $id, with the accepted variables"
+}
+
+# ── staging: the release branch, its build, its addresses ──────────────────
+# Vercel attaches a branch's domain only once the branch exists in Git
+# (git_branch_not_found, 2026-12-15), so the branch comes first, then its
+# READY Preview build, then the addresses.
+# release_sha: the commit GitHub's release branch points at; nothing if it doesn't exist.
+release_sha() {
+  local refs
+  refs=$(gh api "repos/$REPO/git/matching-refs/heads/$STAGING_BRANCH") || return 1
+  REF="refs/heads/$STAGING_BRANCH" json '(() => { if (!Array.isArray(o)) throw new Error("not a list");
+    return ((o.find(r => r.ref === process.env.REF) || {}).object || {}).sha || "" })()' <<< "$refs"
+}
+# origin_is_github: the checkout's origin is this repository on GitHub.
+origin_is_github() {
+  local url; url=$(git remote get-url origin 2>/dev/null) || return 1
+  [[ "$url" =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)${GITHUB_ORG}/${GITHUB_REPO}(\.git)?$ ]]
+}
+# release_deployment: the newest READY Preview deployment of the approved commit
+# from release, or nothing. Listed with Vercel's own filters, then each read.
+release_deployment() {
+  local out ids id facts f_id f_project f_target f_state f_sha f_branch
+  out=$(vercel_get /v7/deployments "projectId=$PROJECT_ID" "branch=$STAGING_BRANCH" "sha=$APPROVED_SHA") || return 1
+  ids=$(json '(() => { if (!Array.isArray(o.deployments)) throw new Error("not a list");
+    return o.deployments.filter(d => d.target == null).sort((a, b) => (b.created || 0) - (a.created || 0)).map(d => d.uid).join(" ") })()' <<< "$out") || return 1
+  for id in $ids; do
+    facts=$(deployment_facts "$id") || return 1
+    read -r f_id f_project f_target f_state f_sha f_branch _ <<< "$facts"
+    if [[ "$f_id" == "$id" && "$f_project" == "$PROJECT_ID" && "$f_target" == preview && "$f_state" == READY \
+          && "$f_sha" == "$APPROVED_SHA" && "$f_branch" == "$STAGING_BRANCH" ]]; then
+      printf '%s' "$id"; return 0
+    fi
+  done
+  return 0
+}
+# staging_domains: "attached" when all three staging addresses are on Preview for
+# release only, "missing" while any isn't attached. Dies on one attached any
+# other way: with no branch it would serve production.
+staging_domains() {
+  local domains host branch missing=0
+  domains=$(vercel_get "/v9/projects/$PROJECT_ID/domains" | json 'o.domains.map(d => d.name + " " + (d.gitBranch || "-")).join("\n")') \
+    || die "can't read the project's domains"
+  for host in "${STAGING_HOSTS[@]}"; do
+    branch=$(awk -v h="$host" '$1 == h { print $2; exit }' <<< "$domains")
+    if [[ -z "$branch" ]]; then missing=1
+    elif [[ "$branch" != "$STAGING_BRANCH" ]]; then
+      die "$host is attached for ${branch/#-/production}, not Preview's $STAGING_BRANCH: remove it in the dashboard, then resume"
+    fi
+  done
+  if (( missing )); then printf missing; else printf attached; fi
+}
+# staging_assigned: every staging address resolves to one and the same deployment.
+staging_assigned() {
+  local host one id=""
+  for host in "${STAGING_HOSTS[@]}"; do
+    one=$(alias_target "$host") || return 1
+    [[ -z "$id" || "$one" == "$id" ]] || return 1
+    id="$one"
+  done
 }
 
 # ── what an unauthenticated visitor gets ──────────────────────────────────
@@ -877,6 +996,13 @@ if [[ "$MODE" == preflight ]]; then
 fi
 if real; then
   (( FAILED_CHECKS == 0 )) || die "$FAILED_CHECKS preflight check(s) failed"
+  # When this launch first backed up is a fact about the launch, not evidence for
+  # a commit: carried over before another commit's evidence is cleared, so a
+  # Preview secret set since then can still be recognised (kept_preview).
+  if [[ -z "$(state_get LAUNCH_FIRST_BACKUP_AT)" ]]; then
+    first=$(state_get LAUNCH_STAGE_3_DONE); first="${first%%|*}"
+    [[ -n "$first" ]] && state_set LAUNCH_FIRST_BACKUP_AT "$first"
+  fi
   # Evidence from another commit proves nothing about this one.
   stale=$(grep -E '^LAUNCH_STAGE_[0-9]+_DONE=' "$STATE" 2>/dev/null | grep -v "|$APPROVED_SHA|" | cut -d= -f1 | paste -sd'|' - || true)
   if [[ -n "$stale" ]]; then warn "Clearing evidence recorded for another commit: ${stale//|/, }"; state_rewrite "$stale"; fi
@@ -933,22 +1059,25 @@ if begin "Backups: both databases, before any migration"; then
     done
     state_set LAUNCH_BACKUP_DIR "$BACKUP_DIR"
     verify_backups
+    [[ -n "$(state_get LAUNCH_FIRST_BACKUP_AT)" ]] || state_set LAUNCH_FIRST_BACKUP_AT "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   fi
   check_off "The folder is copied off this machine, encrypted, and the copy passes: shasum -a 256 -c SHA256SUMS"
   mark_done
 fi
 
-# ── 4 · Preview and staging settings (D-293, D-296) ────────────────────────
-if begin "Preview: staging addresses, staging database, no real e-mail"; then
-  say "Previews serve the staging database at app.$STAGING_DOMAIN and friends, only on the"
-  say "$STAGING_BRANCH branch, behind Vercel Authentication. They never send e-mail (D-293)."
+# ── 4 · Preview's settings (D-293, D-296) ──────────────────────────────────
+# Variables only. The staging addresses are attached in stage 6, once release
+# exists and has a READY build: Vercel refuses a branch's domain before that.
+if begin "Preview: staging database, staging secrets, no real e-mail"; then
+  say "Previews will serve the staging database, behind Vercel Authentication, and never send"
+  say "e-mail (D-293). Their addresses come in stage 6, after the $STAGING_BRANCH branch exists."
   require_decision D-296 "protected staging addresses"
   if real; then
     lines=$(env_lines) || die "can't read the project's variables"
     shared=$(config_problems "$lines" | grep 'shared by production and preview' || true)
     [[ -z "$shared" ]] || die "$shared: split it by hand first, as this stage would change production's value too"
   fi
-  authorise "configure preview" "Preview variables (removing every preview Resend key and branch override of a guarded variable) and Preview domains of $PROJECT_NAME"
+  authorise "configure preview" "Preview variables of $PROJECT_NAME, removing every preview Resend key and branch override of a guarded variable"
   if real; then
     while IFS=$'\t' read -r key targets branch _; do
       [[ -n "$key" && "$targets" == *preview* ]] || continue
@@ -968,38 +1097,40 @@ if begin "Preview: staging addresses, staging database, no real e-mail"; then
   # Turnstile's test keys always pass, on any hostname: previews are behind Vercel Authentication.
   vercel_env TURNSTILE_SITE_KEY preview "$TURNSTILE_TEST_SITE_KEY" plain
   vercel_env TURNSTILE_SECRET_KEY preview "$TURNSTILE_TEST_SECRET" plain
-  authorise "replace preview secrets" "PEOPLE_AUTH_SECRET and STAFF_AUTH_SECRET for Preview"
-  vercel_env PEOPLE_AUTH_SECRET preview "$(dry || openssl rand -base64 32)" sensitive
-  vercel_env STAFF_AUTH_SECRET preview "$(dry || openssl rand -base64 32)" sensitive
-  authorise "new staging storage key" "a new named Supabase secret key for staging, as Preview's SUPABASE_SERVICE_ROLE_KEY"
-  open_page "https://supabase.com/dashboard/project/$STAGING_REF/settings/api-keys"
-  step "Secret keys → New secret key → name hoa_storage_staging → copy it."
-  ask_secret NEW_KEY "Paste it (hidden):"
-  if real; then [[ "$NEW_KEY" == sb_secret_* ]] || die "that isn't a secret key (sb_secret_…)"; fi
-  vercel_env SUPABASE_SERVICE_ROLE_KEY preview "$NEW_KEY" sensitive; unset NEW_KEY
   vercel_env SUPABASE_URL preview "https://$STAGING_REF.supabase.co" plain
-  open_page "https://supabase.com/dashboard/project/$STAGING_REF?showConnect=true"
-  step "Connect → Transaction pooler → copy the URI with staging's current password."
-  ask_secret STAGING_URL "Staging DATABASE_URL (hidden):"
-  if real; then url_for "$STAGING_REF" "$STAGING_URL" || die "that DATABASE_URL isn't staging's ($STAGING_REF)"; fi
-  vercel_env DATABASE_URL preview "$STAGING_URL" sensitive; unset STAGING_URL
+  # The secrets are set once per launch: what this launch already set is kept.
+  rotate=""
+  for name in PEOPLE_AUTH_SECRET STAFF_AUTH_SECRET; do kept_preview "$name" || rotate+="${rotate:+ }$name"; done
+  if [[ -n "$rotate" ]]; then
+    authorise "replace preview secrets" "${rotate// / and } for Preview"
+    for name in $rotate; do
+      vercel_env "$name" preview "$(dry || openssl rand -base64 32)" sensitive
+      remember_preview "$name"
+    done
+  fi
+  if ! kept_preview SUPABASE_SERVICE_ROLE_KEY; then
+    authorise "new staging storage key" "a new named Supabase secret key for staging, as Preview's SUPABASE_SERVICE_ROLE_KEY"
+    open_page "https://supabase.com/dashboard/project/$STAGING_REF/settings/api-keys"
+    check_off "Staging's Secret keys list no $STAGING_STORAGE_KEY (if an earlier attempt left one, delete it first: it is being replaced)"
+    step "Secret keys → New secret key → name $STAGING_STORAGE_KEY → copy it."
+    ask_secret NEW_KEY "Paste it (hidden):"
+    if real; then [[ "$NEW_KEY" == sb_secret_* ]] || die "that isn't a secret key (sb_secret_…)"; fi
+    vercel_env SUPABASE_SERVICE_ROLE_KEY preview "$NEW_KEY" sensitive; unset NEW_KEY
+    remember_preview SUPABASE_SERVICE_ROLE_KEY
+  fi
+  if ! kept_preview DATABASE_URL; then
+    open_page "https://supabase.com/dashboard/project/$STAGING_REF?showConnect=true"
+    step "Connect → Transaction pooler → copy the URI with staging's current password."
+    ask_secret STAGING_URL "Staging DATABASE_URL (hidden):"
+    if real; then url_for "$STAGING_REF" "$STAGING_URL" || die "that DATABASE_URL isn't staging's ($STAGING_REF)"; fi
+    vercel_env DATABASE_URL preview "$STAGING_URL" sensitive; unset STAGING_URL
+    remember_preview DATABASE_URL
+  fi
   if real; then
     lines=$(env_lines) || die "can't read the project's variables"
     problems=$(config_problems "$lines")
     [[ -z "$problems" ]] || die "previews still aren't safe: $(printf '%s' "$problems" | paste -sd';' -)"
     ok "previews: one preview-wide entry per guarded variable, no Resend key, no branch override"
-  fi
-  open_page "https://vercel.com/$TEAM_SLUG/$PROJECT_NAME/settings/domains"
-  for host in "${STAGING_HOSTS[@]}"; do
-    step "Add Domain → $host → Preview → Git branch $STAGING_BRANCH. Save."
-  done
-  pause "All three show Valid Configuration? Press Enter and they're read back from Vercel."
-  if real; then
-    domains=$(vercel_get "/v9/projects/$PROJECT_ID/domains" | json 'o.domains.map(d => d.name + " " + (d.gitBranch||"-")).join("\n")') || die "can't read the domains"
-    for host in "${STAGING_HOSTS[@]}"; do
-      grep -qxF "$host $STAGING_BRANCH" <<< "$domains" || die "$host isn't on branch $STAGING_BRANCH"
-    done
-    ok "staging addresses serve only branch $STAGING_BRANCH"
   fi
   require_all_deployments
   mark_done
@@ -1019,15 +1150,75 @@ if begin "Migrate staging to this commit's schema"; then
   mark_done
 fi
 
-# ── 6 · staging acceptance on this commit (D-296) ──────────────────────────
-if begin "Staging acceptance: this commit, staging database, protected"; then
+# ── 6 · staging: release, its build, its addresses, acceptance (D-296) ──────
+if begin "Staging: the approved commit on $STAGING_BRANCH, its addresses, acceptance"; then
   require_decision D-296 "protected staging addresses"
-  say "Deploy exactly the approved commit to the $STAGING_BRANCH branch:"
-  step "git push origin $APPROVED_SHA:refs/heads/$STAGING_BRANCH"
-  authorise "deploy staging" "the $STAGING_BRANCH branch and its Preview deployment"
-  pause "Its Preview deployment is Ready? Press Enter and it's read back from Vercel."
+  # Stage 5's result still holds: staging has exactly this commit's schema.
+  if real; then migration_inventory "$STAGING_REF" exact; fi
+  # 1. The branch, at exactly the approved commit, under its own phrase.
+  at=""
+  if real; then at=$(release_sha) || die "can't read the $STAGING_BRANCH branch from GitHub"; fi
+  if [[ -n "$at" && "$at" == "$APPROVED_SHA" ]]; then
+    ok "$STAGING_BRANCH is already at the approved commit"
+  else
+    if real; then
+      if [[ -z "$at" ]]; then note "$STAGING_BRANCH doesn't exist on GitHub yet"; else note "$STAGING_BRANCH is at $at"; fi
+      origin_is_github || die "this checkout's origin isn't $REPO on GitHub"
+    fi
+    say "Vercel builds a Preview of whatever $STAGING_BRANCH holds, behind Vercel Authentication."
+    authorise "push release" "GitHub's $STAGING_BRANCH branch, set to the approved commit (never forced), and its Preview build"
+    if dry; then note "(dry run) would run: git push origin $APPROVED_SHA:refs/heads/$STAGING_BRANCH"
+    else
+      git push origin "$APPROVED_SHA:refs/heads/$STAGING_BRANCH" \
+        || die "git refused to move $STAGING_BRANCH to the approved commit (it is never forced): ask before changing $STAGING_BRANCH by hand"
+      at=$(release_sha) || die "can't read the $STAGING_BRANCH branch back from GitHub"
+      [[ "$at" == "$APPROVED_SHA" ]] || die "$STAGING_BRANCH reads ${at:-missing} on GitHub, not the approved $APPROVED_SHA"
+      ok "$STAGING_BRANCH is at the approved commit, read back from GitHub"
+    fi
+  fi
+  # 2. Its Preview build, READY, before any address points at it.
+  open_page "https://vercel.com/$TEAM_SLUG/$PROJECT_NAME/deployments"
+  built=""
+  for (( i = 1; i <= 10; i++ )); do
+    pause "Its Preview deployment of ${APPROVED_SHA:0:12} from $STAGING_BRANCH is Ready? Press Enter and it's read back."
+    dry && break
+    built=$(release_deployment) || die "can't list $PROJECT_NAME's deployments"
+    [[ -n "$built" ]] && break
+    note "no READY Preview deployment of the approved commit from $STAGING_BRANCH yet"
+  done
+  if real; then
+    [[ -n "$built" ]] || die "no READY Preview deployment of the approved commit from $STAGING_BRANCH: look at its build log in Vercel, then resume"
+    ok "$built: a READY Preview deployment of the approved commit from $STAGING_BRANCH"
+  fi
+  # 3. The three addresses, on Preview for release only.
+  attached=missing
+  if real; then attached=$(staging_domains) || die "a staging address is attached the wrong way"; fi
+  if [[ "$attached" == attached ]]; then
+    ok "the three staging addresses are already on Preview for $STAGING_BRANCH only"
+  else
+    authorise "attach staging domains" "three domains on $PROJECT_NAME: ${STAGING_HOSTS[*]}, on Preview for $STAGING_BRANCH only"
+    open_page "https://vercel.com/$TEAM_SLUG/$PROJECT_NAME/settings/domains"
+    for host in "${STAGING_HOSTS[@]}"; do
+      step "Add Domain → $host → Preview → Git branch $STAGING_BRANCH. Save."
+    done
+    pause "All three show Valid Configuration? Press Enter and they're read back from Vercel."
+    if real; then
+      attached=$(staging_domains) || die "a staging address is attached the wrong way"
+      [[ "$attached" == attached ]] || die "not all three staging addresses are attached on Preview for $STAGING_BRANCH"
+      ok "the three staging addresses are on Preview for $STAGING_BRANCH only, read back"
+    fi
+  fi
+  # 4. One deployment behind all three, the approved one, refusing signed-out visitors.
   deployment="-"; config="-"; url="-"
   if real; then
+    for (( i = 1; ; i++ )); do
+      staging_assigned && break
+      (( i <= 10 )) || die "the staging addresses still don't all serve one deployment"
+      note "Vercel hasn't pointed every staging address at one deployment yet."
+      open_page "https://vercel.com/$TEAM_SLUG/$PROJECT_NAME/${built#dpl_}"
+      step "On $built: ⋯ → Redeploy (build cache unticked). Wait for Ready."
+      pause "Ready? Press Enter and the addresses are read back."
+    done
     served=$(require_serving preview "$STAGING_BRANCH" "${STAGING_HOSTS[@]}") || die "staging doesn't serve the approved commit"
     read -r deployment url config <<< "$served"
     require_protected "${STAGING_HOSTS[@]}" "https://$url/"
@@ -1035,6 +1226,7 @@ if begin "Staging acceptance: this commit, staging database, protected"; then
       || die "can't read staging's Associations"
     [[ "$demo" == 1 ]] || die "Heron Reach isn't in staging as a demo: see runbook § Demo"
   fi
+  # 5. Acceptance, signed in.
   say "Staging needs its own people: a staff login made by the script, then a demo Manager it invites."
   bootstrap_staff "$STAGING_REF" staging LAUNCH_STAGING_STAFF
   open_page "https://staff.$STAGING_DOMAIN/"
@@ -1090,7 +1282,7 @@ if begin "Domains: app., staff. and every Association subdomain"; then
       grep -qxF "$host -" <<< "$domains" || die "$host isn't a production domain of $PROJECT_NAME"
     done
     for host in "${RESERVED_HOSTS[@]}"; do
-      cut -d' ' -f1 <<< "$domains" | grep -qxF "$host" && die "$host is attached: it is reserved (D-291)"
+      grep -qxF "$host" < <(cut -d' ' -f1 <<< "$domains") && die "$host is attached: it is reserved (D-291)"
     done
     ok "app., staff. and *. attached; the apex, www and mercuriushoa.com aren't"
   fi
