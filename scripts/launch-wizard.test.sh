@@ -631,7 +631,7 @@ cp "$W/dump.keep" "$dump"
 echo "probes accept only Vercel's own sign-in:"
 probe_case() { local name="$1" want="$2" msg="$3"; shift 3
   launched
-  ( export "$@"; run "$name" "$(redo 8 | input)" --approved-sha "$SHA" --stage 8; echo "$STATUS" > "$W/st" )
+  ( for kv in "$@"; do export "${kv?}"; done; run "$name" "$(redo 8 | input)" --approved-sha "$SHA" --stage 8; echo "$STATUS" > "$W/st" )
   STATUS=$(cat "$W/st"); OUT="$W/$name.out"; status_is "$want"; has "$msg" "$msg" "$OUT"; }
 probe_case p403 1 "answered 403 to an unauthenticated request" STUB_HTTP=403
 probe_case pserver 1 "answered 401, but not from Vercel" STUB_SERVER=nginx

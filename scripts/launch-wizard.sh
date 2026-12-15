@@ -651,6 +651,7 @@ url_for() {
     process.exit(ok ? 0 : 1)' "$1"
 }
 # A database password is asked once per run, and kept in memory only.
+# shellcheck disable=SC2034 # read through ${!var} in with_database
 DB_PASSWORD_STAGING=""; DB_PASSWORD_PRODUCTION=""
 password_var() { if [[ "$1" == "$PRODUCTION_REF" ]]; then printf DB_PASSWORD_PRODUCTION; else printf DB_PASSWORD_STAGING; fi; }
 # with_database REF COMMAND…: links a private copy of this commit's supabase
@@ -1174,6 +1175,7 @@ if begin "Production credentials: replace every setup value"; then
   ask_secret PRODUCTION_URL "Production DATABASE_URL (hidden):"
   if real; then url_for "$PRODUCTION_REF" "$PRODUCTION_URL" || die "that DATABASE_URL isn't production's ($PRODUCTION_REF)"; fi
   vercel_env DATABASE_URL production "$PRODUCTION_URL" sensitive; unset PRODUCTION_URL
+  # shellcheck disable=SC2034 # read through ${!var} in with_database
   DB_PASSWORD_PRODUCTION=""
   mark_done
 fi
@@ -1269,8 +1271,8 @@ if begin "Open production to the public"; then
     age=$(( $(date -u +%s) - $(state_get LAUNCH_ACCEPTED_EPOCH) ))
     (( age < ACCEPTANCE_MAX_HOURS * 3600 )) || die "the security acceptance is older than $ACCEPTANCE_MAX_HOURS hours: redo stage 15"
     require_still_serving production "$PRODUCTION_BRANCH" "$deployment" "$config" "${PRODUCTION_ALIASES[@]}"
-    staging_url=$(deployment_facts "$(state_get LAUNCH_STAGING_DEPLOYMENT)" | awk '{ print $8 }') || die "can't read the staging deployment"
-    production_url=$(deployment_facts "$deployment" | awk '{ print $8 }') || die "can't read the production deployment"
+    staging_generated=$(deployment_facts "$(state_get LAUNCH_STAGING_DEPLOYMENT)" | awk '{ print $8 }') || die "can't read the staging deployment"
+    production_generated=$(deployment_facts "$deployment" | awk '{ print $8 }') || die "can't read the production deployment"
     bypass=$(bypass_problems)
     [[ -z "$bypass" ]] || die "$bypass"
   fi
@@ -1283,7 +1285,7 @@ if begin "Open production to the public"; then
   step "Vercel Authentication → Standard Protection → Save. Not off, not the legacy Standard: previews stay protected."
   pause "Saved? Press Enter and everything is read back."
   if real; then
-    if ! ( post_open_checks "$deployment" "$config" "$staging_url" "$production_url" ); then
+    if ! ( post_open_checks "$deployment" "$config" "$staging_generated" "$production_generated" ); then
       restore_all_deployments
       die "opening failed a check and was rolled back to All Deployments: nothing is public"
     fi
