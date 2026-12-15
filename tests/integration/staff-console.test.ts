@@ -169,8 +169,10 @@ describe("staff logins (D-126)", () => {
     }
   });
 
-  it("make the operator's script wait for a bootstrap in progress, then count its login", async () => {
-    // A first bootstrap holds the lock and has written its login, not yet committed.
+  it("make the operator's script wait for a bootstrap in progress before it counts", async () => {
+    // Another transaction holds the lock a bootstrap takes. The script must queue
+    // behind it, not count while that transaction may still add a login. (This
+    // database already has usable logins, so once it may count, it refuses.)
     const first = new pg.Client({ connectionString: databaseUrl() });
     await first.connect();
     const email = staffEmail();
