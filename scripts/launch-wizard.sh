@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Mercurius HOA launch on mercuriuscommunities.com (#75; D-290 to D-296).
+# Mercurius HOA launch on mercuriuscommunities.com (#75; D-290 to D-297).
 # Read docs/launch/launch-runbook.md first. Run from the repository root, in a
 # clean checkout of the commit the founder approved, after `npm ci`:
 #
@@ -13,43 +13,68 @@
 # command failed; 2 refused to start; 3 stopped unfinished (a gate not passed).
 #
 # Every stage runs only when every earlier stage is recorded done for the same
-# approved commit. Every change to a hosted service asks for its own typed
-# phrase. Secrets are read hidden and go to Vercel on standard input: none is
-# printed, put on a command line, traced or written to disk by this script.
-# .env.launch (git-ignored) keeps only public values and the evidence of each
-# stage.
+# approved commit, and every stage after the exposure gate first reads back from
+# Vercel that every deployment is still protected. Every change to a hosted
+# service asks for its own typed phrase and is read back afterwards.
 #
-# Built from the /wizard skill's template, whose library was reviewed for #75:
-# the state file is written atomically and never through a link, and the run
-# never reports success while anything is unfinished.
+# Secrets are read hidden and handed to the tool that needs them on standard
+# input or in its environment: this script never prints one, puts one on a
+# command line or writes one to disk. Vercel's own output is silenced where a
+# secret is in play; the Supabase CLI's is shown, as its plans and errors are
+# needed (runbook § Secrets). Its state, a run lock and each run's private
+# Supabase link live in ~/.mercurius-hoa-launch (LAUNCH_HOME), mode 700.
+#
+# Built from the /wizard skill's template, whose library was reviewed for #75.
 
 set -euo pipefail
 
 # ── constants: the only targets this script ever touches ───────────────────
 HOA_DOMAIN_VALUE="mercuriuscommunities.com"
-STAGING_DOMAIN="staging.$HOA_DOMAIN_VALUE"                # D-296 (proposed)
+STAGING_DOMAIN="staging.$HOA_DOMAIN_VALUE"                # D-296
 STAGING_BRANCH="release"
+PRODUCTION_BRANCH="main"
 TEAM_ID="team_zluDhTEetiYkyTDXePcbq3Tj"                   # Mercurius' projects
 TEAM_SLUG="mercurius-projects"
 PROJECT_ID="prj_dM7Ui47EBd4jzXwKvkHFDKw3AkAq"
 PROJECT_NAME="mercurius-hoa"
+GITHUB_ORG="Jcoley-Mercurius"; GITHUB_REPO="mercurius-hoa"
+REPO="$GITHUB_ORG/$GITHUB_REPO"
+FOUNDER_GITHUB="Jcoley-Mercurius"; FOUNDER_GITHUB_ID="284688086"
 SUPABASE_ORG="ttxymskhfjvjzqguhodc"                       # Mercurius HOA's own organisation
 PRODUCTION_REF="bdxfvyrivtworcqqrqiq"; PRODUCTION_NAME="mercurius-hoa"
 STAGING_REF="sgotjfitvwjkgffpyyre";    STAGING_NAME="mercurius-hoa-staging"
 EMAIL_DOMAINS="mercuriusmarketplace.com,mercuriuscommunities.com,mercuriushoa.com"
 SHARED_ADDRESSES=" help referrals staff sales "            # mailboxes, never logins (D-292)
-REPO="Jcoley-Mercurius/mercurius-hoa"
-FOUNDER_GITHUB="Jcoley-Mercurius"
 VERCEL_VERSION="69.2.0"
+# Vercel's Authentication guide: all_except_custom_domains is Standard Protection;
+# prod_deployment_urls_and_all_previews is the legacy Standard. Only the first opens.
+STANDARD_PROTECTION="all_except_custom_domains"
+ACCEPTANCE_MAX_HOURS=72
 TURNSTILE_TEST_SITE_KEY="1x00000000000000000000AA"        # Cloudflare's always-pass test keys
 TURNSTILE_TEST_SECRET="1x0000000000000000000000000000000AA"
 TOTAL_STAGES=17
-STATE="${LAUNCH_STATE:-.env.launch}"
+LAUNCH_HOME="${LAUNCH_HOME:-$HOME/.mercurius-hoa-launch}"
+STATE="$LAUNCH_HOME/state"
 SUPABASE_BIN="./node_modules/.bin/supabase"
+PRODUCTION_ALIASES=("app.$HOA_DOMAIN_VALUE" "staff.$HOA_DOMAIN_VALUE" "*.$HOA_DOMAIN_VALUE")
+STAGING_HOSTS=("app.$STAGING_DOMAIN" "staff.$STAGING_DOMAIN" "heronreach-demo.$STAGING_DOMAIN")
+RESERVED_HOSTS=("$HOA_DOMAIN_VALUE" "www.$HOA_DOMAIN_VALUE" "mercuriushoa.com" "www.mercuriushoa.com")
+# Preview may take these from one preview-wide entry only: never a branch's own,
+# never one entry shared with production.
+GUARDED_KEYS=" DATABASE_URL SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY HOA_DOMAIN HOA_ALLOW_UNSENT_EMAIL PEOPLE_AUTH_SECRET STAFF_AUTH_SECRET TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY EMAIL_FROM MERCURIUS_EMAIL_DOMAINS MERCURIUS_HELP_EMAIL MERCURIUS_STAFF_EMAIL CRON_SECRET "
+
+# Whether staff login u can sign in: the text of USABLE_STAFF_LOGIN in
+# src/server/staff-console/logins.ts, which a unit test keeps identical.
+read -r -d '' USABLE_STAFF_LOGIN <<'SQL' || true
+not u.sign_in_disabled and coalesce((select c.change from staff.membership_change c where c.staff_id = u.id order by c.sequence desc limit 1), '') <> 'removed'
+SQL
+USABLE_STAFF_SQL="select count(*)::int as n from staff.\"user\" u where $USABLE_STAFF_LOGIN"
+# Whether a database holds only fixtures: counts, never rows.
+FIXTURE_SQL="select (select count(*)::int from public.association where not demo) as live_associations, (select count(*)::int from people.\"user\" where lower(split_part(email, '@', 2)) <> 'example.com' and lower(split_part(email, '@', 2)) not like '%.example.com') as real_people, (select count(*)::int from staff.\"user\" where not sign_in_disabled) as staff_logins, (select count(*)::int from storage.objects) as stored_files"
 
 # ── options ────────────────────────────────────────────────────────────────
 MODE="run"; START_STAGE=1; APPROVED_SHA=""
-usage() { sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'; }
 while (( $# )); do
   case "$1" in
     --preflight) MODE="preflight" ;;
@@ -81,6 +106,8 @@ fi
 _STAGE_INDEX=0
 STOP_REASON=""
 FAILED_CHECKS=0
+LOCK_HELD=0
+CLEANUP=()
 say()  { printf '  %s\n' "$1"; }
 step() { printf '  %s•%s %s\n' "$BLUE" "$RESET" "$1"; }
 note() { printf '  %s%s%s\n' "$DIM" "$1" "$RESET"; }
@@ -96,15 +123,16 @@ dry() { [[ "$MODE" == dry-run ]]; }
 real() { [[ "$MODE" == run ]]; }
 
 # die "why": a check or a command failed. The EXIT trap says how to resume.
-# It prints at once, as it may run inside a command substitution.
+# It prints at once, as it may run inside a command substitution or a subshell.
 die() { STOP_REASON="$1"; printf '\n  %s✗ %s%s\n' "$RED" "$1" "$RESET" >&2; exit 1; }
 # unfinished "why": a gate wasn't passed. Nothing is wrong; nothing more runs.
 unfinished() { STOP_REASON="$1"; exit 3; }
 
 # shellcheck disable=SC2329 # run by the EXIT trap
 on_exit() {
-  local status=$?
-  rm -f "${HEADER_FILE:-}" 2>/dev/null || true
+  local status=$? path
+  for path in "${CLEANUP[@]}"; do rm -rf "$path" 2>/dev/null || true; done
+  if (( LOCK_HELD )); then rm -rf "$LAUNCH_HOME/lock" 2>/dev/null || true; fi
   (( status == 0 )) && return 0
   printf '\n  %s✗ Stopped in stage %s: %s%s\n' "$YELLOW" "$_STAGE_INDEX" "${STOP_REASON:-a command failed}" "$RESET"
   printf '  The launch is not complete. Nothing after that point ran.\n'
@@ -138,12 +166,13 @@ authorise() {
   read -r typed || true
   [[ "$typed" == "$phrase" ]] || unfinished "not authorised: $what"
 }
+# ask VAR "prompt" PATTERN: a visible value. A wrong one isn't repeated back.
 ask() {
   local var="$1" prompt="$2" pattern="${3:-.+}" value=""
   if dry; then printf -v "$var" '%s' "(dry run)"; note "(dry run) would ask: $prompt"; return 0; fi
   printf '  %s%s%s ' "$BOLD" "$prompt" "$RESET"
   read -r value || true
-  [[ "$value" =~ ^$pattern$ ]] || die "\"$value\" isn't what was asked for ($prompt)"
+  [[ "$value" =~ ^$pattern$ ]] || die "that isn't what was asked for: $prompt"
   printf -v "$var" '%s' "$value"
 }
 ask_secret() {
@@ -166,16 +195,40 @@ open_page() {
   } >/dev/null 2>&1 || warn "couldn't open a browser: visit $1"
 }
 
+# ── a private home: state, lock and each run's Supabase link ──────────────
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+owner_of() { stat -c %u "$1" 2>/dev/null || stat -f %u "$1"; }
+private_dir() { [[ -d "$1" && ! -L "$1" && -O "$1" ]] && (( (8#$(mode_of "$1") & 8#077) == 0 )); }
+prepare_home() {
+  local parent; parent=$(dirname "$LAUNCH_HOME")
+  [[ -d "$parent" && ! -L "$parent" ]] || die "$parent isn't a folder"
+  case "$(cd "$parent" && pwd -P)/" in
+    "$(pwd -P)/"*) die "LAUNCH_HOME must be outside this repository" ;;
+  esac
+  [[ -O "$parent" || "$(owner_of "$parent")" == 0 ]] || die "$parent isn't yours"
+  (( (8#$(mode_of "$parent") & 8#022) == 0 )) || die "others can write to $parent: put LAUNCH_HOME in a folder only you can"
+  if [[ ! -e "$LAUNCH_HOME" ]]; then
+    real || return 0
+    mkdir -m 700 "$LAUNCH_HOME"
+  fi
+  private_dir "$LAUNCH_HOME" || die "$LAUNCH_HOME must be a folder of yours that only you can open (mode 700), not a link"
+}
+take_lock() {
+  mkdir "$LAUNCH_HOME/lock" 2>/dev/null \
+    || die "another run holds $LAUNCH_HOME/lock (pid $(cat "$LAUNCH_HOME/lock/pid" 2>/dev/null || echo unknown)). If none is running, remove that folder yourself"
+  LOCK_HELD=1
+  printf '%s\n' "$$" > "$LAUNCH_HOME/lock/pid"
+}
+
 # ── state: public values and evidence only, written atomically ────────────
 # Each line is KEY='value'. A value is checked against a narrow pattern, so the
 # file never holds anything needing escapes, and never a secret.
 state_guard() {
-  local dir; dir=$(dirname "$STATE")
   [[ -L "$STATE" ]] && die "$STATE is a symbolic link: refusing to read or write it"
-  [[ -L "$dir" ]] && die "$dir is a symbolic link: refusing to write state there"
   if [[ -e "$STATE" ]]; then
     [[ -f "$STATE" ]] || die "$STATE isn't a regular file"
     [[ -O "$STATE" ]] || die "$STATE isn't yours"
+    (( (8#$(mode_of "$STATE") & 8#077) == 0 )) || die "others can open $STATE: it must be mode 600"
   fi
   return 0
 }
@@ -188,11 +241,12 @@ state_get() {
 # state_rewrite KEYS_TO_DROP_REGEX [KEY VALUE]: drops matching keys, adds one.
 state_rewrite() {
   local drop="$1" key="${2:-}" value="${3:-}" tmp
-  dry && return 0
-  [[ "$MODE" == preflight ]] && return 0
+  real || return 0
   state_guard
-  [[ -z "$key" || "$value" =~ ^[A-Za-z0-9._:@|/+-]*$ ]] || die "refusing to store an unexpected value for $key"
-  tmp=$(mktemp "$STATE.XXXXXX")
+  private_dir "$LAUNCH_HOME" || die "$LAUNCH_HOME isn't private any more"
+  [[ -z "$key" || "$value" =~ ^[A-Za-z0-9._:@|/+,=-]*$ ]] || die "refusing to store an unexpected value for $key"
+  tmp=$(mktemp "$LAUNCH_HOME/.state.XXXXXX")
+  chmod 600 "$tmp"
   { [[ -f "$STATE" ]] && grep -vE "^($drop)=" "$STATE"; } > "$tmp" || true
   [[ -n "$key" ]] && printf "%s='%s'\n" "$key" "$value" >> "$tmp"
   mv -f "$tmp" "$STATE"
@@ -201,6 +255,17 @@ state_set() { state_rewrite "$1" "$1" "$2"; }
 
 # Stage evidence: LAUNCH_STAGE_N_DONE='<UTC time>|<approved commit>|<deployment or ->'.
 done_key() { printf 'LAUNCH_STAGE_%s_DONE' "$1"; }
+# What each stage records besides its mark; redoing it clears these too.
+# (The staff logins made in stages 6 and 14 are facts about a database, not
+# evidence, so they are kept.)
+evidence_of() {
+  case "$1" in
+    3) printf 'LAUNCH_BACKUP_DIR' ;;
+    6) printf 'LAUNCH_STAGING_DEPLOYMENT LAUNCH_STAGING_CONFIG' ;;
+    13) printf 'LAUNCH_PRODUCTION_DEPLOYMENT LAUNCH_PRODUCTION_CONFIG' ;;
+    15) printf 'LAUNCH_ACCEPTED_AT LAUNCH_ACCEPTED_EPOCH' ;;
+  esac
+}
 stage_done() {
   local mark sha deployment
   mark=$(state_get "$(done_key "$1")")
@@ -211,10 +276,13 @@ stage_done() {
   if [[ "$deployment" != "-" && "$deployment" != "$(state_get LAUNCH_PRODUCTION_DEPLOYMENT)" ]]; then return 1; fi
   return 0
 }
-# Clears stage N's evidence and every later stage's: they rest on it.
+# Clears the evidence of stage N and every later stage: they rest on it.
 invalidate_from() {
-  local n="$1" keys="" k
-  for (( k = n; k <= TOTAL_STAGES; k++ )); do keys+="${keys:+|}$(done_key "$k")"; done
+  local n="$1" keys="" k key
+  for (( k = n; k <= TOTAL_STAGES; k++ )); do
+    keys+="${keys:+|}$(done_key "$k")"
+    for key in $(evidence_of "$k"); do keys+="|$key"; done
+  done
   state_rewrite "$keys"
 }
 mark_done() {
@@ -227,6 +295,7 @@ mark_done() {
 begin() {
   local n k
   stage "$1"; n=$_STAGE_INDEX
+  DB_PASSWORD_STAGING=""; DB_PASSWORD_PRODUCTION=""   # asked again in each stage that needs one
   if dry; then (( n > 1 )) && note "(dry run) runs only when stages 1 to $((n - 1)) are done for the approved commit"; return 0; fi
   if (( n < START_STAGE )); then
     stage_done "$n" || die "stage $n isn't recorded done for this commit: resume from an earlier stage"
@@ -236,6 +305,9 @@ begin() {
   for (( k = 1; k < n; k++ )); do
     stage_done "$k" || die "stage $n needs stage $k done first, for commit $APPROVED_SHA"
   done
+  # Protection is read from Vercel now, never taken from a record of stage 2.
+  # (Stage 17 reads it itself, as it is the stage that changes it.)
+  if (( n >= 3 && n < TOTAL_STAGES )); then require_all_deployments; fi
   if stage_done "$n"; then
     note "Done before for this commit."
     yes_no "Pass over it?" && return 1
@@ -245,15 +317,15 @@ begin() {
 }
 
 # ── outside tools: pinned, already installed, never logged in for you ─────
-vercel_cli() { VERCEL_ORG_ID="$TEAM_ID" VERCEL_PROJECT_ID="$PROJECT_ID" vercel --scope "$TEAM_SLUG" "$@"; }
-# vercel_get PATH [query…]: a read-only GET to the Vercel API.
+vercel_cli() { VERCEL_ORG_ID="$TEAM_ID" VERCEL_PROJECT_ID="$PROJECT_ID" vercel --scope "$TEAM_ID" "$@"; }
+# vercel_get PATH [KEY=VALUE…]: a GET to the Vercel API, and nothing else.
 vercel_get() {
-  local path="$1"; shift
+  local path="$1" q; shift
   local query=(-q "teamId=$TEAM_ID")
   for q in "$@"; do query+=(-q "$q"); done
-  vercel_cli api "$path" "${query[@]}" --raw 2>/dev/null
+  vercel_cli api "$path" -X GET "${query[@]}" --raw 2>/dev/null
 }
-# json 'expression over o': reads JSON on standard input.
+# json 'expression over o': reads JSON on standard input; fails on anything else.
 json() {
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let o;try{o=JSON.parse(s)}catch{process.exit(3)}
     const v=(new Function("o","return ("+process.argv[1]+")"))(o);
@@ -266,22 +338,21 @@ supabase_token() {
   return 1
 }
 # sb_api GET|READ PATH [SQL]: Supabase's Management API. GET reads; READ sends
-# SQL to the read-only query endpoint. The token goes in a header file, never argv.
-HEADER_FILE=""
+# fixed, aggregate-only SQL to the read-only query endpoint. The token reaches
+# curl through a pipe, never a file or the command line.
 sb_api() {
-  local kind="$1" path="$2" token
+  local kind="$1" path="$2" token out status=0
   token=$(supabase_token) || die "the Supabase CLI isn't signed in: run supabase login yourself, then re-run"
-  HEADER_FILE=$(mktemp)
-  printf 'Authorization: Bearer %s\n' "$token" > "$HEADER_FILE"
-  local out status=0
+  [[ "$token" =~ ^[A-Za-z0-9_.-]+$ ]] || die "the Supabase access token isn't in the expected form"
   if [[ "$kind" == READ ]]; then
     out=$(node -e 'process.stdout.write(JSON.stringify({query:process.argv[1]}))' "$3" \
-      | curl -sS --fail --max-time 30 -H @"$HEADER_FILE" -H 'Content-Type: application/json' \
-          --data-binary @- "https://api.supabase.com/v1/projects/$path/database/query/read-only") || status=$?
+      | curl -sS --fail --max-time 30 -H @<(printf 'Authorization: Bearer %s\n' "$token") \
+          -H 'Content-Type: application/json' --data-binary @- \
+          "https://api.supabase.com/v1/projects/$path/database/query/read-only") || status=$?
   else
-    out=$(curl -sS --fail --max-time 30 -H @"$HEADER_FILE" "https://api.supabase.com/v1/$path") || status=$?
+    out=$(curl -sS --fail --max-time 30 -H @<(printf 'Authorization: Bearer %s\n' "$token") \
+          "https://api.supabase.com/v1/$path") || status=$?
   fi
-  rm -f "$HEADER_FILE"; HEADER_FILE=""
   (( status == 0 )) || return 1
   printf '%s' "$out"
 }
@@ -309,9 +380,7 @@ check_tools() {
 
 check_checkout() {
   local head; head=$(git rev-parse HEAD)
-  [[ -f package.json && -f scripts/add-staff-member.ts ]] || die "run this from the mercurius-hoa repository root"
-  if [[ "$STATE" != /* ]]; then git check-ignore -q "$STATE" || die "$STATE isn't git-ignored"; fi
-  state_guard
+  [[ -f package.json && -f scripts/add-staff-member.ts && -f docs/product/decisions.md ]] || die "run this from the mercurius-hoa repository root"
   if [[ -n "$(git status --porcelain)" ]]; then
     if real; then die "the checkout has changes: run from a clean checkout of the approved commit"; fi
     bad "the checkout has uncommitted changes"
@@ -327,25 +396,44 @@ check_checkout() {
   fi
 }
 
+# decision_approved D-NNN: the decision is in the Approved section of this
+# commit's decision log, with a date: proposals don't count.
+decision_approved() {
+  awk '/^## Proposed \/ Open/ { exit } { print }' docs/product/decisions.md | grep -Eq "^\| $1 \| [0-9]{4}-[0-9]{2}-[0-9]{2} \|"
+}
+require_decision() {
+  dry && { note "(dry run) would require $1 approved in docs/product/decisions.md"; return 0; }
+  decision_approved "$1" || die "$1 isn't approved in this commit's docs/product/decisions.md: $2"
+  ok "$1 approved: $2"
+}
+
+project_json() { vercel_get "/v9/projects/$PROJECT_ID" || die "can't read the Vercel project $PROJECT_ID"; }
 check_project() {
-  local project id name account
-  project=$(vercel_get "/v9/projects/$PROJECT_ID") || die "can't read the Vercel project $PROJECT_ID"
-  id=$(json 'o.id' <<< "$project"); name=$(json 'o.name' <<< "$project"); account=$(json 'o.accountId' <<< "$project")
-  [[ "$id" == "$PROJECT_ID" && "$name" == "$PROJECT_NAME" && "$account" == "$TEAM_ID" ]] \
-    || die "the Vercel project is $name ($id) in $account, not $PROJECT_NAME ($PROJECT_ID) in $TEAM_ID"
-  ok "Vercel project $PROJECT_NAME ($PROJECT_ID) in $TEAM_SLUG"
+  local project facts expected
+  project=$(project_json)
+  facts=$(json '[o.id, o.name, o.accountId, (o.link||{}).type, (o.link||{}).org, (o.link||{}).repo, (o.link||{}).productionBranch].join(" ")' <<< "$project") \
+    || die "Vercel's answer about the project isn't JSON"
+  expected="$PROJECT_ID $PROJECT_NAME $TEAM_ID github $GITHUB_ORG $GITHUB_REPO $PRODUCTION_BRANCH"
+  [[ "$facts" == "$expected" ]] || die "the Vercel project reads \"$facts\", not \"$expected\""
+  ok "Vercel project $PROJECT_NAME ($PROJECT_ID) in $TEAM_SLUG, from $REPO, production branch $PRODUCTION_BRANCH"
 }
 
 # The Vercel Authentication setting, read back from Vercel: never taken on trust.
 protection() {
-  local project; project=$(vercel_get "/v9/projects/$PROJECT_ID") || die "can't read Deployment Protection"
+  local project; project=$(project_json)
   json 'o.ssoProtection ? o.ssoProtection.deploymentType : "none"' <<< "$project"
 }
 require_all_deployments() {
   dry && { note "(dry run) would require Vercel Authentication: all (All Deployments)"; return 0; }
   local now; now=$(protection)
-  [[ "$now" == "all" ]] || die "Vercel Authentication is \"$now\", not \"all\" (All Deployments): nothing is exposed until it is"
+  [[ "$now" == "all" ]] || die "Vercel Authentication is \"$now\", not \"all\" (All Deployments): nothing goes further until it is"
   ok "Vercel Authentication covers All Deployments"
+}
+# Anything that lets a request past Vercel Authentication without signing in.
+bypass_problems() {
+  local project; project=$(project_json)
+  json '[Object.keys(o.protectionBypass||{}).length ? "a protection bypass or shareable link is set (" + Object.keys(o.protectionBypass).length + ")" : "",
+         o.optionsAllowlist ? "an OPTIONS allowlist is set" : ""].filter(Boolean).join("\n")' <<< "$project"
 }
 
 check_supabase_project() {
@@ -355,6 +443,7 @@ check_supabase_project() {
     || die "Supabase project $ref isn't $name in the Mercurius HOA organisation"
   ok "Supabase $name ($ref) in the Mercurius HOA organisation"
 }
+name_of() { if [[ "$1" == "$PRODUCTION_REF" ]]; then printf '%s' "$PRODUCTION_NAME"; else printf '%s' "$STAGING_NAME"; fi; }
 
 local_migrations() { for f in supabase/migrations/*.sql; do basename "$f" | cut -d_ -f1; done | sort; }
 remote_migrations() { sb_api GET "projects/$1/database/migrations" | json 'o.map(m => m.version).sort().join("\n")'; }
@@ -371,105 +460,367 @@ migration_inventory() {
   note "$ref is behind by $(printf '%s\n' "$missing" | wc -l | tr -d ' '): $(printf '%s' "$missing" | paste -sd' ' -)"
 }
 
-# env_lines: "KEY<TAB>targets<TAB>branch" for every variable on the project.
+# fixtures REF: "live real staff files" counts, or fails.
+fixtures() {
+  sb_api READ "$1" "$FIXTURE_SQL" \
+    | json 'o.length === 1 ? [o[0].live_associations, o[0].real_people, o[0].staff_logins, o[0].stored_files].join(" ") : ""'
+}
+# require_fixture_only REF: dumps can stand in for recovery only while a
+# database holds nothing but fixtures (D-297). Otherwise, stop.
+require_fixture_only() {
+  local ref="$1" counts live people staff files
+  counts=$(fixtures "$ref") || die "can't classify $ref's data"
+  read -r live people staff files <<< "$counts"
+  [[ "${live:-x}" == 0 && "${people:-x}" == 0 && "${staff:-x}" == 0 ]] \
+    || die "$ref holds more than fixtures ($live live Association(s), $people non-fictional login(s), $staff staff login(s)): lossless recovery is needed first (runbook § Recovery)"
+  ok "$ref holds fixtures only: no live Association, no real login ($files stored file(s), all fixtures)"
+}
+
+# ── Vercel's variables, read and written ──────────────────────────────────
+# env_json: the project's variables, or failure. An unreadable or paged answer
+# is a failure, never an empty list.
+env_json() {
+  local out
+  out=$(vercel_get "/v10/projects/$PROJECT_ID/env") || return 1
+  [[ "$(json 'Array.isArray(o.envs) && !(o.pagination && o.pagination.next) && o.envs.every(e => e.id && e.key && e.type && e.updatedAt && Array.isArray(e.target)) ? "ok" : "no"' <<< "$out")" == ok ]] || return 1
+  printf '%s' "$out"
+}
+# env_lines: "KEY<TAB>targets<TAB>branch<TAB>type" per entry, names only, never values.
 env_lines() {
-  vercel_get "/v10/projects/$PROJECT_ID/env" | json \
-    'o.envs.map(e => [e.key, (e.target||[]).join(","), e.gitBranch||"*"].join("\t")).join("\n")'
+  local out; out=$(env_json) || return 1
+  json 'o.envs.map(e => [e.key, e.target.slice().sort().join(","), e.gitBranch||"*", e.type].join("\t")).join("\n")' <<< "$out"
 }
-# Preview may never send e-mail (D-293): no Resend key on any preview branch.
-preview_mail_problems() {
-  local lines; lines=$(env_lines) || die "can't read the project's variables"
-  awk -F'\t' '$1 == "RESEND_API_KEY" && $2 ~ /preview/ { print "RESEND_API_KEY on preview, branch " $3 }
-              $1 == "VERCEL_API_TOKEN" { print "VERCEL_API_TOKEN is set (D-290)" }
-              ($1 == "HOA_FAKE_HUMAN_CHECK" || $1 == "HOA_FAKE_DOMAIN_HOSTING" || $1 == "HOA_ALLOW_UNSENT_EMAIL") && $2 ~ /production/ { print $1 " is set on production" }' <<< "$lines"
+# config_problems LINES: what makes previews unsafe, or production wrong.
+config_problems() {
+  awk -F'\t' -v guarded="$GUARDED_KEYS" '
+    $1 == "RESEND_API_KEY" && $2 ~ /preview/ { print "RESEND_API_KEY on preview, branch " $3 }
+    $1 == "VERCEL_API_TOKEN" { print "VERCEL_API_TOKEN is set (D-290)" }
+    ($1 == "HOA_FAKE_HUMAN_CHECK" || $1 == "HOA_FAKE_DOMAIN_HOSTING" || $1 == "HOA_ALLOW_UNSENT_EMAIL") && $2 ~ /production/ { print $1 " is set on production" }
+    (index(guarded, " " $1 " ") || $1 == "RESEND_API_KEY") && $2 ~ /preview/ && $2 ~ /production/ { print $1 " is one entry shared by production and preview" }
+    index(guarded, " " $1 " ") && $2 ~ /preview/ && $3 != "*" { print $1 " has a preview override for branch " $3 }
+  ' <<< "$1"
 }
-
-# url_for_ref REF URL: the connection string is for that Supabase project.
-url_for_ref() { [[ "$2" == *"postgres.$1:"* || "$2" == *"postgres.$1@"* || "$2" == *"@db.$1.supabase.co"* ]]; }
-
-# Public reachability, without following redirects.
-status_of() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$1" || printf '000'; }
-location_of() { curl -s -o /dev/null -w '%{redirect_url}' --max-time 20 "$1" || true; }
-robots_of() {
-  curl -s -D - -o /dev/null --max-time 20 "$1" | tr -d '\r' | awk -F': ' 'tolower($1) == "x-robots-tag" { print $2; exit }' || true
+# config_of TARGET [BRANCH]: "fingerprint newest-change" over every entry that
+# reaches TARGET (and BRANCH), from Vercel's ids and change times, not values.
+config_of() {
+  local out lines fingerprint newest
+  out=$(env_json) || return 1
+  lines=$(TARGET="$1" BRANCH="${2:-}" json 'o.envs.filter(e => e.target.includes(process.env.TARGET) && (!e.gitBranch || e.gitBranch === process.env.BRANCH))
+    .map(e => [e.id, e.key, e.target.slice().sort().join(","), e.gitBranch||"*", e.type, e.updatedAt].join("|")).sort().join("\n")' <<< "$out") || return 1
+  fingerprint=$(printf '%s' "$lines" | openssl dgst -sha256 -r | cut -c1-32)
+  newest=$(printf '%s\n' "$lines" | awk -F'|' 'BEGIN { m = 0 } $6 + 0 > m { m = $6 + 0 } END { printf "%.0f", m }')
+  printf '%s %s' "$fingerprint" "$newest"
 }
-# require_protected HOST…: each answers only Vercel's sign-in, never the app.
-require_protected() {
-  local host code
-  for host in "$@"; do
-    if dry; then note "(dry run) would require https://$host/ to answer only Vercel's sign-in"; continue; fi
-    code=$(status_of "https://$host/")
-    case "$code" in
-      401|403) ok "https://$host/ → $code (signed-in team members only)" ;;
-      302|303|307|308)
-        [[ "$(location_of "https://$host/")" == https://vercel.com/* ]] || die "https://$host/ redirects somewhere other than Vercel's sign-in"
-        ok "https://$host/ → Vercel sign-in" ;;
-      *) die "https://$host/ answered $code to an unauthenticated request: it isn't protected" ;;
-    esac
-  done
-}
-
-# The newest deployment for a target (and branch): "uid sha state createdAt url".
-latest_deployment() {
-  local target="$1" branch="${2:-}"
-  vercel_get /v6/deployments "projectId=$PROJECT_ID" "target=$target" "limit=20" | json \
-    "(o.deployments||[]).filter(d => !'$branch' || (d.meta||{}).githubCommitRef === '$branch')
-       .map(d => [d.uid, (d.meta||{}).githubCommitSha||'-', d.readyState||d.state, d.createdAt||d.created, d.url].join(' '))[0] || ''"
-}
-# require_deployment TARGET [BRANCH]: the newest one is the approved commit,
-# ready, and built after the last variable change. Echoes its id.
-require_deployment() {
-  local uid sha state created changed
-  read -r uid sha state created _ <<< "$(latest_deployment "$@")"
-  [[ -n "${uid:-}" ]] || die "no $1 deployment found${2:+ for branch $2}"
-  [[ "$sha" == "$APPROVED_SHA" ]] || die "the newest $1 deployment ($uid) is commit $sha, not the approved $APPROVED_SHA"
-  [[ "$state" == READY ]] || die "deployment $uid is $state, not READY"
-  changed=$(state_get LAUNCH_ENV_CHANGED_AT); changed="${changed:-0}"
-  (( created / 1000 > changed )) || die "deployment $uid was built before the last variable change: redeploy it"
-  printf '%s' "$uid"
-}
-
-# ── changes to Vercel's variables: every failure stops the stage ─────────
-env_changed() { state_set LAUNCH_ENV_CHANGED_AT "$(date -u +%s)"; }
-# vercel_env NAME production|preview VALUE sensitive|plain
+# vercel_env NAME production|preview VALUE sensitive|plain: sets it on the whole
+# environment, then reads back exactly one such entry, of that kind.
 vercel_env() {
-  local name="$1" target="$2" value="$3" kind="$4" flag="--no-sensitive"
+  local name="$1" target="$2" value="$3" kind="$4" flag="--no-sensitive" lines count type
   [[ "$target" == production || "$target" == preview ]] || die "bad target $target"
   [[ "$kind" == sensitive ]] && flag="--sensitive"
   if dry; then note "(dry run) would set $name → $target ($kind)"; return 0; fi
   [[ -n "$value" ]] || die "no value for $name ($target)"
-  printf '%s' "$value" | vercel_cli env add "$name" "$target" "$flag" --force --yes >/dev/null 2>&1 \
+  printf '%s' "$value" | vercel_cli env add "$name" --environment "$target" "$flag" --force --yes --project "$PROJECT_ID" >/dev/null 2>&1 \
     || die "Vercel refused to set $name ($target)"
-  env_changed
-  ok "set $name → $target ($kind)"
+  lines=$(env_lines) || die "can't read $name back from Vercel"
+  count=$(awk -F'\t' -v k="$name" -v t="$target" '$1 == k && ("," $2 ",") ~ ("," t ",") && $3 == "*" { n++ } END { print n + 0 }' <<< "$lines")
+  type=$(awk -F'\t' -v k="$name" -v t="$target" '$1 == k && ("," $2 ",") ~ ("," t ",") && $3 == "*" { print $4; exit }' <<< "$lines")
+  [[ "$count" == 1 ]] || die "after setting $name, Vercel lists $count $target-wide entries for it, not one"
+  if [[ "$kind" == sensitive ]]; then [[ "$type" == sensitive ]] || die "$name ($target) isn't stored as sensitive"
+  else [[ "$type" != sensitive ]] || die "$name ($target) is stored as sensitive, so it can't be read back"; fi
+  ok "set $name → $target ($kind), read back"
 }
-# vercel_env_remove NAME preview|production [BRANCH]
+# vercel_env_remove NAME preview|production [BRANCH]: removes it, then reads back
+# that it's gone.
 vercel_env_remove() {
-  local name="$1" target="$2" branch="${3:-}"
+  local name="$1" target="$2" branch="${3:-}" lines left
   if dry; then note "(dry run) would remove $name from $target${branch:+ (branch $branch)}"; return 0; fi
-  vercel_cli env rm "$name" "$target" ${branch:+"$branch"} --yes >/dev/null 2>&1 \
+  local scope=(--environment "$target")
+  [[ -n "$branch" ]] && scope+=(--git-branch "$branch")
+  vercel_cli env remove "$name" "${scope[@]}" --confirm-name "$name" --project "$PROJECT_ID" >/dev/null 2>&1 \
     || die "Vercel refused to remove $name from $target${branch:+ (branch $branch)}"
-  env_changed
-  ok "removed $name from $target${branch:+ (branch $branch)}"
+  lines=$(env_lines) || die "can't read the variables back from Vercel"
+  left=$(awk -F'\t' -v k="$name" -v t="$target" -v b="${branch:-*}" '$1 == k && ("," $2 ",") ~ ("," t ",") && $3 == b { n++ } END { print n + 0 }' <<< "$lines")
+  [[ "$left" == 0 ]] || die "$name is still listed on $target${branch:+ (branch $branch)} after removing it"
+  ok "removed $name from $target${branch:+ (branch $branch)}, read back"
 }
 
-# Linked Supabase operations: the link is checked before anything runs.
+# ── which deployment serves an address ────────────────────────────────────
+# alias_target HOST: the deployment this project's alias HOST serves now.
+alias_target() {
+  local out project deployment
+  out=$(vercel_get "/v4/aliases/${1/\*/%2A}") || return 1
+  project=$(json 'o.projectId || ""' <<< "$out") || return 1
+  deployment=$(json 'o.deploymentId || ""' <<< "$out") || return 1
+  [[ "$project" == "$PROJECT_ID" && "$deployment" =~ ^dpl_[A-Za-z0-9]+$ ]] || return 1
+  printf '%s' "$deployment"
+}
+# deployment_facts ID: "id project target state commit branch created url".
+deployment_facts() {
+  local out; out=$(vercel_get "/v13/deployments/$1") || return 1
+  json '[o.id, o.projectId, o.target || "preview", o.readyState,
+         (o.meta||{}).githubCommitSha || (o.gitSource||{}).sha || "-",
+         (o.meta||{}).githubCommitRef || (o.gitSource||{}).ref || "-",
+         o.createdAt || 0, o.url || "-"].join(" ")' <<< "$out"
+}
+# require_serving TARGET BRANCH HOST…: every host serves one and the same READY
+# deployment of this project and the approved commit, from BRANCH, built after
+# the last change to the variables that reach it. Prints "id url config".
+require_serving() {
+  local target="$1" branch="$2" host one="" id="" facts config
+  shift 2
+  for host in "$@"; do
+    one=$(alias_target "$host") || die "$host isn't serving a deployment of $PROJECT_NAME"
+    [[ -z "$id" || "$one" == "$id" ]] || die "$host serves $one, while the others serve $id"
+    id="$one"
+  done
+  facts=$(deployment_facts "$id") || die "can't read deployment $id"
+  local f_id f_project f_target f_state f_sha f_branch f_created f_url
+  read -r f_id f_project f_target f_state f_sha f_branch f_created f_url <<< "$facts"
+  [[ "$f_id" == "$id" && "$f_project" == "$PROJECT_ID" ]] || die "deployment $id isn't $PROJECT_NAME's"
+  [[ "$f_target" == "$target" ]] || die "$id is a $f_target deployment, not $target"
+  [[ "$f_state" == READY ]] || die "$id is $f_state, not READY"
+  [[ "$f_sha" == "$APPROVED_SHA" ]] || die "$id is commit $f_sha, not the approved $APPROVED_SHA"
+  [[ "$f_branch" == "$branch" ]] || die "$id was built from $f_branch, not $branch"
+  config=$(config_of "$target" "$branch") || die "can't read the variables that reach $target"
+  (( f_created > ${config#* } )) || die "$id was built before the last change to $target's variables: redeploy it"
+  ok "$* → $id: commit ${APPROVED_SHA:0:12}, READY, built after every variable change" >&2
+  printf '%s %s %s' "$id" "$f_url" "${config%% *}"
+}
+# require_still_serving TARGET BRANCH ID CONFIG HOST…: nothing has moved since
+# the deployment and its variables were accepted.
+require_still_serving() {
+  local target="$1" branch="$2" id="$3" config="$4" served
+  shift 4
+  served=$(require_serving "$target" "$branch" "$@") || die "$target isn't serving what was accepted"
+  [[ "${served%% *}" == "$id" ]] || die "$1 now serves ${served%% *}, not the accepted $id"
+  [[ "${served##* }" == "$config" ]] || die "$target's variables changed after $id was accepted: redeploy and accept again"
+  ok "still the accepted $id, with the accepted variables"
+}
+
+# ── what an unauthenticated visitor gets ──────────────────────────────────
+# probe URL: "status|server|mitigated|location|robots" of one request, no redirects.
+probe() {
+  curl -s -o /dev/null -D - --max-time 20 "$1" 2>/dev/null | tr -d '\r' | awk '
+    BEGIN { s = "000"; v = "-"; m = "-"; l = "-"; r = "-" }
+    /^HTTP\// { s = $2 }
+    tolower($1) == "server:" { v = tolower($2) }
+    tolower($1) == "x-vercel-mitigated:" { m = $2 }
+    tolower($1) == "location:" { l = $2 }
+    tolower($1) == "x-robots-tag:" { $1 = ""; r = substr($0, 2) }
+    END { printf "%s|%s|%s|%s|%s", s, v, m, l, r }' || true
+}
+# require_protected HOST_OR_URL…: each answers only Vercel's own sign-in.
+require_protected() {
+  local url status server mitigated location
+  for url in "$@"; do
+    [[ "$url" == https://* ]] || url="https://$url/"
+    if dry; then note "(dry run) would require $url to answer only Vercel's sign-in"; continue; fi
+    IFS='|' read -r status server mitigated location _ <<< "$(probe "$url")"
+    [[ "$mitigated" == "-" ]] || die "$url answered with Vercel's firewall ($mitigated), which proves nothing about sign-in"
+    case "$status" in
+      401) [[ "$server" == vercel ]] || die "$url answered 401, but not from Vercel (server: $server)"
+           ok "$url → 401 from Vercel: sign-in required" ;;
+      302|303|307|308)
+        [[ "$location" == https://vercel.com/sso-api* || "$location" == https://vercel.com/login* ]] \
+          || die "$url redirects to $location, not to Vercel's sign-in"
+        ok "$url → Vercel's sign-in" ;;
+      *) die "$url answered $status to an unauthenticated request: it isn't protected" ;;
+    esac
+  done
+}
+# require_public URL STATUS [noindex]: answers STATUS from the app, signed out.
+require_public() {
+  local url="$1" want="$2" status server mitigated location robots
+  IFS='|' read -r status server mitigated location robots <<< "$(probe "$url")"
+  [[ "$status" == "$want" && "$server" == vercel && "$mitigated" == "-" ]] || die "$url answered $status (server $server), not $want"
+  if [[ "${3:-}" == noindex ]]; then [[ "$robots" == *noindex* ]] || die "$url isn't marked noindex"; fi
+  ok "$url → $want${3:+, noindex}"
+}
+
+# ── changes to databases ──────────────────────────────────────────────────
+# url_for REF URL: the connection string parses, and its host and user are that
+# Supabase project's own: never a substring match.
+url_for() {
+  DB_URL_TO_CHECK="$2" node -e '
+    const ref = process.argv[1]; let u;
+    try { u = new URL(process.env.DB_URL_TO_CHECK) } catch { process.exit(1) }
+    const host = u.hostname.toLowerCase(), user = decodeURIComponent(u.username);
+    const pooler = /^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$/.test(host) && user === "postgres." + ref;
+    const direct = host === "db." + ref + ".supabase.co" && user === "postgres";
+    const ok = /^postgres(ql)?:$/.test(u.protocol) && (pooler || direct) && u.pathname === "/postgres" && u.password !== "";
+    process.exit(ok ? 0 : 1)' "$1"
+}
+# A database password is asked once per run, and kept in memory only.
+DB_PASSWORD_STAGING=""; DB_PASSWORD_PRODUCTION=""
+password_var() { if [[ "$1" == "$PRODUCTION_REF" ]]; then printf DB_PASSWORD_PRODUCTION; else printf DB_PASSWORD_STAGING; fi; }
+# with_database REF COMMAND…: links a private copy of this commit's supabase
+# folder to REF, checks the link, runs the command, and deletes the copy. The
+# repository's own supabase/.temp is never touched.
 with_database() {
   local ref="$1"; shift
-  local password=""
-  ask_secret password "Database password for $ref (hidden, used for this command only):"
-  dry && { note "(dry run) would run: supabase $* against $ref"; return 0; }
-  SUPABASE_DB_PASSWORD="$password" supabase_cli link --project-ref "$ref" >/dev/null 2>&1 || die "can't link the Supabase CLI to $ref"
-  [[ "$(cat supabase/.temp/project-ref 2>/dev/null)" == "$ref" ]] || die "the Supabase CLI isn't linked to $ref"
-  local status=0
-  SUPABASE_DB_PASSWORD="$password" supabase_cli "$@" || status=$?
-  rm -rf supabase/.temp
+  local password="" work status=0
+  if dry; then note "(dry run) would run: supabase $* against $ref, from a private copy"; return 0; fi
+  local var; var=$(password_var "$ref")
+  [[ -n "${!var}" ]] || ask_secret "$var" "Database password for $(name_of "$ref") (hidden, kept in memory for this run only):"
+  password="${!var}"
+  check_supabase_project "$ref" "$(name_of "$ref")"
+  work=$(mktemp -d "$LAUNCH_HOME/supabase.XXXXXX"); CLEANUP+=("$work")
+  mkdir -p "$work/supabase"
+  cp -R supabase/migrations "$work/supabase/migrations"
+  [[ -f supabase/config.toml ]] && cp supabase/config.toml "$work/supabase/config.toml"
+  SUPABASE_DB_PASSWORD="$password" supabase_cli --workdir "$work" link --project-ref "$ref" >/dev/null 2>&1 \
+    || die "can't link the Supabase CLI to $ref"
+  [[ "$(cat "$work/supabase/.temp/project-ref" 2>/dev/null)" == "$ref" ]] || die "the Supabase CLI isn't linked to $ref"
+  SUPABASE_DB_PASSWORD="$password" supabase_cli --workdir "$work" "$@" || status=$?
+  rm -rf "$work"
   (( status == 0 )) || die "supabase $1 $2 failed against $ref"
 }
 
+# ── staff logins ──────────────────────────────────────────────────────────
 is_shared_address() {
   local local_part; local_part=$(printf '%s' "${1%%@*}" | tr '[:upper:]' '[:lower:]')
   [[ "$SHARED_ADDRESSES" == *" $local_part "* ]]
+}
+is_mercurius_address() {
+  local domain="${1##*@}" parent
+  for parent in ${EMAIL_DOMAINS//,/ }; do [[ "$domain" == "$parent" || "$domain" == *".$parent" ]] && return 0; done
+  return 1
+}
+# staff_count REF [EMAIL]: usable staff logins, or those at EMAIL.
+staff_count() {
+  local sql="$USABLE_STAFF_SQL"
+  [[ -n "${2:-}" ]] && sql="$sql and u.email = '$2'"
+  sb_api READ "$1" "$sql" | json 'o.length === 1 ? o[0].n : ""'
+}
+# bootstrap_staff REF LABEL KEY: the first staff login of a database, made by
+# the operator's script (D-247). Resumes when this run already made it.
+bootstrap_staff() {
+  local ref="$1" label="$2" key="$3" n mine
+  ask STAFF_NAME "Your name:" "[A-Za-z][A-Za-z .'-]*"
+  ask STAFF_EMAIL "Your own Mercurius address, in lower case (not help@, referrals@, staff@ or sales@):" '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]+'
+  if dry; then
+    authorise "add $label staff login" "one staff login in the $label database"
+    note "(dry run) would run npm run staff:add against $label, with MERCURIUS_EMAIL_DOMAINS=$EMAIL_DOMAINS"
+    return 0
+  fi
+  is_shared_address "$STAFF_EMAIL" && die "$STAFF_EMAIL is a shared mailbox, never a login (D-292)"
+  is_mercurius_address "$STAFF_EMAIL" || die "$STAFF_EMAIL isn't at a Mercurius domain ($EMAIL_DOMAINS)"
+  n=$(staff_count "$ref") || die "can't count $label's staff logins"
+  [[ "$n" =~ ^[0-9]+$ ]] || die "can't count $label's staff logins"
+  if (( n > 0 )); then
+    mine=$(staff_count "$ref" "$STAFF_EMAIL") || die "can't count $label's staff logins"
+    if [[ "$n" == 1 && "$mine" == 1 && "$(state_get "$key")" == "$STAFF_EMAIL" ]]; then
+      ok "$STAFF_EMAIL is $label's only staff login, made by this launch: carrying on"
+      return 0
+    fi
+    die "$label already has $n usable staff login(s): invite from its Staff Console instead"
+  fi
+  authorise "add $label staff login" "one staff login in the $label database"
+  local password="" url=""
+  ask_secret password "A password for it, 12+ characters (hidden):"
+  ask_secret url "$label DATABASE_URL (hidden, used once):"
+  url_for "$ref" "$url" || die "that DATABASE_URL isn't $label's ($ref)"
+  DATABASE_URL="$url" MERCURIUS_EMAIL_DOMAINS="$EMAIL_DOMAINS" STAFF_NAME="$STAFF_NAME" \
+    STAFF_EMAIL="$STAFF_EMAIL" STAFF_PASSWORD="$password" npm run -s staff:add \
+    || die "npm run staff:add refused or failed: its message is above"
+  state_set "$key" "$STAFF_EMAIL"
+  ok "made $label's staff login for $STAFF_EMAIL"
+}
+
+# ── backups ───────────────────────────────────────────────────────────────
+sha256_of() { openssl dgst -sha256 -r "$1" | cut -d' ' -f1; }
+# verify_backups: every dump listed in SHA256SUMS is there, unchanged.
+verify_backups() {
+  dry && { note "(dry run) would check the dumps against their SHA256SUMS"; return 0; }
+  local dir; dir=$(state_get LAUNCH_BACKUP_DIR)
+  [[ -n "$dir" && -f "$dir/SHA256SUMS" ]] || die "no backup manifest recorded: redo stage 3"
+  local sum file n=0
+  while read -r sum file; do
+    [[ -n "$sum" ]] || continue
+    [[ -f "$dir/$file" && "$(sha256_of "$dir/$file")" == "$sum" ]] || die "$dir/$file is missing or changed since stage 3"
+    n=$((n + 1))
+  done < "$dir/SHA256SUMS"
+  (( n == 6 )) || die "$dir/SHA256SUMS lists $n dumps, not 6"
+  ok "the six dumps in $dir match their checksums"
+}
+
+# ── the founder's receipt on #75 ──────────────────────────────────────────
+receipt_line() {
+  printf 'LAUNCH-ACCEPT v1 project=%s sha=%s deployment=%s aliases=%s acceptance=%s decision=approve' \
+    "$PROJECT_ID" "$APPROVED_SHA" "$1" "app.$HOA_DOMAIN_VALUE,staff.$HOA_DOMAIN_VALUE,*.$HOA_DOMAIN_VALUE" "$2"
+}
+# check_receipt COMMENT_ID DEPLOYMENT ACCEPTED_AT: the founder posted exactly the
+# receipt line on #75 after the acceptance, never edited it, and nothing the
+# founder posted later withdraws or replaces it.
+check_receipt() {
+  local id="$1" deployment="$2" accepted="$3" comment facts login uid association issue created updated body lines thread later
+  comment=$(gh api "repos/$REPO/issues/comments/$id") || die "can't read that comment"
+  facts=$(json '[(o.user||{}).login, (o.user||{}).id, o.author_association, o.issue_url, o.created_at, o.updated_at].join(" ")' <<< "$comment") \
+    || die "GitHub's answer isn't JSON"
+  read -r login uid association issue created updated <<< "$facts"
+  [[ "$login" == "$FOUNDER_GITHUB" && "$uid" == "$FOUNDER_GITHUB_ID" && "$association" == OWNER ]] || die "that comment isn't the founder's"
+  [[ "$issue" == "https://api.github.com/repos/$REPO/issues/75" ]] || die "that comment isn't on #75"
+  [[ "$updated" == "$created" ]] || die "that comment was edited after it was posted: post a new one"
+  [[ "$created" > "$accepted" ]] || die "that comment is older than the acceptance it must name ($accepted)"
+  body=$(json 'o.body || ""' <<< "$comment")
+  lines=$(printf '%s\n' "$body" | tr -d '\r' | grep -E '^LAUNCH-' || true)
+  [[ "$lines" == "$(receipt_line "$deployment" "$accepted")" ]] \
+    || die "the comment doesn't carry exactly the receipt line stage 15 gave, and nothing else starting LAUNCH-"
+  thread=$(gh api --paginate --slurp "repos/$REPO/issues/75/comments") || die "can't read #75's comments"
+  later=$(ID="$id" FOUNDER="$FOUNDER_GITHUB_ID" json '(() => { const all = o.flat();
+      const mine = all.find(c => String(c.id) === process.env.ID);
+      if (!mine) return "missing";
+      return all.filter(c => String((c.user||{}).id) === process.env.FOUNDER && c.created_at >= mine.created_at
+        && String(c.id) !== process.env.ID && /^LAUNCH-(REVOKE|ACCEPT)/m.test(c.body || "")).length })()' <<< "$thread") \
+    || die "can't read #75's comments"
+  [[ "$later" == 0 ]] || die "the receipt is withdrawn or replaced on #75 ($later later LAUNCH- comment(s), or it's gone)"
+  ok "the founder's receipt names project, commit, deployment, addresses and acceptance; nothing withdraws it"
+}
+
+# ── opening, and closing again ────────────────────────────────────────────
+restore_all_deployments() {
+  local i
+  warn "Switching Vercel Authentication back to All Deployments now."
+  if vercel_cli project protection enable "$PROJECT_NAME" --vercel-authentication --deployment-type all --yes >/dev/null 2>&1 \
+     && [[ "$(protection 2>/dev/null || true)" == all ]]; then
+    ok "All Deployments restored and read back"
+    return 0
+  fi
+  warn "The Vercel CLI couldn't restore it: do it by hand, now."
+  open_page "https://vercel.com/$TEAM_SLUG/$PROJECT_NAME/settings/deployment-protection"
+  for (( i = 1; i <= 10; i++ )); do
+    step "Vercel Authentication → All Deployments → Save."
+    pause "Saved? Press Enter and it's read back."
+    [[ "$(protection 2>/dev/null || true)" == all ]] && { ok "All Deployments restored and read back"; return 0; }
+  done
+  die "PRODUCTION MAY BE PUBLIC: Vercel Authentication still isn't All Deployments. Set it now (runbook § Rollback)"
+}
+# post_open_checks DEPLOYMENT CONFIG STAGING_URL PRODUCTION_URL: run in a
+# subshell, so a failure returns here to roll back.
+post_open_checks() {
+  local now problems domains host
+  now=$(protection)
+  [[ "$now" == "$STANDARD_PROTECTION" ]] || die "Vercel Authentication is \"$now\", not Standard Protection ($STANDARD_PROTECTION)"
+  require_still_serving production "$PRODUCTION_BRANCH" "$1" "$2" "${PRODUCTION_ALIASES[@]}"
+  problems=$(bypass_problems)
+  [[ -z "$problems" ]] || die "$problems"
+  domains=$(vercel_get "/v9/projects/$PROJECT_ID/domains" | json 'o.domains.map(d => d.name).join("\n")') || die "can't read the domains"
+  for host in "${RESERVED_HOSTS[@]}"; do
+    grep -qxF "$host" <<< "$domains" && die "$host is attached: it is reserved (D-291)"
+  done
+  require_protected "${STAGING_HOSTS[@]}" "https://$3/" "https://$4/"
+  require_public "https://app.$HOA_DOMAIN_VALUE/" 200
+  require_public "https://staff.$HOA_DOMAIN_VALUE/" 200
+  require_public "https://heronreach-demo.$HOA_DOMAIN_VALUE/" 200 noindex
+  require_public "https://no-such-association.$HOA_DOMAIN_VALUE/" 404
+}
+
+# The daily reminder digest runs at 13:00 UTC (vercel.json): no schema change
+# while it may be running against the old code.
+require_quiet_hour() {
+  dry && return 0
+  local hm; hm=$(date -u +%H%M); hm=$((10#$hm))
+  (( hm < 1230 || hm >= 1330 )) || die "it's within half an hour of the 13:00 UTC reminder digest: migrate outside 12:30 to 13:30 UTC"
 }
 
 run_wizard() {
@@ -480,29 +831,40 @@ dry && note "A dry run walks every stage and changes nothing: no variable, file,
 # ── 1 · preflight (read-only) ──────────────────────────────────────────────
 stage "Preflight: read-only checks"
 say "Nothing in this stage changes anything, here or anywhere."
+prepare_home
+real && take_lock
 check_tools
 check_checkout
+state_guard
 check_project
 now_protection=$(protection)
 note "Vercel Authentication today: $now_protection (\"all\" is All Deployments)"
-problems=$(preview_mail_problems)
-if [[ -z "$problems" ]]; then ok "no Resend key on any preview branch; no token, no test switches on production"; fi
+bypass=$(bypass_problems)
+if [[ -z "$bypass" ]]; then ok "no protection bypass, shareable link or OPTIONS allowlist"; else while IFS= read -r p; do bad "$p"; done <<< "$bypass"; fi
+lines=$(env_lines) || die "can't read the project's variables, or Vercel's answer lacks the fields this script reads"
+problems=$(config_problems "$lines")
+if [[ -z "$problems" ]]; then ok "previews: no Resend key, no branch override, nothing shared with production; no token, no test switch on production"; fi
 while IFS= read -r p; do
   [[ -n "$p" ]] || continue
-  # A preview's Resend key is what stage 4 removes, and previews are protected meanwhile.
-  if [[ "$p" == RESEND_API_KEY* ]]; then warn "$p: stage 4 removes it"; else bad "$p"; fi
+  # Stage 4 removes preview keys and branch overrides; previews stay protected meanwhile.
+  if [[ "$p" == "RESEND_API_KEY on preview"* || "$p" == *"has a preview override"* ]]; then warn "$p: stage 4 removes it"; else bad "$p"; fi
 done <<< "$problems"
+for d in D-296 D-297; do
+  if decision_approved "$d"; then ok "$d approved in this commit"; else warn "$d isn't approved in this commit: stages 3 and 4 need it"; fi
+done
 check_supabase_project "$PRODUCTION_REF" "$PRODUCTION_NAME"
 check_supabase_project "$STAGING_REF" "$STAGING_NAME"
 say "Migrations: $(local_migrations | wc -l | tr -d ' ') in this commit."
 migration_inventory "$STAGING_REF"
 migration_inventory "$PRODUCTION_REF"
-demo=$(sb_api READ "$PRODUCTION_REF" "select demo from public.association where subdomain = 'heronreach-demo'" | json 'o.length === 1 && o[0].demo === true') \
+for ref in "$PRODUCTION_REF" "$STAGING_REF"; do
+  counts=$(fixtures "$ref") || die "can't classify $ref's data"
+  read -r live people staff files <<< "$counts"
+  note "$(name_of "$ref"): $live live Association(s), $people non-fictional login(s), $staff staff login(s), $files stored file(s)"
+done
+demo=$(sb_api READ "$PRODUCTION_REF" "select count(*)::int as n from public.association where subdomain = 'heronreach-demo' and demo" | json 'o[0].n') \
   || die "can't read production's Associations"
-if [[ "$demo" == true ]]; then ok "Heron Reach is in production, marked demo"; else bad "Heron Reach isn't in production as a demo: see runbook § Demo"; fi
-staff=$(sb_api READ "$PRODUCTION_REF" "select count(*)::int as n from staff.\"user\" where not sign_in_disabled" | json 'o[0].n') \
-  || die "can't count production's staff logins"
-note "Real staff logins in production: $staff (stage 14 makes the first only while this is 0)"
+if [[ "$demo" == 1 ]]; then ok "Heron Reach is in production, marked demo"; else bad "Heron Reach isn't in production as a demo: see runbook § Demo"; fi
 note "NS for $HOA_DOMAIN_VALUE: $(curl -s --max-time 15 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$HOA_DOMAIN_VALUE&type=NS" | json '(o.Answer||[]).map(a => a.data).join(" ")' || true)"
 if [[ "$MODE" == preflight ]]; then
   if (( FAILED_CHECKS )); then STOP_REASON="$FAILED_CHECKS check(s) failed"; exit 1; fi
@@ -525,32 +887,50 @@ if begin "Exposure gate: every deployment answers only to signed-in team members
   open_page "https://vercel.com/$TEAM_SLUG/$PROJECT_NAME/settings/deployment-protection"
   authorise "protect all deployments" "$PROJECT_NAME's Deployment Protection only"
   step "Vercel Authentication → on → All Deployments → Save. Leave Password Protection off (paid)."
+  step "Deployment Protection Exceptions: none. Shareable links: none active."
   pause "Saved? Press Enter and it's read back from Vercel."
   require_all_deployments
+  if real; then
+    bypass=$(bypass_problems)
+    [[ -z "$bypass" ]] || die "$bypass"
+  fi
+  check_off "Deployment Protection Exceptions list no domain"
   mark_done
 fi
 
-# ── 3 · backups (runbook § Recovery) ───────────────────────────────────────
+# ── 3 · backups (runbook § Recovery, D-297) ────────────────────────────────
 if begin "Backups: both databases, before any migration"; then
-  say "A schema and a data dump of each database, read-only, to a folder outside this repository."
-  say "The Free plan has no automatic backups. Storage files aren't in a dump: see the runbook."
+  say "Roles, schema and data of each database, read-only, to a private folder outside this repository."
+  say "They stand in for recovery only while both hold fixtures alone (D-297). Storage files aren't in them."
+  require_decision D-297 "recovery by reconstruction while both databases hold fixtures only"
+  if real; then
+    require_fixture_only "$PRODUCTION_REF"
+    require_fixture_only "$STAGING_REF"
+  fi
   ask BACKUP_DIR "Folder for the dumps (absolute, outside this repository, e.g. an encrypted volume):" '/[A-Za-z0-9._/+-]+'
   if real; then
-    [[ -d "$BACKUP_DIR" && ! -L "$BACKUP_DIR" ]] || die "$BACKUP_DIR isn't an existing folder"
+    [[ -d "$BACKUP_DIR" && ! -L "$BACKUP_DIR" && -O "$BACKUP_DIR" ]] || die "$BACKUP_DIR isn't an existing folder of yours"
+    (( (8#$(mode_of "$BACKUP_DIR") & 8#077) == 0 )) || die "others can open $BACKUP_DIR: make it mode 700"
     [[ "$(cd "$BACKUP_DIR" && pwd -P)/" != "$(pwd -P)/"* ]] || die "the dumps must not go inside this repository"
+    [[ ! -e "$BACKUP_DIR/SHA256SUMS" ]] || die "$BACKUP_DIR already holds a backup: use an empty folder"
   fi
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
   for pair in "staging:$STAGING_REF" "production:$PRODUCTION_REF"; do
-    which="${pair%%:*}"; ref="${pair#*:}"; stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    which="${pair%%:*}"; ref="${pair#*:}"
+    with_database "$ref" db dump --linked --role-only -f "$BACKUP_DIR/$which-$stamp-roles.sql"
     with_database "$ref" db dump --linked -f "$BACKUP_DIR/$which-$stamp-schema.sql"
     with_database "$ref" db dump --linked --data-only -f "$BACKUP_DIR/$which-$stamp-data.sql"
-    if real; then
-      for f in "$BACKUP_DIR/$which-$stamp-schema.sql" "$BACKUP_DIR/$which-$stamp-data.sql"; do
-        [[ -s "$f" ]] || die "$f is empty"
-        ok "$(basename "$f") sha256 $(openssl dgst -sha256 -r "$f" | cut -c1-16)…"
-      done
-    fi
   done
-  check_off "Both dumps are copied somewhere encrypted, away from this machine"
+  if real; then
+    for f in "$BACKUP_DIR"/*-"$stamp"-*.sql; do
+      [[ -s "$f" ]] || die "$f is empty"
+      printf '%s  %s\n' "$(sha256_of "$f")" "$(basename "$f")" >> "$BACKUP_DIR/SHA256SUMS"
+      ok "$(basename "$f") sha256 $(sha256_of "$f")"
+    done
+    state_set LAUNCH_BACKUP_DIR "$BACKUP_DIR"
+    verify_backups
+  fi
+  check_off "The folder is copied off this machine, encrypted, and the copy passes: shasum -a 256 -c SHA256SUMS"
   mark_done
 fi
 
@@ -558,16 +938,24 @@ fi
 if begin "Preview: staging addresses, staging database, no real e-mail"; then
   say "Previews serve the staging database at app.$STAGING_DOMAIN and friends, only on the"
   say "$STAGING_BRANCH branch, behind Vercel Authentication. They never send e-mail (D-293)."
-  say "Needs D-296 approved first."
-  require_all_deployments
-  authorise "configure preview" "Preview variables and Preview domains of $PROJECT_NAME"
-  # E-mail: remove every Resend key on any preview branch, then prove none is left.
-  while IFS=$'\t' read -r key targets branch; do
-    [[ "$key" == RESEND_API_KEY && "$targets" == *preview* ]] || continue
-    if [[ "$branch" == "*" ]]; then vercel_env_remove RESEND_API_KEY preview; else vercel_env_remove RESEND_API_KEY preview "$branch"; fi
-  done <<< "$(env_lines)"
+  require_decision D-296 "protected staging addresses"
+  if real; then
+    lines=$(env_lines) || die "can't read the project's variables"
+    shared=$(config_problems "$lines" | grep 'shared by production and preview' || true)
+    [[ -z "$shared" ]] || die "$shared: split it by hand first, as this stage would change production's value too"
+  fi
+  authorise "configure preview" "Preview variables (removing every preview Resend key and branch override of a guarded variable) and Preview domains of $PROJECT_NAME"
+  if real; then
+    while IFS=$'\t' read -r key targets branch _; do
+      [[ -n "$key" && "$targets" == *preview* ]] || continue
+      if [[ "$key" == RESEND_API_KEY ]]; then
+        if [[ "$branch" == "*" ]]; then vercel_env_remove RESEND_API_KEY preview; else vercel_env_remove RESEND_API_KEY preview "$branch"; fi
+      elif [[ "$GUARDED_KEYS" == *" $key "* && "$branch" != "*" ]]; then
+        vercel_env_remove "$key" preview "$branch"
+      fi
+    done <<< "$lines"
+  fi
   vercel_env HOA_ALLOW_UNSENT_EMAIL preview "1" plain
-  if real && [[ -n "$(preview_mail_problems | grep RESEND || true)" ]]; then die "a preview Resend key is still set"; fi
   vercel_env HOA_DOMAIN preview "$STAGING_DOMAIN" plain
   vercel_env MERCURIUS_EMAIL_DOMAINS preview "$EMAIL_DOMAINS" plain
   vercel_env MERCURIUS_HELP_EMAIL preview "help@$HOA_DOMAIN_VALUE" plain
@@ -589,17 +977,23 @@ if begin "Preview: staging addresses, staging database, no real e-mail"; then
   open_page "https://supabase.com/dashboard/project/$STAGING_REF?showConnect=true"
   step "Connect → Transaction pooler → copy the URI with staging's current password."
   ask_secret STAGING_URL "Staging DATABASE_URL (hidden):"
-  if real; then url_for_ref "$STAGING_REF" "$STAGING_URL" || die "that DATABASE_URL isn't for staging ($STAGING_REF)"; fi
+  if real; then url_for "$STAGING_REF" "$STAGING_URL" || die "that DATABASE_URL isn't staging's ($STAGING_REF)"; fi
   vercel_env DATABASE_URL preview "$STAGING_URL" sensitive; unset STAGING_URL
+  if real; then
+    lines=$(env_lines) || die "can't read the project's variables"
+    problems=$(config_problems "$lines")
+    [[ -z "$problems" ]] || die "previews still aren't safe: $(printf '%s' "$problems" | paste -sd';' -)"
+    ok "previews: one preview-wide entry per guarded variable, no Resend key, no branch override"
+  fi
   open_page "https://vercel.com/$TEAM_SLUG/$PROJECT_NAME/settings/domains"
-  for host in "app.$STAGING_DOMAIN" "staff.$STAGING_DOMAIN" "heronreach-demo.$STAGING_DOMAIN"; do
+  for host in "${STAGING_HOSTS[@]}"; do
     step "Add Domain → $host → Preview → Git branch $STAGING_BRANCH. Save."
   done
   pause "All three show Valid Configuration? Press Enter and they're read back from Vercel."
   if real; then
     domains=$(vercel_get "/v9/projects/$PROJECT_ID/domains" | json 'o.domains.map(d => d.name + " " + (d.gitBranch||"-")).join("\n")') || die "can't read the domains"
-    for host in "app.$STAGING_DOMAIN" "staff.$STAGING_DOMAIN" "heronreach-demo.$STAGING_DOMAIN"; do
-      grep -qx "$host $STAGING_BRANCH" <<< "$domains" || die "$host isn't on branch $STAGING_BRANCH"
+    for host in "${STAGING_HOSTS[@]}"; do
+      grep -qxF "$host $STAGING_BRANCH" <<< "$domains" || die "$host isn't on branch $STAGING_BRANCH"
     done
     ok "staging addresses serve only branch $STAGING_BRANCH"
   fi
@@ -609,6 +1003,8 @@ fi
 
 # ── 5 · migrate staging ────────────────────────────────────────────────────
 if begin "Migrate staging to this commit's schema"; then
+  verify_backups
+  if real; then require_fixture_only "$STAGING_REF"; fi
   check_supabase_project "$STAGING_REF" "$STAGING_NAME"
   migration_inventory "$STAGING_REF"
   say "First the plan, changing nothing:"
@@ -619,29 +1015,53 @@ if begin "Migrate staging to this commit's schema"; then
   mark_done
 fi
 
-# ── 6 · staging acceptance on this commit ──────────────────────────────────
+# ── 6 · staging acceptance on this commit (D-296) ──────────────────────────
 if begin "Staging acceptance: this commit, staging database, protected"; then
+  require_decision D-296 "protected staging addresses"
   say "Deploy exactly the approved commit to the $STAGING_BRANCH branch:"
   step "git push origin $APPROVED_SHA:refs/heads/$STAGING_BRANCH"
   authorise "deploy staging" "the $STAGING_BRANCH branch and its Preview deployment"
-  pause "Its Preview deployment is Ready? Press Enter."
-  require_all_deployments
-  deployment="-"
-  dry || deployment=$(require_deployment preview "$STAGING_BRANCH")
-  require_protected "app.$STAGING_DOMAIN" "staff.$STAGING_DOMAIN" "heronreach-demo.$STAGING_DOMAIN"
+  pause "Its Preview deployment is Ready? Press Enter and it's read back from Vercel."
+  deployment="-"; config="-"; url="-"
+  if real; then
+    served=$(require_serving preview "$STAGING_BRANCH" "${STAGING_HOSTS[@]}") || die "staging doesn't serve the approved commit"
+    read -r deployment url config <<< "$served"
+    require_protected "${STAGING_HOSTS[@]}" "https://$url/"
+    demo=$(sb_api READ "$STAGING_REF" "select count(*)::int as n from public.association where subdomain = 'heronreach-demo' and demo" | json 'o[0].n') \
+      || die "can't read staging's Associations"
+    [[ "$demo" == 1 ]] || die "Heron Reach isn't in staging as a demo: see runbook § Demo"
+  fi
+  say "Staging needs its own people: a staff login made by the script, then a demo Manager it invites."
+  bootstrap_staff "$STAGING_REF" staging LAUNCH_STAGING_STAFF
+  open_page "https://staff.$STAGING_DOMAIN/"
+  step "Sign in, set up your authenticator, then Heron Reach (demo) → invite the demo Manager at their own Mercurius address."
+  note "Previews send no e-mail: the invitation link is in the deployment's runtime log, under [e-mail]."
   say "Signed in to Vercel, on deployment $deployment, check each (runbook § Staging acceptance):"
-  check_off "app.$STAGING_DOMAIN and staff.$STAGING_DOMAIN show their sign-in pages"
+  check_off "app.$STAGING_DOMAIN and staff.$STAGING_DOMAIN show their sign-in pages, and each asks for an authenticator code"
   check_off "heronreach-demo.$STAGING_DOMAIN is marked \"Demonstration: not a real association\" and noindex"
-  check_off "As a demo Manager, a file uploads, keeps and downloads (Storage with the new secret key)"
-  check_off "An invitation is kept as a copy, not sent: the deployment log shows [e-mail]"
-  check_off "The Staff Console signs in with an authenticator code"
-  if real; then state_set LAUNCH_STAGING_DEPLOYMENT "$deployment"; fi
+  check_off "As the demo Manager, a file uploads, keeps and downloads (Storage with the new secret key)"
+  check_off "A missing file shows as missing; nothing in the logs says Storage refused"
+  check_off "The invitation was kept as a copy, not sent: the deployment log shows [e-mail]"
+  if real; then
+    require_still_serving preview "$STAGING_BRANCH" "$deployment" "$config" "${STAGING_HOSTS[@]}"
+    state_set LAUNCH_STAGING_DEPLOYMENT "$deployment"
+    state_set LAUNCH_STAGING_CONFIG "$config"
+  fi
   mark_done
 fi
 
 # ── 7 · migrate production ─────────────────────────────────────────────────
 if begin "Migrate production to this commit's schema"; then
-  say "Offered only now: staging ran this commit on this schema (stage 6)."
+  say "Offered only while staging still serves the accepted deployment, on this schema."
+  if real; then
+    require_still_serving preview "$STAGING_BRANCH" "$(state_get LAUNCH_STAGING_DEPLOYMENT)" "$(state_get LAUNCH_STAGING_CONFIG)" "${STAGING_HOSTS[@]}"
+    migration_inventory "$STAGING_REF" exact
+    require_fixture_only "$PRODUCTION_REF"
+  fi
+  verify_backups
+  require_quiet_hour
+  say "Production is behind Vercel Authentication: until stage 13, only team members and the"
+  say "13:00 UTC digest reach the old code on the new schema (runbook § Migration order)."
   check_supabase_project "$PRODUCTION_REF" "$PRODUCTION_NAME"
   migration_inventory "$PRODUCTION_REF"
   with_database "$PRODUCTION_REF" db push --linked --dry-run
@@ -654,20 +1074,19 @@ fi
 # ── 8 · production domains (D-291) ─────────────────────────────────────────
 if begin "Domains: app., staff. and every Association subdomain"; then
   say "Three names on $PROJECT_NAME only. The apex, www and mercuriushoa.com stay unattached."
-  require_all_deployments
   authorise "attach domains" "$PROJECT_NAME's production domains, HOA_DOMAIN and MERCURIUS_EMAIL_DOMAINS"
   open_page "https://vercel.com/$TEAM_SLUG/$PROJECT_NAME/settings/domains"
-  for host in "app.$HOA_DOMAIN_VALUE" "staff.$HOA_DOMAIN_VALUE" "*.$HOA_DOMAIN_VALUE"; do
+  for host in "${PRODUCTION_ALIASES[@]}"; do
     step "Add Domain → $host → Production, no redirect. Save."
   done
   pause "All three valid? Press Enter and they're read back from Vercel."
   if real; then
     domains=$(vercel_get "/v9/projects/$PROJECT_ID/domains" | json 'o.domains.map(d => d.name + " " + (d.gitBranch||"-")).join("\n")') || die "can't read the domains"
-    for host in "app.$HOA_DOMAIN_VALUE" "staff.$HOA_DOMAIN_VALUE" "*.$HOA_DOMAIN_VALUE"; do
-      grep -qx "$host -" <<< "$domains" || die "$host isn't a production domain of $PROJECT_NAME"
+    for host in "${PRODUCTION_ALIASES[@]}"; do
+      grep -qxF "$host -" <<< "$domains" || die "$host isn't a production domain of $PROJECT_NAME"
     done
-    for host in "$HOA_DOMAIN_VALUE" "www.$HOA_DOMAIN_VALUE" "mercuriushoa.com" "www.mercuriushoa.com"; do
-      grep -q "^$host " <<< "$domains" && die "$host is attached: it is reserved (D-291)"
+    for host in "${RESERVED_HOSTS[@]}"; do
+      cut -d' ' -f1 <<< "$domains" | grep -qxF "$host" && die "$host is attached: it is reserved (D-291)"
     done
     ok "app., staff. and *. attached; the apex, www and mercuriushoa.com aren't"
   fi
@@ -709,7 +1128,11 @@ if begin "Resend: production sends from mail.$HOA_DOMAIN_VALUE"; then
   if real; then [[ "$RESEND_KEY" == re_* ]] || die "that isn't a Resend key"; fi
   vercel_env RESEND_API_KEY production "$RESEND_KEY" sensitive; unset RESEND_KEY
   vercel_env EMAIL_FROM production "Mercurius HOA <no-reply@mail.$HOA_DOMAIN_VALUE>" plain
-  if real && [[ -n "$(preview_mail_problems | grep RESEND || true)" ]]; then die "a preview Resend key appeared: remove it"; fi
+  if real; then
+    lines=$(env_lines) || die "can't read the project's variables"
+    [[ -z "$(config_problems "$lines")" ]] || die "previews aren't safe any more: $(config_problems "$lines" | paste -sd';' -)"
+    ok "still no Resend key on any preview"
+  fi
   mark_done
 fi
 
@@ -746,52 +1169,40 @@ if begin "Production credentials: replace every setup value"; then
   step "Reset database password → Generate → copy → Reset."
   step "Connect → Transaction pooler → copy the URI, with the new password percent-encoded."
   ask_secret PRODUCTION_URL "Production DATABASE_URL (hidden):"
-  if real; then url_for_ref "$PRODUCTION_REF" "$PRODUCTION_URL" || die "that DATABASE_URL isn't for production ($PRODUCTION_REF)"; fi
+  if real; then url_for "$PRODUCTION_REF" "$PRODUCTION_URL" || die "that DATABASE_URL isn't production's ($PRODUCTION_REF)"; fi
   vercel_env DATABASE_URL production "$PRODUCTION_URL" sensitive; unset PRODUCTION_URL
+  DB_PASSWORD_PRODUCTION=""
   mark_done
 fi
 
 # ── 13 · production deployment of this commit ──────────────────────────────
 if begin "Production deployment: this commit, with these variables"; then
   say "Variables reach only deployments built after they were set."
+  require_quiet_hour
   authorise "redeploy production" "a new production deployment of the approved commit"
   open_page "https://vercel.com/$TEAM_SLUG/$PROJECT_NAME/deployments"
   step "The Production deployment of $APPROVED_SHA → ⋯ → Redeploy (build cache unticked). Wait for Ready."
   note "If main has moved past the approved commit, stop: the founder approves the new one first."
-  pause "Ready? Press Enter and it's read back from Vercel."
-  require_all_deployments
+  pause "Ready? Press Enter and what each production address serves is read back from Vercel."
   deployment="-"
-  dry || deployment=$(require_deployment production)
-  if real; then state_set LAUNCH_PRODUCTION_DEPLOYMENT "$deployment"; fi
-  require_protected "app.$HOA_DOMAIN_VALUE" "staff.$HOA_DOMAIN_VALUE" "heronreach-demo.$HOA_DOMAIN_VALUE" \
-                    "no-such-association.$HOA_DOMAIN_VALUE"
+  if real; then
+    served=$(require_serving production "$PRODUCTION_BRANCH" "${PRODUCTION_ALIASES[@]}") || die "production doesn't serve the approved commit"
+    read -r deployment url config <<< "$served"
+    state_set LAUNCH_PRODUCTION_DEPLOYMENT "$deployment"
+    state_set LAUNCH_PRODUCTION_CONFIG "$config"
+    require_protected "app.$HOA_DOMAIN_VALUE" "staff.$HOA_DOMAIN_VALUE" "heronreach-demo.$HOA_DOMAIN_VALUE" \
+                      "no-such-association.$HOA_DOMAIN_VALUE" "https://$url/"
+  fi
   mark_done "$deployment"
 fi
 
 # ── 14 · first staff login, then the presenter (D-247, D-150, D-292) ────────
 if begin "First staff login, then the presenter"; then
-  say "npm run staff:add makes the first staff login only, and refuses once one exists."
-  require_all_deployments
-  ask STAFF_NAME "Your name:" "[A-Za-z][A-Za-z .'-]*"
-  ask STAFF_EMAIL "Your own staff address (not help@, referrals@, staff@ or sales@):" '[^@[:space:]]+@[^@[:space:]]+'
-  if is_shared_address "$STAFF_EMAIL"; then die "$STAFF_EMAIL is a shared mailbox, never a login (D-292)"; fi
+  say "npm run staff:add makes the first staff login only, and refuses once one can sign in."
   if real; then
-    n=$(sb_api READ "$PRODUCTION_REF" "select count(*)::int as n from staff.\"user\" where not sign_in_disabled" | json 'o[0].n') || die "can't count staff logins"
-    [[ "$n" == 0 ]] || die "production already has $n staff login(s): invite from the Staff Console instead"
+    require_still_serving production "$PRODUCTION_BRANCH" "$(state_get LAUNCH_PRODUCTION_DEPLOYMENT)" "$(state_get LAUNCH_PRODUCTION_CONFIG)" "${PRODUCTION_ALIASES[@]}"
   fi
-  authorise "add first staff login" "one staff login in the production database"
-  ask_secret STAFF_PASSWORD "A password for it, 12+ characters (hidden):"
-  ask_secret PRODUCTION_URL "Production DATABASE_URL (hidden, used once):"
-  if dry; then
-    note "(dry run) would run npm run staff:add against production, with MERCURIUS_EMAIL_DOMAINS=$EMAIL_DOMAINS"
-  else
-    url_for_ref "$PRODUCTION_REF" "$PRODUCTION_URL" || die "that DATABASE_URL isn't for production ($PRODUCTION_REF)"
-    DATABASE_URL="$PRODUCTION_URL" MERCURIUS_EMAIL_DOMAINS="$EMAIL_DOMAINS" STAFF_NAME="$STAFF_NAME" \
-      STAFF_EMAIL="$STAFF_EMAIL" STAFF_PASSWORD="$STAFF_PASSWORD" npm run -s staff:add \
-      || die "npm run staff:add refused or failed: its message is above"
-    ok "made the staff login for $STAFF_EMAIL"
-  fi
-  unset STAFF_PASSWORD PRODUCTION_URL
+  bootstrap_staff "$PRODUCTION_REF" production LAUNCH_FIRST_STAFF
   open_page "https://staff.$HOA_DOMAIN_VALUE/"
   check_off "Signed in to the Staff Console and set up your authenticator"
   step "Heron Reach (demo) → invite the presenter as a Manager, at their own personal Mercurius address."
@@ -803,10 +1214,8 @@ fi
 if begin "Security acceptance, signed in, on this deployment"; then
   deployment=$(state_get LAUNCH_PRODUCTION_DEPLOYMENT); deployment="${deployment:-(dry run)}"
   if real; then
-    current=$(require_deployment production)
-    [[ "$current" == "$deployment" ]] || die "production is now deployment $current, not $deployment: redo stage 13"
+    require_still_serving production "$PRODUCTION_BRANCH" "$deployment" "$(state_get LAUNCH_PRODUCTION_CONFIG)" "${PRODUCTION_ALIASES[@]}"
   fi
-  require_all_deployments
   say "Each line is in runbook § Security acceptance, with what it proves. Deployment $deployment."
   check_off "Sign-in works on app. and staff., and each asks for an authenticator code"
   check_off "Role separation: a staff login doesn't open the Workspace; a Manager can't open the Staff Console"
@@ -817,13 +1226,26 @@ if begin "Security acceptance, signed in, on this deployment"; then
   check_off "Files upload and download: Storage works with the new secret key"
   check_off "The daily 13:00 UTC /api/cron/reminder-digest call answered 200 (Vercel logs)"
   check_off "No preview sent e-mail: preview logs show [e-mail] copies only"
+  if real; then
+    require_still_serving production "$PRODUCTION_BRANCH" "$deployment" "$(state_get LAUNCH_PRODUCTION_CONFIG)" "${PRODUCTION_ALIASES[@]}"
+    accepted=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    state_set LAUNCH_ACCEPTED_AT "$accepted"
+    state_set LAUNCH_ACCEPTED_EPOCH "$(date -u +%s)"
+    say "If the founder accepts, they post this line, alone, as a new comment on #75:"
+    printf '\n    %s\n\n' "$(receipt_line "$deployment" "$accepted")"
+    note "It is good for $ACCEPTANCE_MAX_HOURS hours. A later LAUNCH-REVOKE line from the founder withdraws it."
+  fi
   mark_done "$deployment"
 fi
 
 # ── 16 · retire the setup keys (separate operations) ───────────────────────
 if begin "Retire the legacy Supabase keys"; then
-  say "Only now that the app runs on the new secret keys. Each project has its own phrase."
+  say "Only while the accepted deployments still run on the new secret keys. Each project has its own phrase."
   say "Rotating the JWT signing key and deleting keys are not part of this: see the runbook."
+  if real; then
+    require_still_serving production "$PRODUCTION_BRANCH" "$(state_get LAUNCH_PRODUCTION_DEPLOYMENT)" "$(state_get LAUNCH_PRODUCTION_CONFIG)" "${PRODUCTION_ALIASES[@]}"
+    require_still_serving preview "$STAGING_BRANCH" "$(state_get LAUNCH_STAGING_DEPLOYMENT)" "$(state_get LAUNCH_STAGING_CONFIG)" "${STAGING_HOSTS[@]}"
+  fi
   for pair in "staging:$STAGING_REF" "production:$PRODUCTION_REF"; do
     which="${pair%%:*}"; ref="${pair#*:}"
     authorise "disable $which legacy keys" "$which's legacy anon and service_role API keys"
@@ -837,36 +1259,32 @@ fi
 # ── 17 · open production to the public (D-294) ─────────────────────────────
 if begin "Open production to the public"; then
   deployment=$(state_get LAUNCH_PRODUCTION_DEPLOYMENT); deployment="${deployment:-(dry run)}"
-  say "Only with the founder's acceptance on #75 naming deployment $deployment and commit $APPROVED_SHA."
-  ask COMMENT_URL "The founder's acceptance comment on #75 (its URL):" "https://github\\.com/${REPO//./\\.}/issues/75#issuecomment-[0-9]+"
+  config=$(state_get LAUNCH_PRODUCTION_CONFIG)
+  accepted=$(state_get LAUNCH_ACCEPTED_AT)
+  say "Only with the founder's receipt on #75 for deployment $deployment and commit $APPROVED_SHA."
   if real; then
-    comment=$(gh api "repos/$REPO/issues/comments/${COMMENT_URL##*-}") || die "can't read that comment"
-    [[ "$(json 'o.user.login' <<< "$comment")" == "$FOUNDER_GITHUB" ]] || die "that comment isn't the founder's"
-    [[ "$(json 'o.issue_url' <<< "$comment")" == */issues/75 ]] || die "that comment isn't on #75"
-    body=$(json 'o.body' <<< "$comment")
-    [[ "$body" == *"$deployment"* && "$body" == *"$APPROVED_SHA"* ]] || die "the acceptance doesn't name deployment $deployment and commit $APPROVED_SHA"
-    grep -qi "security acceptance" <<< "$body" || die "the comment doesn't record a security acceptance"
-    current=$(require_deployment production)
-    [[ "$current" == "$deployment" ]] || die "production is now deployment $current, not the accepted $deployment"
-    ok "founder's acceptance names this deployment and commit"
+    age=$(( $(date -u +%s) - $(state_get LAUNCH_ACCEPTED_EPOCH) ))
+    (( age < ACCEPTANCE_MAX_HOURS * 3600 )) || die "the security acceptance is older than $ACCEPTANCE_MAX_HOURS hours: redo stage 15"
+    require_still_serving production "$PRODUCTION_BRANCH" "$deployment" "$config" "${PRODUCTION_ALIASES[@]}"
+    staging_url=$(deployment_facts "$(state_get LAUNCH_STAGING_DEPLOYMENT)" | awk '{ print $8 }') || die "can't read the staging deployment"
+    production_url=$(deployment_facts "$deployment" | awk '{ print $8 }') || die "can't read the production deployment"
+    bypass=$(bypass_problems)
+    [[ -z "$bypass" ]] || die "$bypass"
   fi
   require_all_deployments
-  authorise "open production" "Vercel Authentication back to Standard: production domains become public"
+  ask COMMENT_URL "The founder's receipt comment on #75 (its URL):" "https://github\\.com/${REPO//./\\.}/issues/75#issuecomment-[0-9]+"
+  if real; then check_receipt "${COMMENT_URL##*-}" "$deployment" "$accepted"; fi
+  check_off "Deployment Protection Exceptions still list no domain, and no shareable link is active"
+  authorise "open production" "Vercel Authentication to Standard Protection: production domains become public. If any check afterwards fails, this script switches straight back to All Deployments"
   open_page "https://vercel.com/$TEAM_SLUG/$PROJECT_NAME/settings/deployment-protection"
-  step "Vercel Authentication → Standard Protection → Save. Not off: previews stay protected."
-  pause "Saved? Press Enter and it's read back from Vercel."
+  step "Vercel Authentication → Standard Protection → Save. Not off, not the legacy Standard: previews stay protected."
+  pause "Saved? Press Enter and everything is read back."
   if real; then
-    now_protection=$(protection)
-    [[ "$now_protection" == "all_except_custom_domains" ]] \
-      || die "Vercel Authentication is \"$now_protection\": set it to Standard (all_except_custom_domains) or back to All Deployments now"
-    ok "Standard Protection: previews stay protected"
-  fi
-  require_protected "app.$STAGING_DOMAIN" "staff.$STAGING_DOMAIN" "heronreach-demo.$STAGING_DOMAIN"
-  if real; then
-    [[ "$(status_of "https://no-such-association.$HOA_DOMAIN_VALUE/")" == 404 ]] || die "an unknown name serves something"
-    [[ "$(status_of "https://heronreach-demo.$HOA_DOMAIN_VALUE/")" == 200 ]] || die "the demo doesn't answer"
-    robots_of "https://heronreach-demo.$HOA_DOMAIN_VALUE/" | grep -qi noindex || die "the demo isn't marked noindex"
-    ok "unknown names 404; the demo answers, marked noindex"
+    if ! ( post_open_checks "$deployment" "$config" "$staging_url" "$production_url" ); then
+      restore_all_deployments
+      die "opening failed a check and was rolled back to All Deployments: nothing is public"
+    fi
+    ok "open: production domains public, previews and generated addresses still protected"
   fi
   mark_done "$deployment"
 fi

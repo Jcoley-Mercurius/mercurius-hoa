@@ -136,7 +136,9 @@ ask_secret() {
 }
 
 # write_env KEY VALUE upserts KEY='VALUE' into ENV_FILE (replaces any existing
-# line) and sets $KEY. Idempotent. Refuses a symbolic link or anything but a
+# line) and sets $KEY. For local development values only: a hosted, staging or
+# production credential goes straight to the service that uses it, or to a CI
+# secret, and is never written to disk. Idempotent. Refuses a symbolic link or anything but a
 # regular file you own; writes a new file at mode 0600 beside it and renames it
 # into place, so an interrupted write never leaves half a file.
 write_env() {
@@ -217,13 +219,15 @@ banner "Stripe setup"
 # ── Example stage: replace with your real steps ───────────────────────────
 stage "Stripe: API keys"
 say "We'll grab your Stripe test keys and store them for local dev + CI."
+# Local development only: test-mode keys. A live key is never written to disk.
 open_url "https://dashboard.stripe.com/test/apikeys"
 step "On the API keys page, copy the Publishable key (starts pk_test_)."
 ask STRIPE_PUBLISHABLE_KEY "Paste the publishable key:"
 step "Click 'Reveal test key' on the Secret key row, then copy it."
 ask_secret STRIPE_SECRET_KEY "Paste the secret key:"
 write_env STRIPE_PUBLISHABLE_KEY "$STRIPE_PUBLISHABLE_KEY"
-write_env STRIPE_SECRET_KEY "$STRIPE_SECRET_KEY"
+[[ "$STRIPE_SECRET_KEY" == sk_test_* ]] || { warn "that isn't a test key: live keys never go in $ENV_FILE"; exit 1; }
+write_env STRIPE_SECRET_KEY "$STRIPE_SECRET_KEY"   # local development only
 set_secret STRIPE_SECRET_KEY "$STRIPE_SECRET_KEY"   # CI needs this one
 # ──────────────────────────────────────────────────────────────────────────
 
