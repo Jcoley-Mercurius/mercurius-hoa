@@ -59,7 +59,7 @@ export const NOT_FIRST_STAFF_LOGIN =
   "A staff member can already sign in, so invite this one from the Staff Console's Staff page (D-247).";
 
 /**
- * Counts the staff logins that can sign in: not disabled (a fictional actor,
+ * Whether a staff login `u` can sign in: not disabled (a fictional actor,
  * D-152, never can) and not removed (D-247). The bootstrap policy is "no usable
  * staff login", not "no staff login ever". The launch wizard (#75) runs this exact
  * text through Supabase's read-only query endpoint, whose role may not call
@@ -67,8 +67,10 @@ export const NOT_FIRST_STAFF_LOGIN =
  * spells it. A login at a shared mailbox (D-292) counts: it must be disabled, not
  * worked around, before a bootstrap.
  */
-export const USABLE_STAFF_LOGINS_SQL =
-  `select count(*)::int as n from staff."user" u where not u.sign_in_disabled and coalesce((select c.change from staff.membership_change c where c.staff_id = u.id order by c.sequence desc limit 1), '') <> 'removed'`;
+export const USABLE_STAFF_LOGIN = `not u.sign_in_disabled and coalesce((select c.change from staff.membership_change c where c.staff_id = u.id order by c.sequence desc limit 1), '') <> 'removed'`;
+
+/** The count of usable staff logins, over `staff."user" u`. */
+export const USABLE_STAFF_LOGINS_SQL = `select count(*)::int as n from staff."user" u where ${USABLE_STAFF_LOGIN}`;
 
 /**
  * Makes a staff login as the database owner. Returns its id. The operator's
