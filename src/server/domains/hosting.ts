@@ -64,6 +64,14 @@ export class HostingFailed extends Error {
   }
 }
 
+/** Hosting isn't set up in this deployment, so trying again won't help (D-290). */
+export class HostingUnavailable extends HostingFailed {
+  constructor() {
+    super("Connecting an Association's own domain isn't available yet. Its Mercurius subdomain keeps working.");
+    this.name = "HostingUnavailable";
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Vercel
 // ---------------------------------------------------------------------------
@@ -294,16 +302,35 @@ export class FakeDomainHosting implements DomainHosting {
 // ---------------------------------------------------------------------------
 
 /**
- * Vercel when its settings are present. Without them the fake is used, which is
- * only allowed outside production, or on the end-to-end test server, which says
- * so with HOA_FAKE_DOMAIN_HOSTING.
+ * Hosting for a deployment with no Vercel token (D-290). Association subdomains
+ * need no hosting call: the wildcard domain serves them (D-119). Only an own
+ * domain does, and every such call is refused, so nothing is recorded.
+ */
+export class UnavailableDomainHosting implements DomainHosting {
+  async connect(): Promise<DomainSetup> {
+    throw new HostingUnavailable();
+  }
+
+  async check(): Promise<DomainSetup> {
+    throw new HostingUnavailable();
+  }
+
+  async release(): Promise<void> {
+    throw new HostingUnavailable();
+  }
+}
+
+/**
+ * Vercel when its settings are present. Without them, outside production (or on
+ * the end-to-end test server, which says so with HOA_FAKE_DOMAIN_HOSTING) the
+ * fake stands in; in production own domains are unavailable (D-290).
  */
 export function defaultDomainHosting(): DomainHosting {
   const token = process.env.VERCEL_API_TOKEN;
   const projectId = process.env.VERCEL_PROJECT_ID;
   if (token && projectId) return vercelHosting({ token, projectId, teamId: process.env.VERCEL_TEAM_ID || null });
-  if (process.env.NODE_ENV === "production" && process.env.HOA_FAKE_DOMAIN_HOSTING !== "1") {
-    throw new Error("VERCEL_API_TOKEN and VERCEL_PROJECT_ID must be set in production.");
+  if (process.env.NODE_ENV !== "production" || process.env.HOA_FAKE_DOMAIN_HOSTING === "1") {
+    return new FakeDomainHosting({ configuredOnCheck: true });
   }
-  return new FakeDomainHosting({ configuredOnCheck: true });
+  return new UnavailableDomainHosting();
 }

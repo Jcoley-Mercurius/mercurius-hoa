@@ -2,6 +2,7 @@ import type { Clock } from "@/server/clock/clock";
 import type { Database } from "@/server/db/database";
 import { databaseUrl, peopleAuthSecret, workspaceOrigin } from "@/server/env";
 import { createLoginAuth, type LoginAuth } from "@/server/logins/login-auth";
+import { isSharedMailbox } from "@/server/people/addresses";
 import { deliverEmails, recordEmail } from "@/server/mail/outbox";
 import type { MailTransport } from "@/server/mail/transport";
 
@@ -14,6 +15,9 @@ import type { MailTransport } from "@/server/mail/transport";
  * It is configured once per surface a person signs in on: the Workspace, and an
  * Association's own address for the Owner Area. The logins are the same; only
  * the cookies differ, so a session never crosses addresses (D-119).
+ *
+ * A shared Mercurius mailbox is never a login (D-292): a login made at one before
+ * that rule holds no session and is sent no reset link (#203).
  */
 export function createPeopleAuth({
   database,
@@ -38,8 +42,9 @@ export function createPeopleAuth({
     secret: peopleAuthSecret(),
     issuer: "Mercurius HOA",
     connectionString,
+    mayHoldSession: ({ email }) => !isSharedMailbox(email),
     async sendResetPassword({ user, token }) {
-      if (user.signInDisabled) return;
+      if (user.signInDisabled || isSharedMailbox(user.email)) return;
       const link = `${workspaceOrigin()}/reset-password/${token}`;
       const message = await database.outsideAssociation((tx) =>
         recordEmail(tx, {

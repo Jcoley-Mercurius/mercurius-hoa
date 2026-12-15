@@ -10,7 +10,7 @@ import type { Database, Tx } from "@/server/db/database";
 import type { EmailToSend } from "@/server/mail/outbox";
 import { workspaceOrigin } from "@/server/env";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
-import { isFictionalAddress, isMercuriusAddress, normaliseEmail } from "./addresses";
+import { isFictionalAddress, isMercuriusAddress, isSharedMailbox, normaliseEmail, SHARED_MAILBOX_REFUSAL } from "./addresses";
 import { invitationExpiry, managerInvitationStatus, type ManagerInvitationStatus } from "./invitation-status";
 
 /**
@@ -284,12 +284,18 @@ function refuseUnlessOpen(command: string, status: ManagerInvitationStatus) {
 }
 
 export function refuseMercuriusAddressOnLiveAssociation(command: string, email: string, demo: boolean) {
+  refuseSharedMailbox(command, email);
   if (!demo && isMercuriusAddress(email)) {
     throw new CommandRefused(
       command,
       "A Mercurius e-mail address can be a Manager only of a demo Association (ADR-0001).",
     );
   }
+}
+
+/** A shared Mercurius mailbox is never a login, on a demo or not (D-292). */
+export function refuseSharedMailbox(command: string, email: string) {
+  if (isSharedMailbox(email)) throw new CommandRefused(command, SHARED_MAILBOX_REFUSAL);
 }
 
 // ---------------------------------------------------------------------------

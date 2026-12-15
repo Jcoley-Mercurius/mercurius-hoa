@@ -31,7 +31,7 @@ import {
   resendManagerInvitationFromConsole,
 } from "@/server/staff-console/associations";
 import { createStaffConsoleDatabase } from "@/server/staff-console/database";
-import { addStaffLogin, staffLoginProblem } from "@/server/staff-console/logins";
+import { addStaffLogin, NOT_FIRST_STAFF_LOGIN, staffLoginProblem } from "@/server/staff-console/logins";
 import {
   createStaffServices,
   requestStaffPasswordReset,
@@ -151,6 +151,63 @@ describe("staff logins (D-126)", () => {
     await expect(addStaffLogin({ name: "Pat", email: "pat@test.invalid", password: PASSWORD })).rejects.toThrow(
       "Mercurius e-mail address",
     );
+  });
+
+  it("are made by the operator's script only while no staff member can sign in (D-247)", async () => {
+    await addStaffLogin({ name: "First", email: staffEmail(), password: PASSWORD }); // someone can sign in now
+    const email = staffEmail();
+    await expect(addStaffLogin({ name: "Second", email, password: PASSWORD }, { onlyFirst: true })).rejects.toThrow(
+      NOT_FIRST_STAFF_LOGIN,
+    );
+    const client = new pg.Client({ connectionString: databaseUrl() });
+    await client.connect();
+    try {
+      const { rows } = await client.query(`select 1 from staff."user" where email = $1`, [email]);
+      expect(rows).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  it("make the operator's script wait for a bootstrap in progress before it counts", async () => {
+    // Another transaction holds the lock a bootstrap takes. The script must queue
+    // behind it, not count while that transaction may still add a login. (This
+    // database already has usable logins, so once it may count, it refuses.)
+    const first = new pg.Client({ connectionString: databaseUrl() });
+    await first.connect();
+    const email = staffEmail();
+    try {
+      await first.query("begin");
+      await first.query('lock table staff."user" in share row exclusive mode');
+      let settled = false;
+      const second = addStaffLogin({ name: "Second", email, password: PASSWORD }, { onlyFirst: true }).finally(() => {
+        settled = true;
+      });
+      second.catch(() => undefined);
+      // It hashes its password, then queues for the lock: it can't count while
+      // the other may still add a login.
+      const watcher = new pg.Client({ connectionString: databaseUrl() });
+      await watcher.connect();
+      try {
+        for (let waited = 0; ; waited += 100) {
+          const { rows } = await watcher.query<{ n: number }>(
+            `select count(*)::int as n from pg_locks l
+             where l.relation = 'staff."user"'::regclass and not l.granted`,
+          );
+          if (rows[0]!.n > 0) break;
+          if (waited > 30_000) throw new Error("The script never queued for the lock.");
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      } finally {
+        await watcher.end();
+      }
+      expect(settled).toBe(false);
+      await first.query("commit");
+      await expect(second).rejects.toThrow(NOT_FIRST_STAFF_LOGIN);
+    } finally {
+      await first.query("rollback").catch(() => undefined);
+      await first.end();
+    }
   });
 
   it("refuse a non-Mercurius address as a wrong password", async () => {

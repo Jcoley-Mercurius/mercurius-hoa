@@ -18,6 +18,7 @@ import {
   loginForEmail,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
+  refuseSharedMailbox,
 } from "@/server/people/invitations";
 import { loadRoster } from "@/server/roster/store";
 import { rosterPersonFacts, suspensionInForce, type RosterPerson, type RosterPersonFacts } from "./access";
@@ -109,6 +110,7 @@ export async function sendOwnerInvitation(
   email: string,
   accessRequestId: string | null = null,
 ): Promise<{ invitationId: string; token: string; expiresAt: Date }> {
+  refuseSharedMailbox(command, email);
   // A fictional person's login can't sign in, so it can't accept for itself:
   // only a demo's seed, acting for them, invites one (D-150).
   const login = await loginForEmail(tx, email);
@@ -350,6 +352,7 @@ export const acceptOwnerInvitation = defineCommand<AcceptOwnerInvitationInput, {
       );
     }
 
+    refuseSharedMailbox(this.name, invitation.email);
     const login = await loginForEmail(tx, invitation.email);
     let newLogin: NewOwnerLogin["kind"] | null = null;
     if (login) {

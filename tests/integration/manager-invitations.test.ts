@@ -277,6 +277,17 @@ describe("Mercurius e-mail addresses (D-150, ADR-0001)", () => {
   });
 });
 
+describe("shared Mercurius mailboxes (D-292)", () => {
+  it("are refused as a Manager even of a demo, and nothing is sent", async () => {
+    const { run, mailer } = setup();
+    const { associationId } = await createTestAssociation(run, { demo: true });
+    for (const email of ["referrals@mercuriusmarketplace.com", "help@mercuriusmarketplace.com"]) {
+      await expect(run(inviteManager, STAFF, { associationId, email })).rejects.toThrow(/shared Mercurius mailbox.*D-292/);
+      expect(mailer.to(email)).toEqual([]);
+    }
+  });
+});
+
 describe("demo e-mail (D-151)", () => {
   it("keeps messages to fictional people as not sent, and sends to real Managers", async () => {
     const { run, mailer, clock } = setup();

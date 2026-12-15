@@ -5,7 +5,7 @@ import { sql } from "kysely";
 import { CommandRefused } from "@/server/commands/command";
 import { staffOrigin } from "@/server/env";
 import { keptCopy, type PendingEmail } from "@/server/mail/outbox";
-import { isMercuriusAddress, normaliseEmail } from "@/server/people/addresses";
+import { isMercuriusAddress, isSharedMailbox, normaliseEmail, SHARED_MAILBOX_REFUSAL } from "@/server/people/addresses";
 import { invitationExpiry } from "@/server/people/invitation-status";
 import { formatExpiry, hashInvitationToken, newInvitationToken } from "@/server/people/invitations";
 import type { Refusal, Request } from "@/server/people/sign-in";
@@ -158,6 +158,7 @@ export function checkNewStaffInvitation(input: NewStaffInvitation): Partial<Reco
   if (!input.email.trim()) problems.email = "Enter your colleague's Mercurius e-mail address.";
   else if (!email) problems.email = `"${input.email.trim()}" is not an e-mail address.`;
   else if (!isMercuriusAddress(email)) problems.email = "A staff member needs a Mercurius e-mail address (D-126).";
+  else if (isSharedMailbox(email)) problems.email = SHARED_MAILBOX_REFUSAL;
   return problems;
 }
 
@@ -246,6 +247,8 @@ export async function resendStaffInvitation(
 ): Promise<{ invitationId: string; email: string }> {
   const previous = (await listPendingStaffInvitations(services)).find((i) => i.id === invitationId);
   if (!previous) throw new CommandRefused(RESEND, CHANGED);
+  // An invitation made to a shared mailbox before D-292 is never sent again (#203).
+  if (isSharedMailbox(previous.email)) throw new CommandRefused(RESEND, SHARED_MAILBOX_REFUSAL);
   const now = services.clock.now();
   try {
     const written = await issue(services, staff, previous.name, previous.email, (written) =>

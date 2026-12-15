@@ -6,7 +6,7 @@ import { getDeparture, listMercuriusActivity } from "@/server/associations/queri
 import { FakeClock } from "@/server/clock/clock";
 import { CommandRefused, createCommandRunner, READ_ONLY } from "@/server/commands/command";
 import { createDatabase } from "@/server/db/database";
-import { FAKE_APEX_IP, FAKE_CNAME, FakeDomainHosting } from "@/server/domains/hosting";
+import { FAKE_APEX_IP, FAKE_CNAME, FakeDomainHosting, UnavailableDomainHosting } from "@/server/domains/hosting";
 import { MemoryTransport } from "@/server/mail/transport";
 import { exportRecords } from "@/server/records-export/export";
 import { exportRoster } from "@/server/roster/commands";
@@ -123,6 +123,29 @@ describe("changing the subdomain", () => {
 });
 
 describe("an own domain", () => {
+  it("is refused, recording nothing, where hosting has no Vercel token, and the subdomain still changes (D-290)", async () => {
+    const world = await setUp();
+    const { staff, associationId } = world;
+    const services = createStaffServices({
+      database: staffDatabase,
+      clock: world.clock,
+      mailer: new MemoryTransport(),
+      hosting: new UnavailableDomainHosting(),
+    });
+    const domain = `${uniqueSubdomain("own")}.example`;
+
+    // Refused as it is, with no "try again": trying again won't help.
+    await expect(connectOwnDomain(services, staff, associationId, domain)).rejects.toThrow(
+      /^Connecting an Association's own domain isn't available yet\. Its Mercurius subdomain keeps working\.$/,
+    );
+    expect((await getAssociationSetup(staffDatabase, associationId, new Date()))?.ownDomain).toBeNull();
+
+    // A subdomain is the wildcard's, so changing it needs no hosting call (D-119).
+    const subdomain = uniqueSubdomain("moved");
+    await changeSubdomain(services, staff, associationId, subdomain);
+    expect((await getAssociationSetup(staffDatabase, associationId, new Date()))?.subdomain).toBe(subdomain);
+  });
+
   it("is connected on hosting, shows its DNS records, and is redirected to once a check finds it configured", async () => {
     const world = await setUp();
     const { services, staff, hosting, associationId, subdomain } = world;

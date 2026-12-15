@@ -3,7 +3,7 @@ import { sql } from "kysely";
 import { normaliseOwnDomain, ownDomainProblem, subdomainProblem } from "@/lib/routing/address";
 import { CommandRefused, READ_ONLY } from "@/server/commands/command";
 import type { Tx } from "@/server/db/database";
-import { HostingFailed, otherFormOf, type DnsRecord } from "@/server/domains/hosting";
+import { HostingFailed, HostingUnavailable, otherFormOf, type DnsRecord } from "@/server/domains/hosting";
 import { hoaDomain } from "@/server/env";
 import { subdomainHeld } from "./associations";
 import { isPostgresError } from "./database";
@@ -119,6 +119,7 @@ async function callHosting<T>(command: string, work: () => Promise<T>): Promise<
   try {
     return await work();
   } catch (error) {
+    if (error instanceof HostingUnavailable) throw new CommandRefused(command, error.message);
     if (error instanceof HostingFailed) {
       throw new CommandRefused(command, `${error.message} Nothing has changed; try again in a few minutes.`);
     }

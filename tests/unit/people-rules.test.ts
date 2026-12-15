@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import { withheldAsDemonstration } from "@/server/mail/outbox";
-import { isFictionalAddress, isMercuriusAddress, normaliseEmail } from "@/server/people/addresses";
+import {
+  isFictionalAddress,
+  isMercuriusAddress,
+  isSharedMailbox,
+  mayBeStaffLogin,
+  normaliseEmail,
+  SHARED_MAILBOX_REFUSAL,
+} from "@/server/people/addresses";
 import { invitationExpiry, invitationStatus, managerInvitationStatus } from "@/server/people/invitation-status";
 import { readCode } from "@/server/people/sign-in";
 import { describeWait, secondsToWait } from "@/server/people/throttle";
@@ -98,6 +105,25 @@ describe("addresses", () => {
     expect(isMercuriusAddress("a@mercuriusmarketplace.com", ["mercuriusmarketplace.com"])).toBe(true);
     expect(isMercuriusAddress("a@sales.mercuriusmarketplace.com", ["mercuriusmarketplace.com"])).toBe(true);
     expect(isMercuriusAddress("a@notmercuriusmarketplace.com", ["mercuriusmarketplace.com"])).toBe(false);
+  });
+
+  it("knows a shared Mercurius mailbox at every Mercurius domain, and nothing else (D-292)", () => {
+    const domains = ["mercuriusmarketplace.com", "mercuriuscommunities.com", "mercuriushoa.com"];
+    for (const mailbox of ["help", "referrals", "staff", "sales"]) {
+      for (const domain of domains) expect(isSharedMailbox(`${mailbox}@${domain}`, domains)).toBe(true);
+    }
+    expect(isSharedMailbox("referrals@mail.mercuriuscommunities.com", domains)).toBe(true);
+    expect(isSharedMailbox("jcoley@mercuriuscommunities.com", domains)).toBe(false);
+    expect(isSharedMailbox("sales.lead@mercuriuscommunities.com", domains)).toBe(false);
+    expect(isSharedMailbox("help@example.com", domains)).toBe(false);
+  });
+
+  it("lets only a personal Mercurius address be a staff login (D-126, D-292)", () => {
+    const domains = ["mercuriuscommunities.com"];
+    expect(mayBeStaffLogin("morgan@mercuriuscommunities.com", domains)).toBe(true);
+    expect(mayBeStaffLogin("staff@mercuriuscommunities.com", domains)).toBe(false);
+    expect(mayBeStaffLogin("morgan@example.com", domains)).toBe(false);
+    expect(SHARED_MAILBOX_REFUSAL).toMatch(/D-292/);
   });
 
   it("knows a fictional address", () => {

@@ -35,6 +35,14 @@ describe("surfaceForHost", () => {
     expect(surfaceForHost(host, "mercuriushoa.com")).toEqual(expected);
   });
 
+  it("serves the protected staging addresses only where HOA_DOMAIN is the staging domain (#75)", () => {
+    const staging = "staging.mercuriuscommunities.com";
+    expect(surfaceForHost(`app.${staging}`, staging)).toEqual({ kind: "workspace" });
+    expect(surfaceForHost(`heronreach-demo.${staging}`, staging)).toEqual({ kind: "site", subdomain: "heronreach-demo" });
+    expect(surfaceForHost(`app.${staging}`, "mercuriuscommunities.com")).toEqual({ kind: "none" });
+    expect(surfaceForHost(staging, "mercuriuscommunities.com")).toEqual({ kind: "none" });
+  });
+
   it("ignores the port, as on localhost", () => {
     expect(surfaceForHost("heronreach-demo.localhost:3000", "localhost")).toEqual({
       kind: "site",
@@ -153,6 +161,7 @@ describe("subdomainProblem", () => {
     ["app", "reserved"],
     ["staff", "reserved"],
     ["www", "reserved"],
+    ["staging", "reserved"],
     ["-leading", "malformed"],
     ["trailing-", "malformed"],
     ["Upper", "malformed"],
