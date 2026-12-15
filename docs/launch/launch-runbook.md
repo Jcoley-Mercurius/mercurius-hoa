@@ -2,7 +2,7 @@
 
 For the founder, who authorises each hosted change, and for the independent reviewer of `scripts/launch-wizard.sh`.
 
-- **Decisions:** D-290 to D-295 are approved. D-296 (protected staging addresses) and D-297 (recovery by reconstruction while the databases hold fixtures only) are proposed. All are in `docs/product/decisions.md`. The wizard reads that file in the approved commit: stage 3 stops unless D-297 is in its Approved section, and stage 4 unless D-296 is.
+- **Decisions:** D-290 to D-297 are approved, D-296 (protected staging addresses) and D-297 (recovery by reconstruction while the databases hold fixtures only) on 2026-12-14. All are in `docs/product/decisions.md`. The wizard reads that file in the approved commit: stage 3 stops unless D-297 is in its Approved section, and stage 4 unless D-296 is.
 - **Facts:** checked read-only on 2026-12-14.
 - **Status:** nothing here has been run against a hosted service. HOA-LAUNCH-001A authorises repository work, tests and read-only investigation only. The [hosted interfaces](#hosted-interfaces-the-wizard-relies-on) still to confirm need a separately authorised read-only readback.
 
@@ -72,7 +72,7 @@ The wizard installs nothing and signs in to nothing.
 | 4 | Preview and staging | `configure preview`, `replace preview secrets`, `new staging storage key` | Preview variables, removing every Preview `RESEND_API_KEY` and every branch override of a guarded variable; the three staging domains on branch `release` | D-296 approved; each write and removal read back (one preview-wide entry, of the intended kind); no guarded variable shared with production; the domains and their branch; protection | Re-set or remove each variable; remove the domains |
 | 5 | Migrate staging | `migrate staging` | `supabase db push` on staging, after a `--dry-run` plan | Dumps unchanged; staging still fixtures only; inventory exact afterwards; a failure or a partial apply stops the run | [Recovery](#recovery-strategy) |
 | 6 | Staging acceptance | `deploy staging`, `add staging staff login` | The `release` branch and its Preview deployment; one staff login in staging | All three staging addresses serve one READY deployment of the approved commit from `release`, built after the last Preview variable change; they and its generated URL refuse unauthenticated requests; Heron Reach in staging; five signed-in checks; the deployment and its variable fingerprint are recorded | Redeploy |
-| 7 | Migrate production | `migrate production` | `supabase db push` on production | Staging still serves the stage 6 deployment with the same variables, on the exact schema; production fixtures only; dumps unchanged; not within 30 minutes of the 13:00 UTC digest; exact inventory afterwards | [Recovery](#recovery-strategy) |
+| 7 | Migrate production | `migrate production` | `supabase db push` on production | Staging still serves the stage 6 deployment with the same variables, on the exact schema; production fixtures only; dumps unchanged; not between 12:30 and 14:30 UTC, while the daily digest may run; exact inventory afterwards | [Recovery](#recovery-strategy) |
 | 8 | Domains | `attach domains` | `app.`, `staff.` and `*.` on mercurius-hoa; `HOA_DOMAIN` and `MERCURIUS_EMAIL_DOMAINS` on production | All three on production with no branch; the apex, `www` and `mercuriushoa.com` not attached; each name answers only Vercel's sign-in | Remove the domains |
 | 9 | Google Workspace | `set up workspace mail` | Secondary domain, apex MX, SPF, DKIM and DMARC (`p=none`), Groups, the `jcoley@` alias | Confirmed by the founder | Delete the records |
 | 10 | Resend | `set up resend` | A free account of its own; `mail.` records; a sending-only key on production | The key looks like a Resend key; still nothing unsafe on Preview | Revoke the key |
@@ -111,6 +111,24 @@ The wizard calls each service only in the forms below. The test harness's stubs 
 | An unauthenticated visitor | `curl -s -o /dev/null -D - URL`, no redirects followed | Vercel's Vercel Authentication docs describe a redirect to Vercel's login, with no status code | What a protected address answers today: a 401 from `server: Vercel`, or a redirect to `https://vercel.com/sso-api` or `https://vercel.com/login`. The wizard accepts only these, and refuses a 403 and anything marked `x-vercel-mitigated` (the firewall) |
 | The founder's receipt | `gh api repos/Jcoley-Mercurius/mercurius-hoa/issues/comments/ID`; `gh api --paginate --slurp repos/…/issues/75/comments` | GitHub REST API; gh 2.x | `user.id` 284688086 and `author_association` `OWNER` for the founder's comments on #75 |
 | Supabase reads | `GET /v1/projects/REF`; `GET …/database/migrations`; `POST …/database/query/read-only` with fixed, aggregate-only SQL | Supabase Management API | Nothing new: used read-only on 2026-12-14 |
+
+### Readback, 2026-12-14 (read-only, founder-authorised)
+
+Read through Vercel's API (the Vercel connector), `curl` without credentials, and `gh`. Nothing was changed, and no variable value was decrypted.
+
+| Item | Found | For the wizard |
+|---|---|---|
+| Project | `mercurius-hoa`, `prj_dM7Ui47EBd4jzXwKvkHFDKw3AkAq`, account `team_zluDhTEetiYkyTDXePcbq3Tj` | As expected |
+| Protection | `ssoProtection: { enabled: true, deploymentType: "all_except_custom_domains" }`; Password Protection and Trusted IPs off | The value the wizard calls Standard. Stage 2 changes it to `all`. |
+| `link.*`, `protectionBypass`, `optionsAllowlist` | Not in the connector's project view, and the Vercel CLI isn't installed on this machine | **Still to confirm**, with `vercel api /v9/projects/prj_… -X GET -q teamId=… --raw` on the founder's machine. Until then: preflight's `check_project` stops if `link.*` is missing or differs, but `bypass_problems` reads an absent `protectionBypass` or `optionsAllowlist` as none, so their absence must be confirmed, not assumed. |
+| Variables | 14 entries, each with `id`, `key`, `target`, `type`, `updatedAt`; no Git-branch entries; no `RESEND_API_KEY`, `VERCEL_API_TOKEN` or test switch | **`MERCURIUS_STAFF_EMAIL` is one entry for production and preview.** Preflight warns; stage 4 stops until it is split in the dashboard (untick Preview), then sets Preview's own. `VERCEL_PROJECT_ID` and `VERCEL_TEAM_ID` are shared too, which is harmless: they aren't guarded and hold no secret. |
+| Domains | Only `mercurius-hoa.vercel.app`, with `pagination` | As expected |
+| Alias | `/aliases/mercurius-hoa.vercel.app` gives `projectId` and `deploymentId` (`dpl_4Nigqzxy5Kam9AJNBaHe6TAweASi`) | The fields `alias_target` reads |
+| Deployment | `readyState` READY, `target` production, `meta.githubCommitSha` `1d914bb…` (#196's merge), `meta.githubCommitRef` main, `createdAt`, `url` | The fields `deployment_facts` reads. The connector shows `project.id`; the REST API documents `projectId`, which the wizard reads: confirm with the same `vercel api` call. |
+| Signed-out answer, generated URLs | `302`, `location: https://vercel.com/sso-api?url=…`, `server: Vercel`, `x-robots-tag: noindex` | Matches what `require_protected` accepts |
+| Signed-out answer, `mercurius-hoa.vercel.app` | **`500` from the app, `server: Vercel`.** Under Standard, the production `.vercel.app` address is public. The runtime log shows why it fails: `HOA_DOMAIN must be set in production`, in middleware, on every request (21 in 24 hours, 4 visitors). | Fails closed: nothing is served. Stage 2 (All Deployments) puts it behind sign-in. After stage 17 it is public again, under a name outside `HOA_DOMAIN`, so it serves nothing. |
+| Cron | `/api/cron/reminder-digest` ran at 13:56 UTC and failed: `RESEND_API_KEY must be set in production` | Quiet window widened to 12:30–14:30 UTC |
+| #75 comments | 7, all by `Jcoley-Mercurius`, id 284688086, `OWNER`; `--paginate --slurp` returns an array of pages; each comment has `id`, `user`, `author_association`, `issue_url`, `created_at`, `updated_at`, `body` | The fields `check_receipt` reads |
 
 **On the protection values.** Vercel's Deployment Protection docs list `all_except_custom_domains` as Standard Protection and `prod_deployment_urls_and_all_previews` as "(Legacy) Standard Protection". Stage 17 requires the first after the switch, and treats the second, `none`, or anything else as a failed check and rolls back. The readback should confirm which value the dashboard's Standard writes today.
 
@@ -179,11 +197,11 @@ Missing from both databases, in order. Each file runs in its own transaction und
 There is no top-level DML: every insert or update sits inside a function body. The deployed `main` code already calls the recreated functions, which is why production's Staff Console can't work until stage 7.
 
 
-**Who runs against the new schema while the old code is deployed.** From stage 7 until stage 13's redeploy, production's deployed `main` code meets the migrated schema. Only two callers can reach it in that window: team members signed in to Vercel (production is behind All Deployments from stage 2), and the daily `/api/cron/reminder-digest` at 13:00 UTC. Stages 7 and 13 refuse to start within half an hour of 13:00 UTC. Staging is the same: from stage 5, only signed-in team members reach Preview deployments, including older ones still running the previous code.
+**Who runs against the new schema while the old code is deployed.** From stage 7 until stage 13's redeploy, production's deployed `main` code meets the migrated schema. Only two callers can reach it in that window: team members signed in to Vercel (production is behind All Deployments from stage 2), and the daily `/api/cron/reminder-digest` at 13:00 UTC. Stages 7 and 13 refuse to start between 12:30 and 14:30 UTC: Vercel runs the digest at some point in the 13:00 hour (13:56 on 2026-12-14). Staging is the same: from stage 5, only signed-in team members reach Preview deployments, including older ones still running the previous code.
 
 ## Recovery strategy
 
-**While both databases hold fixtures only (D-297, proposed).** Before launch neither database holds anything real. Recovery is reconstruction, not a tested restore:
+**While both databases hold fixtures only (D-297).** Before launch neither database holds anything real. Recovery is reconstruction, not a tested restore:
 
 | What | How |
 |---|---|
@@ -274,7 +292,7 @@ The local gateway, like Supabase's, ignores a `Bearer sb_…` header, so locally
 
 ## Cron
 
-`vercel.json` schedules `/api/cron/reminder-digest` at `0 13 * * *`: once a day, at 13:00 UTC. Vercel calls the production deployment, and doesn't follow redirects. Stages 7 and 13 keep clear of it.
+`vercel.json` schedules `/api/cron/reminder-digest` at `0 13 * * *`: once a day, at 13:00 UTC. Vercel calls the production deployment, at some point in that hour, and doesn't follow redirects. On 2026-12-14 it ran at 13:56 and reached the app under Standard Protection (it then failed: `RESEND_API_KEY must be set in production`). Whether it passes All Deployments is still unknown: the stage 15 check answers that. Stages 7 and 13 keep clear of 12:30–14:30 UTC.
 
 ## Infrastructure cost register
 
@@ -307,7 +325,6 @@ No new spending is authorised.
 
 **Protected founder demonstration** (milestone 1):
 
-- the founder approves D-296 and D-297, in the commit to be run;
 - a separately authorised read-only readback confirms the [hosted interfaces](#hosted-interfaces-the-wizard-relies-on);
 - PR "launch runtime" (#202, #203, D-290, first-only `staff:add`, `staging` reserved) is reviewed and merged, then this PR;
 - the founder names the approved commit;
@@ -338,7 +355,7 @@ Not blocking: own domains (#199), Turnstile on own domains (#197), the logo (#20
 
 Each item is a separate founder authorisation, in this order. Nothing may start before the one above it.
 
-1. Approve or amend D-296 and D-297. Authorise the read-only readback of the hosted interfaces.
+1. Approve D-296 and D-297 (done, 2026-12-14). Authorise the read-only readback of the hosted interfaces (done, 2026-12-14; results in [Hosted interfaces](#hosted-interfaces-the-wizard-relies-on)).
 2. Merge the runtime PR, then the wizard PR, after independent review.
 3. Name the approved commit (40 characters) on #75.
 4. Stage 2: `protect all deployments`.
@@ -380,4 +397,4 @@ Each row answers a finding of the independent re-review. Tests are in `scripts/l
 | Redo kept auxiliary evidence | Redo clears deployments, fingerprints, acceptance time and backup folder of the stages it invalidates | `evidence_of`, `invalidate_from` | "redoing a stage clears what rests on it" |
 | Template stores a secret | `write_env` is documented as local development only; the example accepts only a Stripe test key | `.agents/skills/wizard/template.sh` | ShellCheck in CI |
 | Lenient stubs | Strict stubs for every tool; unknown forms fail every case | harness | every case |
-| Cron during migration | Stages 7 and 13 refuse within half an hour of 13:00 UTC | `require_quiet_hour` | "production isn't migrated beside the 13:00 UTC digest" |
+| Cron during migration | Stages 7 and 13 refuse between 12:30 and 14:30 UTC, as the digest ran at 13:56 | `require_quiet_hour` | "production isn't migrated beside the 13:00 UTC digest" |

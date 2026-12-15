@@ -430,7 +430,11 @@ run token "$(input < /dev/null)" --preflight
 status_is 1; has "refuses a Vercel token (D-290)" 'VERCEL_API_TOKEN is set' "$OUT"
 fresh; printf '{"envs":[{"id":"e1","key":"HOA_DOMAIN","target":["production","preview"],"type":"plain","updatedAt":1}]}' > "$W/envs.json"
 run sharedenv "$(input < /dev/null)" --preflight
-status_is 1; has "refuses one entry shared by production and preview" 'HOA_DOMAIN is one entry shared by production and preview' "$OUT"
+status_is 0; has "warns of one entry shared by production and preview" 'HOA_DOMAIN is one entry shared by production and preview: split it' "$OUT"
+fresh; node -e 'const f=process.env.W+"/envs.json",fs=require("fs"),o=JSON.parse(fs.readFileSync(f));o.envs.push({id:"env_s",key:"MERCURIUS_STAFF_EMAIL",target:["production","preview"],type:"plain",updatedAt:1});fs.writeFileSync(f,JSON.stringify(o))'
+run sharedstage4 "$(answers 4 | input)" --approved-sha "$SHA"
+status_is 1; has "and stage 4 stops on it before changing anything" "MERCURIUS_STAFF_EMAIL is one entry shared by production and preview: split it by hand first" "$OUT"
+hasnt "nothing set or removed" "env add|env remove" "$LOG"
 fresh; printf '{"envs":[{"id":"e1","key":"HOA_FAKE_HUMAN_CHECK","target":["production"],"type":"plain","updatedAt":1}]}' > "$W/envs.json"
 run testswitch "$(input < /dev/null)" --preflight
 status_is 1; has "refuses a test switch on production" 'HOA_FAKE_HUMAN_CHECK is set on production' "$OUT"
@@ -449,7 +453,7 @@ status_is 1; has "refuses a Supabase project outside the HOA organisation" "isn'
 hasnt "changed nothing" "$MUTATIONS" "$LOG"
 
 echo "dry run:"
-fresh
+rm -rf "$LH"; fresh
 run dry "$(yes y | head -n 400 | input)" --dry-run
 status_is 0
 has "walks all seventeen stages" "Stage 17/17" "$OUT"
@@ -615,8 +619,8 @@ status_is 1; has "a partial migration stops" "is still missing: 20270103000000" 
 fresh; STUB_LINK_REF=$PROD run wronglink "$(answers 5 | input)" --approved-sha "$SHA"
 status_is 1; has "a link to the wrong project stops" "isn't linked to $STAGING" "$OUT"
 hasnt "before any dump" "db dump" "$LOG"
-launched; STUB_HM=1250 run cron "$(redo 7 | input)" --approved-sha "$SHA" --stage 7
-status_is 1; has "production isn't migrated beside the 13:00 UTC digest" "within half an hour of the 13:00 UTC reminder digest" "$OUT"
+launched; STUB_HM=1356 run cron "$(redo 7 | input)" --approved-sha "$SHA" --stage 7
+status_is 1; has "production isn't migrated while the 13:00 UTC digest may run" "the 13:00 UTC reminder digest may be running" "$OUT"
 hasnt "and isn't touched" "db push" "$LOG"
 launched; dump=$(ls "$(grep '^LAUNCH_BACKUP_DIR=' "$STATE_FILE" | cut -d"'" -f2)"/production-*-data.sql)
 cp "$dump" "$W/dump.keep"; echo tampered >> "$dump"

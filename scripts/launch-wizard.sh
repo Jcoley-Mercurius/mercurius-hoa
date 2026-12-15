@@ -815,12 +815,13 @@ post_open_checks() {
   require_public "https://no-such-association.$HOA_DOMAIN_VALUE/" 404
 }
 
-# The daily reminder digest runs at 13:00 UTC (vercel.json): no schema change
-# while it may be running against the old code.
+# The daily reminder digest is scheduled for 13:00 UTC (vercel.json), and
+# Vercel may run it any time in that hour (it ran at 13:56 on 2026-12-14): no
+# schema change or redeploy while it may be running against the old code.
 require_quiet_hour() {
   dry && return 0
   local hm; hm=$(date -u +%H%M); hm=$((10#$hm))
-  (( hm < 1230 || hm >= 1330 )) || die "it's within half an hour of the 13:00 UTC reminder digest: migrate outside 12:30 to 13:30 UTC"
+  (( hm < 1230 || hm >= 1430 )) || die "the 13:00 UTC reminder digest may be running (Vercel runs it within that hour): come back outside 12:30 to 14:30 UTC"
 }
 
 run_wizard() {
@@ -847,7 +848,9 @@ if [[ -z "$problems" ]]; then ok "previews: no Resend key, no branch override, n
 while IFS= read -r p; do
   [[ -n "$p" ]] || continue
   # Stage 4 removes preview keys and branch overrides; previews stay protected meanwhile.
-  if [[ "$p" == "RESEND_API_KEY on preview"* || "$p" == *"has a preview override"* ]]; then warn "$p: stage 4 removes it"; else bad "$p"; fi
+  if [[ "$p" == "RESEND_API_KEY on preview"* || "$p" == *"has a preview override"* ]]; then warn "$p: stage 4 removes it"
+  elif [[ "$p" == *"shared by production and preview" ]]; then warn "$p: split it in the dashboard before stage 4 (untick Preview on it), or stage 4 stops"
+  else bad "$p"; fi
 done <<< "$problems"
 for d in D-296 D-297; do
   if decision_approved "$d"; then ok "$d approved in this commit"; else warn "$d isn't approved in this commit: stages 3 and 4 need it"; fi
