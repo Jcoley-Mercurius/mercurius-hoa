@@ -33,7 +33,7 @@ jobs:
 
       - name: ShellCheck
         # ubuntu-latest ships ShellCheck.
-        run: shellcheck scripts/launch-wizard.sh scripts/launch-wizard.test.sh .claude/skills/wizard/template.sh
+        run: shellcheck scripts/launch-wizard.sh scripts/launch-wizard.test.sh .agents/skills/wizard/template.sh
 
       - name: Launch wizard harness
         run: bash scripts/launch-wizard.test.sh
