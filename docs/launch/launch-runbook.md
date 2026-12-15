@@ -4,7 +4,7 @@ For the founder, who authorises each hosted change, and for the independent revi
 
 - **Decisions:** D-290 to D-297 are approved, D-296 (protected staging addresses) and D-297 (recovery by reconstruction while the databases hold fixtures only) on 2026-12-14. All are in `docs/product/decisions.md`. The wizard reads that file in the approved commit: stage 3 stops unless D-297 is in its Approved section, and stage 4 unless D-296 is.
 - **Facts:** checked read-only on 2026-12-14.
-- **Status:** nothing here has been run against a hosted service. HOA-LAUNCH-001A authorises repository work, tests and read-only investigation only. The [hosted interfaces](#hosted-interfaces-the-wizard-relies-on) still to confirm need a separately authorised read-only readback.
+- **Status, 2026-12-15:** the founder ran stages 1–3 for `641c3c3`, then stage 4 partly: Vercel refused the first staging address (`git_branch_not_found`), because `release` didn't exist yet. Stage 4 had already set Preview's variables, its two auth secrets, a staging Storage key and the staging `DATABASE_URL`. No staging address is attached and All Deployments is still on. The wizard now attaches the addresses in stage 6, after `release` is pushed and has a READY build. See [Resuming after the partial stage 4](#resuming-after-the-partial-stage-4-2026-12-15).
 
 ## Order, in one screen
 
@@ -12,8 +12,8 @@ Production deploys every merge to `main`, and the code deployed now already expe
 
 1. **Protect everything.** Vercel Authentication → All Deployments (stage 2). Nothing can be reached unauthenticated from here on, and every later stage reads this back from Vercel before it starts.
 2. **Back up.** Roles, schema and data of both databases, with checksums, while both hold fixtures only (stage 3, D-297).
-3. **Staging environment.** Preview gets its staging addresses, the staging database, Turnstile test keys and no e-mail (stage 4).
-4. **Migrate staging, then accept on staging.** Migrate staging (stage 5). Deploy the approved commit to the `release` branch and accept it there, protected, with staging's own staff login and demo Manager (stage 6).
+3. **Preview's settings.** Preview gets the staging database, its own auth secrets and Storage key, Turnstile test keys and no e-mail (stage 4). No address yet: Vercel attaches a branch's address only once the branch exists.
+4. **Migrate staging, then accept on staging.** Migrate staging and confirm its exact inventory (stage 5). Then push the approved commit to `release`, wait for its READY Preview build, attach the three staging addresses to Preview for `release` only, and accept that deployment, protected, with staging's own staff login and demo Manager (stage 6).
 5. **Migrate production** (stage 7). This is offered only while staging still serves the deployment accepted in stage 6.
 6. **Production configuration.** Domains, mail, Turnstile and new credentials (stages 8–12).
 7. **Redeploy production** with the approved commit. The deployment that `app.`, `staff.` and `*.` actually serve is resolved from Vercel and recorded, with a fingerprint of the variables it was built with (stage 13).
@@ -69,9 +69,9 @@ The wizard installs nothing and signs in to nothing.
 | 1 | Preflight | none | Nothing | Tools and exact versions; clean approved checkout; project id, name, team and Git link (`Jcoley-Mercurius/mercurius-hoa`, production branch `main`); no protection bypass, shareable link or OPTIONS allowlist; Supabase organisation and names; the Vercel Authentication value; every variable entry (an unreadable or paged list is a failure, never "none"); no `VERCEL_API_TOKEN` or test switch on production; no guarded variable shared between production and preview; migration inventory; each database's fixtures-only counts; Heron Reach; D-296 and D-297 | n/a |
 | 2 | Exposure gate | `protect all deployments` | Vercel Authentication → All Deployments ($0) | Reads `ssoProtection.deploymentType` back and requires `all`; no bypass; Exceptions confirmed empty by hand | Same screen |
 | 3 | Backups | none (read-only on the databases) | Roles, schema and data dumps of both databases, to your folder | D-297 approved; both databases fixtures only, immediately before; six non-empty dumps; full sha256 of each in `SHA256SUMS`; you confirm an encrypted copy off this machine verifies | n/a |
-| 4 | Preview and staging | `configure preview`, `replace preview secrets`, `new staging storage key` | Preview variables, removing every Preview `RESEND_API_KEY` and every branch override of a guarded variable; the three staging domains on branch `release` | D-296 approved; each write and removal read back (one preview-wide entry, of the intended kind); no guarded variable shared with production; the domains and their branch; protection | Re-set or remove each variable; remove the domains |
+| 4 | Preview settings | `configure preview`; `replace preview secrets` and `new staging storage key` only for a secret this launch hasn't already set | Preview variables, removing every Preview `RESEND_API_KEY` and every branch override of a guarded variable. No domain. | D-296 approved; each write and removal read back (one preview-wide entry, of the intended kind); no guarded variable shared with production; a secret this launch set and no one has changed since is kept, not set again ([Resuming](#resuming-after-the-partial-stage-4-2026-12-15)); protection | Re-set or remove each variable |
 | 5 | Migrate staging | `migrate staging` | `supabase db push` on staging, after a `--dry-run` plan | Dumps unchanged; staging still fixtures only; inventory exact afterwards; a failure or a partial apply stops the run | [Recovery](#recovery-strategy) |
-| 6 | Staging acceptance | `deploy staging`, `add staging staff login` | The `release` branch and its Preview deployment; one staff login in staging | All three staging addresses serve one READY deployment of the approved commit from `release`, built after the last Preview variable change; they and its generated URL refuse unauthenticated requests; Heron Reach in staging; five signed-in checks; the deployment and its variable fingerprint are recorded | Redeploy |
+| 6 | Staging: branch, addresses, acceptance | `push release`, `attach staging domains`, `add staging staff login` (each asked only if not already done) | `release` on GitHub, set to the approved commit (`git push`, never forced, only when `origin` pushes to exactly one address, this repository on GitHub), and its Preview build; the three staging addresses on Preview for `release` only; one staff login in staging | Staging's inventory still exact; `release` read back from GitHub at the approved commit; a READY Preview deployment of it, from Vercel's list, before any address; each address attached for `release`, none for production; all three serve one READY deployment of the approved commit from `release`, built after the last Preview variable change (if Vercel didn't point them at the build, the wizard opens it to redeploy); they and its generated URL refuse unauthenticated requests; Heron Reach in staging; five signed-in checks; the deployment and its variable fingerprint are recorded | Redeploy; remove the addresses; leave `release` (only Preview builds it) |
 | 7 | Migrate production | `migrate production` | `supabase db push` on production | Staging still serves the stage 6 deployment with the same variables, on the exact schema; production fixtures only; dumps unchanged; not between 12:30 and 14:30 UTC, while the daily digest may run; exact inventory afterwards | [Recovery](#recovery-strategy) |
 | 8 | Domains | `attach domains` | `app.`, `staff.` and `*.` on mercurius-hoa; `HOA_DOMAIN` and `MERCURIUS_EMAIL_DOMAINS` on production | All three on production with no branch; the apex, `www` and `mercuriushoa.com` not attached; each name answers only Vercel's sign-in | Remove the domains |
 | 9 | Google Workspace | `set up workspace mail` | Secondary domain, apex MX, SPF, DKIM and DMARC (`p=none`), Groups, the `jcoley@` alias | Confirmed by the founder | Delete the records |
@@ -88,11 +88,41 @@ The wizard installs nothing and signs in to nothing.
 
 - **Progress.** A stage runs only when every earlier stage is recorded done for the same approved commit. Stages 13–17 are also bound to the recorded production deployment.
 - **Protection, every time.** Every stage from 3 to 16 reads Vercel Authentication back and requires `all` before it does anything, including on resume.
-- **Evidence.** Re-running a stage clears its own evidence and that of every later stage: the stage marks and the recorded deployments, variable fingerprints, acceptance time and backup folder. Evidence from another commit is cleared at the start of a run. Facts about a database (the staff logins it made) are kept, as they stay true.
+- **Evidence.** Re-running a stage clears its own evidence and that of every later stage: the stage marks and the recorded deployments, variable fingerprints, acceptance time and backup folder. Evidence from another commit is cleared at the start of a run. Facts about hosted services are kept, as they stay true: the staff logins each database made, the Preview secrets this launch set (`LAUNCH_PREVIEW_<NAME>`, Vercel's entry id and change time, never a value) and when this launch first backed up (`LAUNCH_FIRST_BACKUP_AT`).
 - **Declines and failures.**
   - A declined phrase or an unconfirmed check stops the run with exit status 3, "not complete".
   - A failed command, a refused write or removal, or a failed read-back stops it with status 1.
   - It never reports success while anything is unfinished.
+
+### Resuming after the partial stage 4 (2026-12-15)
+
+**What happened.** Stage 4 asked for the three staging addresses on Preview for branch `release`. Vercel refused the first with `git_branch_not_found`: `release` is first pushed in stage 6. By then stage 4 had set every Preview variable, replaced `PEOPLE_AUTH_SECRET` and `STAFF_AUTH_SECRET`, stored a new `hoa_storage_staging` key as `SUPABASE_SERVICE_ROLE_KEY` and stored the staging `DATABASE_URL`. Stage 4 wasn't recorded done. No address is attached, and All Deployments is still on.
+
+**What changed.** Stage 4 now sets variables only. Stage 6 does, in order: confirm staging's inventory is exact; check that `origin` pushes to exactly one address, this repository on GitHub; push the approved commit to `release` under `push release` and read it back from GitHub; wait for its READY Preview build; attach the three addresses under `attach staging domains`; then require that all three, and the build's generated URL, serve that one approved deployment and refuse signed-out visitors, before any staging login or acceptance. Production's migration (stage 7) still needs stage 6 recorded.
+
+**Secrets are set once per launch.** When stage 4 sets `PEOPLE_AUTH_SECRET`, `STAFF_AUTH_SECRET`, `SUPABASE_SERVICE_ROLE_KEY` or `DATABASE_URL` for Preview, it records Vercel's entry id and change time (`LAUNCH_PREVIEW_<NAME>`). A repeated or resumed stage 4, under this commit or a later one, keeps each one Vercel still holds unchanged: no new auth secrets, no second Storage key, no second paste of the database address. One changed since is set again, under its phrase. The run of 2026-12-15 kept no such record, so for each of those four the wizard says when it was set, after this launch's first backups, and asks whether to keep it. Answer `y` to keep it. Answer `n` only to replace it: for the Storage key, delete the existing `hoa_storage_staging` in Supabase first, as the wizard then asks you to confirm none is listed.
+
+**A new approved commit invalidates evidence, not hosted state.**
+
+| | On a new approved commit |
+|---|---|
+| Stage marks 1–17 | Cleared at the start of the run: every stage runs again for the new commit, in order |
+| Backup folder (stage 3) | Cleared when stage 3 runs again; the folder itself stays on disk |
+| Staging deployment and variable fingerprint (6), production's (13), acceptance time (15) | Cleared when those stages run again |
+| `LAUNCH_PREVIEW_*`, `LAUNCH_FIRST_BACKUP_AT`, the staff logins made (`LAUNCH_STAGING_STAFF`, `LAUNCH_FIRST_STAFF`) | Kept |
+| Hosted state: protection, Preview variables, `release`, attached addresses, applied migrations | Untouched; each stage reads it back. Stage 2 reads All Deployments back; stage 6 offers to move `release` forward to the new commit (never forced) and finds the addresses already attached |
+
+**Stage 3 runs again, into a new empty folder.** Every later stage checks the dumps stage 3 recorded for the approved commit, and they must be taken immediately before that commit's migrations. Dumping is read-only and takes minutes. Keep the first folder: it is the state before anything was migrated. Once stage 6 has made staging's staff login, staging is no longer fixtures only, so a new commit after stage 6 stops at stage 3 by design (D-297) until a lossless restore is rehearsed and separately authorised.
+
+**To resume:**
+
+1. If a terminal is still waiting in stage 4, press Ctrl-C there. The wizard releases its lock; stage 4 stays unrecorded and nothing else changes. (On 2026-12-15 that run had already exited: no lock, stages 1–3 recorded for `641c3c3`.)
+2. After this fix is reviewed and merged, the founder names the merge commit (40 characters) on #75 as the new approved commit.
+3. Check it out, clean, and run `npm ci`.
+4. Make a new, empty backup folder, mode 700, outside the repository. Keep the first one.
+5. `bash scripts/launch-wizard.sh --preflight`, then `bash scripts/launch-wizard.sh --approved-sha <new SHA>`. With no `--stage`, it starts at stage 1 and clears the old commit's marks.
+6. Stage 2: `protect all deployments`; it reads All Deployments back. Stage 3: the new folder and both database passwords. Stage 4: `configure preview`, then `y` to keep each of the four secrets it lists.
+7. Stages 5 and 6 follow at once: stage 5 shows a read-only plan (it asks for staging's database password), then asks for `migrate staging`; stage 6 asks for `push release`, then `attach staging domains`. Pressing Enter at any phrase stops there, unfinished; resume later with `--stage N`, as the wizard prints.
 
 ## Hosted interfaces the wizard relies on
 
@@ -111,6 +141,10 @@ The wizard calls each service only in the forms below. The test harness's stubs 
 | An unauthenticated visitor | `curl -s -o /dev/null -D - URL`, no redirects followed | Vercel's Vercel Authentication docs describe a redirect to Vercel's login, with no status code | What a protected address answers today: a 401 from `server: Vercel`, or a redirect to `https://vercel.com/sso-api` or `https://vercel.com/login`. The wizard accepts only these, and refuses a 403 and anything marked `x-vercel-mitigated` (the firewall) |
 | The founder's receipt | `gh api repos/Jcoley-Mercurius/mercurius-hoa/issues/comments/ID`; `gh api --paginate --slurp repos/…/issues/75/comments` | GitHub REST API; gh 2.x | `user.id` 284688086 and `author_association` `OWNER` for the founder's comments on #75 |
 | Supabase reads | `GET /v1/projects/REF`; `GET …/database/migrations`; `POST …/database/query/read-only` with fixed, aggregate-only SQL | Supabase Management API | Nothing new: used read-only on 2026-12-14 |
+| The `release` branch | `gh api repos/Jcoley-Mercurius/mercurius-hoa/git/matching-refs/heads/release`, then the exact ref `refs/heads/release` | GitHub REST API ("matching references": an array, empty when none match; a prefix match, so the exact name is picked out) | Nothing: an answer that isn't an array is a failure, never "no branch" |
+| Pushing it | `git remote get-url --push --all origin` first: exactly one address, and it must be this repository on GitHub (`https://`, `git@` or `ssh://` form; an address carrying a credential is refused, and none is printed). Then `git push origin <approved SHA>:refs/heads/release`, never forced | git: `get-url --push --all` lists the push URLs (`pushurl`, else `url`) with `insteadOf` and `pushInsteadOf` applied, which is where `git push` goes, so a right fetch URL can't hide a push elsewhere | Nothing: read back from GitHub |
+| Its Preview build | `/v7/deployments` with `projectId`, `branch=release`, `sha=<approved SHA>`; each result's `uid`, then `/v13/deployments/dpl_…` | Vercel REST API, "List deployments" (filters `projectId`, `branch`, `sha`; `target` is null for a preview) | That `branch` and `sha` filter as documented. The wizard checks each deployment it picks with `/v13` anyway. |
+| A branch's address | Dashboard: Add Domain → host → Preview → Git branch `release`, read back from `/v9/projects/prj_…/domains` | Vercel refused it with `git_branch_not_found` while `release` didn't exist (2026-12-15) | Whether Vercel points a new branch address at that branch's existing deployment. The docs don't say; the wizard reads each address and, if not, opens the deployment to redeploy. |
 
 ### Readback, 2026-12-14 (read-only, founder-authorised)
 
@@ -234,6 +268,8 @@ This touches no hosted database and needs no `supabase db reset`.
 
 ## Staging acceptance (stage 6)
 
+**Order.** Staging's addresses can only be attached once `release` exists and has a READY Preview build, so stage 6 pushes `release` first, waits for the build, attaches the addresses, and only then makes anyone a login.
+
 **Identities on staging.** Staging starts with no one who can sign in. Under the phrase `add staging staff login`, the wizard runs `npm run staff:add` against staging, with the same first-login-only rule as production (D-247), at the founder's own Mercurius address. The founder then signs in to `staff.staging.`, sets up an authenticator, and invites a demo Manager to Heron Reach at their own Mercurius address. Previews send no e-mail (D-293), so the invitation link is read from the protected deployment's runtime log, under `[e-mail]`. Neither identity exists in production.
 
 These checks are signed in to Vercel, on the recorded `release` deployment:
@@ -264,7 +300,7 @@ These checks are signed in, on the recorded production deployment. If they pass 
 
 | Credential | Used by | Stage | Separate operation |
 |---|---|---|---|
-| `SUPABASE_SERVICE_ROLE_KEY` | `src/server/files/object-storage.ts` only | 4 (staging), 12 (production): a named `sb_secret_` key | Yes |
+| `SUPABASE_SERVICE_ROLE_KEY` | `src/server/files/object-storage.ts` only | 4 (staging, `hoa_storage_staging`, once per launch), 12 (production): a named `sb_secret_` key | Yes |
 | `DATABASE_URL` | All server code; `staff:add` | 4 (staging, same password, project verified); 12 (production, after a password reset) | The production reset has its own phrase |
 | `PEOPLE_AUTH_SECRET`, `STAFF_AUTH_SECRET` | Better Auth; they also encrypt authenticator secrets | 4 (preview), 12 (production) | Only while no real login exists, which is true today |
 | `CRON_SECRET` | `/api/cron/*` | 12 | |
@@ -359,7 +395,7 @@ Each item is a separate founder authorisation, in this order. Nothing may start 
 2. Merge the runtime PR, then the wizard PR, after independent review.
 3. Name the approved commit (40 characters) on #75.
 4. Stage 2: `protect all deployments`.
-5. Stages 3–6: backups, Preview configuration, `migrate staging`, `deploy staging`, `add staging staff login`.
+5. Stages 3–6: backups; `configure preview` (and `replace preview secrets`, `new staging storage key` for a secret not yet set); `migrate staging`; `push release`, `attach staging domains`, `add staging staff login`.
 6. Stage 7: `migrate production`.
 7. Stages 8–11: domains, Workspace, Resend, Turnstile.
 8. Stage 12: the app secrets, the storage key, then the database password reset, each separately.
@@ -392,6 +428,7 @@ Each row answers a finding of the independent re-review. Tests are in `scripts/l
 | Recovery | Roles, schema and data dumps with full checksums, re-verified before each migration; fixtures-only checked live; D-297 for reconstruction; a clean target, never reset-then-restore | stage 3, `verify_backups`, `require_fixture_only` | "data that isn't fixtures stops the backups"; "a changed dump stops production's migration" |
 | Stage 16 didn't recheck | Both accepted deployments, with their variables, before any key is disabled | stage 16 | "a redeployed production stops key retirement" |
 | Stage 14 not resumable | Carries on when the only usable login is the one this run recorded | `bootstrap_staff` | "resumes after its own login was made"; "but not someone else's" |
+| Stage order (founder's run, 2026-12-15): stage 4 attached `release`'s addresses before stage 6 pushed `release` | Stage 4 sets variables only. Stage 6: exact inventory, `push release` read back from GitHub, a READY build, then `attach staging domains`, then all three and the generated URL on one approved, protected deployment. Preview secrets are set once per launch and kept on resume | stages 4 and 6, `release_sha`, `release_deployment`, `staging_domains`, `kept_preview` | "staging, in the order Vercel allows"; "a partial stage 4, resumed"; "the 2026-12-15 partial stage 4, carried to a new approved commit" |
 | Bootstrap predicate mismatch | The wizard runs the runtime's own usable-staff SQL, kept identical by a unit test | `USABLE_STAFF_LOGIN` | `tests/unit/launch-wizard-sql.test.ts` |
 | Staging identities undocumented | Authorised by its own phrase; documented above | stage 6 | full run |
 | Redo kept auxiliary evidence | Redo clears deployments, fingerprints, acceptance time and backup folder of the stages it invalidates | `evidence_of`, `invalidate_from` | "redoing a stage clears what rests on it" |

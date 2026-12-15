@@ -8,6 +8,9 @@
 # checkout. Each case runs the wizard in a throwaway git repository, with every
 # outside tool (vercel, supabase, curl, gh, npm, date, browsers) a stub that
 # answers as Vercel, Supabase, GitHub and the network would, and logs each call.
+# git itself is real, except git push and git remote get-url, which are stubs.
+# Vercel's Domains page refuses a branch's domain until that branch exists, as
+# Vercel did on 2026-12-15 (git_branch_not_found).
 #
 # The stubs are strict: they accept only the command forms the pinned CLIs
 # document (Vercel CLI 69.2.0's own help, Supabase CLI 2.116.0, gh, curl as the
@@ -29,11 +32,11 @@ chmod 755 "$W/home"
 printf 'TOKENLEAK' > "$W/home/.supabase/access-token"
 LOG="$W/calls.log"
 LH="$W/home/.mercurius-hoa-launch"; STATE_FILE="$LH/state"
-REAL_DATE=$(command -v date)
+REAL_DATE=$(command -v date); REAL_GIT=$(command -v git)
 PROD=bdxfvyrivtworcqqrqiq; STAGING=sgotjfitvwjkgffpyyre
 TEAM=team_zluDhTEetiYkyTDXePcbq3Tj; PROJECT=prj_dM7Ui47EBd4jzXwKvkHFDKw3AkAq
 D=mercuriuscommunities.com
-export W STUBS LOG LH STATE_FILE REAL_DATE PROD STAGING TEAM PROJECT D
+export W STUBS LOG LH STATE_FILE REAL_DATE REAL_GIT PROD STAGING TEAM PROJECT D
 
 # ── a throwaway repository holding the wizard ─────────────────────────────
 # make_repo [UNAPPROVED_DECISION]: D-296 and D-297 approved unless named.
@@ -78,7 +81,7 @@ case "$1" in
     while [[ "${1:-}" == -q ]]; do query+=" $2"; shift 2; done
     [[ "$*" == --raw && "$query" == *" teamId=$TEAM"* ]] || unknown api "$path$query" "$@"
     log "vercel api GET $path$query"
-    node "$STUBS/vercel-api.js" "$path" ;;
+    node "$STUBS/vercel-api.js" "$path" "$query" ;;
   env)
     sub="$2"; name="$3"; shift 3
     case "$sub" in
@@ -111,6 +114,7 @@ exit 0'
 
 cat > "$STUBS/vercel-api.js" <<'JS'
 const fs = require("fs"), e = process.env, W = e.W, P = e.PROJECT, path = process.argv[2];
+const query = Object.fromEntries((process.argv[3] || "").trim().split(/\s+/).filter(Boolean).map((kv) => kv.split("=")));
 const read = (f) => fs.readFileSync(W + "/" + f, "utf8");
 const out = (o) => process.stdout.write(JSON.stringify(o));
 let m;
@@ -129,6 +133,17 @@ if (path === `/v9/projects/${P}`) {
   const host = decodeURIComponent(m[1]), aliases = JSON.parse(read("aliases.json"));
   if (!aliases[host]) process.exit(1);
   out({ alias: host, deploymentId: aliases[host], projectId: P });
+} else if (path === "/v7/deployments") {
+  // Only the documented filters, all three. Vercel builds a branch only once it exists.
+  if (query.projectId !== P || !query.branch || !/^[0-9a-f]{40}$/.test(query.sha || "")) {
+    fs.appendFileSync(e.LOG, `UNKNOWN vercel deployments query ${process.argv[3]}\n`); process.exit(64);
+  }
+  const pushed = fs.existsSync(W + "/release-ref") ? read("release-ref").trim() : "";
+  const list = fs.readdirSync(W + "/dpl").map((f) => JSON.parse(read("dpl/" + f)))
+    .filter((d) => d.projectId === P && d.meta.githubCommitRef === query.branch && d.meta.githubCommitSha === query.sha
+                   && (query.branch !== "release" || pushed === query.sha))
+    .map((d) => ({ uid: d.id, target: d.target, created: d.createdAt, state: d.readyState }));
+  out({ deployments: list, pagination: { count: list.length, next: null } });
 } else if ((m = path.match(/^\/v13\/deployments\/(dpl_[A-Za-z0-9]+)$/))) {
   if (!fs.existsSync(`${W}/dpl/${m[1]}.json`)) process.exit(1);
   process.stdout.write(read(`dpl/${m[1]}.json`));
@@ -255,6 +270,11 @@ case "$*" in
   "auth status") exit 0 ;;
   "api repos/Jcoley-Mercurius/mercurius-hoa/issues/comments/"[0-9]*) node "$STUBS/receipt.js" comment "${2##*/}" ;;
   "api --paginate --slurp repos/Jcoley-Mercurius/mercurius-hoa/issues/75/comments") node "$STUBS/receipt.js" thread ;;
+  "api repos/Jcoley-Mercurius/mercurius-hoa/git/matching-refs/heads/release")
+    [[ -n "${STUB_GH_BROKEN:-}" ]] && { echo "{\"message\":\"Bad credentials\"}"; exit 0; }
+    printf "[{\"ref\":\"refs/heads/release-candidate\",\"object\":{\"sha\":\"%s\"}}" "$(printf "d%.0s" {1..40})"
+    [[ -s "$W/release-ref" ]] && printf ",{\"ref\":\"refs/heads/release\",\"object\":{\"sha\":\"%s\"}}" "$(cat "$W/release-ref")"
+    printf "]\n" ;;
   *) echo "UNKNOWN gh $*" >> "$LOG"; exit 64 ;;
 esac'
 
@@ -287,6 +307,56 @@ if (process.argv[2] === "comment") {
 }
 JS
 
+# git: real, except a push (only the approved commit to release, never forced)
+# and origin's push addresses (STUB_PUSH_URLS, space-separated; by default the
+# fetch address, STUB_ORIGIN).
+stub git '
+case "$1" in
+  push)
+    echo "git $*" >> "$LOG"
+    [[ $# == 3 && "$2" == origin && "$3" =~ ^[0-9a-f]{40}:refs/heads/release$ ]] || { echo "UNKNOWN git $*" >> "$LOG"; exit 64; }
+    [[ -n "${STUB_GIT_PUSH_FAIL:-}" ]] && { echo "! [rejected] (non-fast-forward)" >&2; exit 1; }
+    [[ -n "${STUB_GIT_PUSH_NOOP:-}" ]] && exit 0
+    echo "${3%%:*}" > "$W/release-ref" ;;
+  remote)
+    [[ "$2" == get-url ]] || exec "$REAL_GIT" "$@"
+    [[ "$*" == "remote get-url --push --all origin" ]] || { echo "UNKNOWN git $*" >> "$LOG"; exit 64; }
+    echo "git remote get-url --push --all origin" >> "$LOG"
+    fetch="${STUB_ORIGIN:-https://github.com/Jcoley-Mercurius/mercurius-hoa.git}"
+    for url in ${STUB_PUSH_URLS:-$fetch}; do echo "$url"; done ;;
+  *) exec "$REAL_GIT" "$@" ;;
+esac'
+
+# What the operator does on Vercel's pages, as Vercel would take it.
+cat > "$STUBS/dashboard.js" <<'JS'
+const fs = require("fs"), e = process.env, W = e.W;
+const read = (f) => JSON.parse(fs.readFileSync(W + "/" + f, "utf8"));
+const write = (f, o) => fs.writeFileSync(W + "/" + f, JSON.stringify(o));
+const log = (s) => fs.appendFileSync(e.LOG, s + "\n");
+const pushed = fs.existsSync(W + "/release-ref") ? fs.readFileSync(W + "/release-ref", "utf8").trim() : "";
+const hosts = ["app", "staff", "heronreach-demo"].map((h) => `${h}.staging.${e.D}`);
+const dom = read("domains.json"), aliases = fs.existsSync(W + "/aliases.json") ? read("aliases.json") : {};
+const builds = () => fs.readdirSync(W + "/dpl").map((f) => read("dpl/" + f))
+  .filter((d) => d.meta.githubCommitRef === "release" && d.meta.githubCommitSha === pushed && d.readyState === "READY")
+  .sort((a, b) => b.createdAt - a.createdAt);
+if (process.argv[2] === "domains") {
+  // Add Domain → staging host → Preview → Git branch release.
+  for (const h of hosts) {
+    if (dom.domains.some((d) => d.name === h)) continue;
+    if (!pushed) { log(`REFUSED git_branch_not_found ${h}`); continue; }
+    dom.domains.push({ name: h, gitBranch: e.STUB_DOMAIN_BRANCH || "release" });
+    if (!e.STUB_NO_ASSIGN && builds().length) aliases[h] = builds()[0].id;
+  }
+  write("domains.json", dom); write("aliases.json", aliases);
+} else if (process.argv[2] === "redeploy") {
+  const from = builds()[0]; if (!from) process.exit(0);
+  const again = { ...from, id: from.id + "r", createdAt: from.createdAt + 1000, url: from.url.replace(".vercel.app", "r.vercel.app") };
+  fs.writeFileSync(`${W}/dpl/${again.id}.json`, JSON.stringify(again));
+  for (const h of hosts) if (dom.domains.some((d) => d.name === h && d.gitBranch === "release")) aliases[h] = again.id;
+  write("aliases.json", aliases);
+}
+JS
+
 stub npm '
 [[ "$*" == "run -s staff:add" ]] || { echo "UNKNOWN npm $*" >> "$LOG"; exit 64; }
 ref=$(printf %s "${DATABASE_URL:-}" | grep -o "postgres\.[a-z]*" || true)
@@ -300,9 +370,12 @@ exec "$REAL_DATE" "$@"'
 for opener in wslview explorer.exe xdg-open open; do
   stub "$opener" '
 echo "OPENED $*" >> "$LOG"
-if [[ "$1" == *deployment-protection* && -s "$W/protection-next" ]]; then
-  head -n1 "$W/protection-next" > "$W/protection"; sed -i 1d "$W/protection-next"
-fi'
+case "$1" in
+  *deployment-protection*)
+    if [[ -s "$W/protection-next" ]]; then head -n1 "$W/protection-next" > "$W/protection"; sed -i 1d "$W/protection-next"; fi ;;
+  */settings/domains) node "$STUBS/dashboard.js" domains ;;
+  https://vercel.com/mercurius-projects/mercurius-hoa/stage*) node "$STUBS/dashboard.js" redeploy ;;
+esac'
 done
 
 # ── the hosted world each case starts from ────────────────────────────────
@@ -327,19 +400,20 @@ world() {
     > "$W/envs.json"
   ls "$W/repo/supabase/migrations" | cut -d_ -f1 | head -n1 > "$W/remote-$PROD"
   cp "$W/remote-$PROD" "$W/remote-$STAGING"
-  rm -rf "$W/dpl" "$W/aliases.json"; mkdir "$W/dpl"
+  # No release branch yet, so no staging addresses: Vercel builds dpl_stage1 once it's pushed.
+  rm -rf "$W/dpl" "$W/aliases.json" "$W/release-ref"; mkdir "$W/dpl"
   deployment dpl_stage1 preview release; deployment dpl_prod1 production main
-  for h in app staff heronreach-demo; do alias_to "$h.staging.$D" dpl_stage1; done
   for h in app staff '*'; do alias_to "$h.$D" dpl_prod1; done
-  printf '{"domains":[%s]}' "{\"name\":\"app.staging.$D\",\"gitBranch\":\"release\"},{\"name\":\"staff.staging.$D\",\"gitBranch\":\"release\"},{\"name\":\"heronreach-demo.staging.$D\",\"gitBranch\":\"release\"},{\"name\":\"app.$D\"},{\"name\":\"staff.$D\"},{\"name\":\"*.$D\"}" > "$W/domains.json"
+  printf '{"domains":[%s]}' "{\"name\":\"app.$D\"},{\"name\":\"staff.$D\"},{\"name\":\"*.$D\"}" > "$W/domains.json"
 }
 NB=0
 # fresh: no state, the starting world, an empty private folder for the dumps.
 fresh() { rm -f "$STATE_FILE"; world; NB=$((NB + 1)); BACKUPS="$W/backups.$NB"; mkdir -m 700 "$BACKUPS"; }
 # launched: the world and state right after the whole launch, protection back at All Deployments.
-snapshot() { rm -rf "$W/snap"; mkdir "$W/snap"; cp "$W/envs.json" "$W"/remote-* "$STATE_FILE" "$W/snap/"; }
+snapshot() { rm -rf "$W/snap"; mkdir "$W/snap"; cp "$W/envs.json" "$W"/remote-* "$W/release-ref" "$W/domains.json" "$W/aliases.json" "$STATE_FILE" "$W/snap/"; }
 launched() {
-  world; cp "$W/snap/envs.json" "$W/snap"/remote-* "$W/"; cp "$W/snap/state" "$STATE_FILE"; chmod 600 "$STATE_FILE"
+  world; cp "$W/snap/envs.json" "$W/snap"/remote-* "$W/snap/release-ref" "$W/snap/domains.json" "$W/snap/aliases.json" "$W/"
+  cp "$W/snap/state" "$STATE_FILE"; chmod 600 "$STATE_FILE"
   echo all > "$W/protection"; printf 'all_except_custom_domains\n' > "$W/protection-next"
 }
 
@@ -353,9 +427,9 @@ ans() {
     1) printf '\n' ;;
     2) printf '%s\n' "protect all deployments" "" y ;;
     3) printf '%s\n' "$BACKUPS" "$PW" "$PW" y ;;
-    4) printf '%s\n' "configure preview" "replace preview secrets" "new staging storage key" sb_secret_LEAKSTAGING "${A_STAGING_URL:-$STAGING_URL}" "" ;;
+    4) printf '%s\n' "configure preview" "replace preview secrets" "new staging storage key" y sb_secret_LEAKSTAGING "${A_STAGING_URL:-$STAGING_URL}" ;;
     5) printf '%s\n' "$PW" "migrate staging" ;;
-    6) printf '%s\n' "deploy staging" "" "Josh Founder" josh@$D "add staging staff login" STAFFPWLEAK "$STAGING_URL" y y y y y ;;
+    6) printf '%s\n' "push release" "" "attach staging domains" "" "Josh Founder" josh@$D "add staging staff login" STAFFPWLEAK "$STAGING_URL" y y y y y ;;
     7) printf '%s\n' "$PW" "migrate production" ;;
     8) printf '%s\n' "attach domains" "" ;;
     9) printf '%s\n' "set up workspace mail" y ;;
@@ -378,7 +452,8 @@ redo() { ans 1; printf 'n\n'; ans "$1"; }
 run() {
   local name="$1" input="$2"; shift 2
   OUT="$W/$name.out"; STATUS=0
-  (cd "$W/repo" && HOME="$W/home" TMPDIR="$W/tmp" PATH="$STUBS:$PATH" bash scripts/launch-wizard.sh "$@" < "$input" > "$OUT" 2>&1) || STATUS=$?
+  # A case that waits on input it never gets times out (124), never hangs the harness.
+  (cd "$W/repo" && HOME="$W/home" TMPDIR="$W/tmp" PATH="$STUBS:$PATH" timeout -k 5 60 bash scripts/launch-wizard.sh "$@" < "$input" > "$OUT" 2>&1) || STATUS=$?
 }
 input() { local f="$W/input.$RANDOM$RANDOM"; cat > "$f"; printf '%s' "$f"; }
 
@@ -389,7 +464,7 @@ status_is() { if [[ "$STATUS" == "$1" ]]; then pass "exits $1"; else fail "exits
 has()    { if grep -qE -- "$2" "$3"; then pass "$1"; else fail "$1"; tail -n 4 "$3" | sed 's/^/       | /'; fi; }
 hasnt()  { if grep -qE -- "$2" "$3"; then fail "$1"; grep -E -- "$2" "$3" | head -3 | sed 's/^/       | /'; else pass "$1"; fi; }
 done_marks() { grep -c '^LAUNCH_STAGE_[0-9]*_DONE=' "$STATE_FILE" 2>/dev/null || true; }
-MUTATIONS='env add|env remove|db push|db dump|supabase link|staff:add|OPENED|protection enable'
+MUTATIONS='env add|env remove|db push|db dump|supabase link|staff:add|OPENED|protection enable|git push'
 NEVER='UNKNOWN|EMPTY VALUE|npx|login|npm (ci|install|i )|VERCEL_API_TOKEN|bearer=FILE'
 LEAKS='TOKENLEAK|DBPWLEAK|PWLEAK|sb_secret_LEAK|re_LEAK|TURNSTILELEAK|STAFFPWLEAK'
 strict() { hasnt "uses only documented command forms, never anything forbidden" "$NEVER" "$LOG"; }
@@ -562,6 +637,112 @@ no_private_copies
 [[ -z "$(cd "$W/repo" && git status --porcelain)" ]] && pass "writes nothing into the checkout" || fail "writes nothing into the checkout"
 snapshot
 
+echo "staging, in the order Vercel allows (git_branch_not_found, 2026-12-15):"
+fresh; (cd "$W/repo" && PATH="$STUBS:$PATH" xdg-open "https://vercel.com/mercurius-projects/mercurius-hoa/settings/domains")
+has "the stub's Vercel refuses a branch's domain before the branch exists, as Vercel did" "REFUSED git_branch_not_found app.staging.$D" "$LOG"
+fresh; run before6 "$(answers 4 | input)" --approved-sha "$SHA"
+status_is 1
+grep -q LAUNCH_STAGE_4_DONE "$STATE_FILE" && pass "stage 4 completes while release doesn't exist" || fail "stage 4 completes while release doesn't exist"
+hasnt "stage 4 never opens the Domains page" "OPENED .*/settings/domains" "$LOG"
+hasnt "and never pushes" "git push" "$LOG"
+grep -q "staging.$D" "$W/domains.json" && fail "and attaches no staging address" || pass "and attaches no staging address"
+fresh; run five "$(answers 5 | input)" --approved-sha "$SHA"
+status_is 3; has "stage 6 asks before pushing release" 'Type "push release"' "$OUT"
+has "after staging's migrations are confirmed exact" "$STAGING has every migration in this commit" "$OUT"
+hasnt "and pushes nothing unasked" "git push" "$LOG"
+hasnt "or attaches anything" "OPENED .*/settings/domains" "$LOG"
+rm -rf "$W/snap5"; mkdir "$W/snap5"; cp "$W/envs.json" "$W"/remote-* "$STATE_FILE" "$W/snap5/"
+# after5: the world and state once stages 1 to 5 are done, release not yet pushed.
+after5() { world; cp "$W/snap5/envs.json" "$W/snap5"/remote-* "$W/"; cp "$W/snap5/state" "$STATE_FILE"; chmod 600 "$STATE_FILE"; echo all > "$W/protection"; }
+staff6() { printf '%s\n' "Josh Founder" "josh@$D" "add staging staff login" STAFFPWLEAK "$STAGING_URL" y y y y y; }
+after5; run order6 "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+grep -q LAUNCH_STAGE_6_DONE "$STATE_FILE" && pass "stage 6 completes" || fail "stage 6 completes"
+has "pushes exactly the approved commit to release" "git push origin $SHA:refs/heads/release" "$LOG"
+has "reads release back from GitHub, by its exact name" "gh api repos/Jcoley-Mercurius/mercurius-hoa/git/matching-refs/heads/release" "$LOG"
+has "lists Preview builds of the approved commit from release" "vercel api GET /v7/deployments teamId=$TEAM projectId=$PROJECT branch=release sha=$SHA" "$LOG"
+push_at=$(grep -n 'git push' "$LOG" | head -n1 | cut -d: -f1); list_at=$(grep -n 'GET /v7/deployments' "$LOG" | head -n1 | cut -d: -f1)
+domains_at=$(grep -n 'OPENED .*/settings/domains' "$LOG" | head -n1 | cut -d: -f1)
+(( push_at < list_at && list_at < domains_at )) && pass "push, then a READY build, then the addresses" || fail "push, then a READY build, then the addresses ($push_at, $list_at, $domains_at)"
+hasnt "so Vercel never refuses an address" "REFUSED" "$LOG"
+has "all three addresses on one approved deployment" "app.staging.$D staff.staging.$D heronreach-demo.staging.$D → dpl_stage1" "$OUT"
+has "the generated URL refuses signed-out visitors too" "mercurius-hoa-stage1.vercel.app/ → 401 from Vercel" "$OUT"
+grep -q "^LAUNCH_STAGING_DEPLOYMENT='dpl_stage1'" "$STATE_FILE" && pass "records the accepted deployment" || fail "records the accepted deployment"
+strict; no_leaks
+after5; STUB_GIT_PUSH_FAIL=1 run pushfail "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "a refused push stops, never forced" "git refused to move release to the approved commit \(it is never forced\)" "$OUT"
+hasnt "before any address is attached" "OPENED .*/settings/domains" "$LOG"
+after5; STUB_GIT_PUSH_NOOP=1 run pushnoop "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "a push GitHub doesn't show stops" "release reads missing on GitHub, not the approved" "$OUT"
+after5; STUB_ORIGIN=https://github.com/someone-else/mercurius-hoa.git run fork "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "never pushes to another repository" "origin pushes somewhere other than Jcoley-Mercurius/mercurius-hoa on GitHub" "$OUT"
+hasnt "and pushes nothing" "git push origin" "$LOG"
+after5; STUB_PUSH_URLS=https://github.com/someone-else/mercurius-hoa.git run pushurl "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "reads where git push goes, not where fetch comes from" "git remote get-url --push --all origin" "$LOG"
+has "a right fetch address with a push address elsewhere stops" "origin pushes somewhere other than Jcoley-Mercurius/mercurius-hoa on GitHub" "$OUT"
+hasnt "and pushes nothing" "git push origin" "$LOG"
+[[ -e "$W/release-ref" ]] && fail "and release isn't created" || pass "and release isn't created"
+hasnt "without printing the push address" "someone-else" "$OUT"
+after5; STUB_PUSH_URLS="https://github.com/Jcoley-Mercurius/mercurius-hoa.git https://github.com/someone-else/mercurius-hoa.git" \
+  run twopush "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "a second push address stops, even beside the right one" "origin pushes to 2 addresses, not exactly one" "$OUT"
+hasnt "and pushes nothing" "git push origin" "$LOG"
+after5; STUB_GH_BROKEN=1 run ghbroken "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "an unreadable branch list is a failure, not \"no branch\"" "can't read the release branch from GitHub" "$OUT"
+hasnt "and nothing is pushed" "git push" "$LOG"
+after5; deployment dpl_stage1 preview release "$SHA" BUILDING
+run building6 "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "addresses wait for a READY build" "no READY Preview deployment of the approved commit from release" "$OUT"
+hasnt "and none is attached before it" "OPENED .*/settings/domains" "$LOG"
+after5; sed -i '$d' "$W/remote-$STAGING"
+run behind6 "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "staging off this commit's schema stops before the push" "$STAGING is still missing" "$OUT"
+hasnt "and nothing is pushed" "git push" "$LOG"
+after5; echo "$SHA" > "$W/release-ref"
+run resume6 "$( (ans 1; printf '\n%s\n\n' "attach staging domains"; staff6) | input)" --approved-sha "$SHA" --stage 6
+grep -q LAUNCH_STAGE_6_DONE "$STATE_FILE" && pass "resumes with release already at the approved commit" || fail "resumes with release already at the approved commit"
+has "says so" "release is already at the approved commit" "$OUT"
+hasnt "without pushing again" "git push" "$LOG"
+after5; echo "$SHA" > "$W/release-ref"; node "$STUBS/dashboard.js" domains
+run attached6 "$( (ans 1; printf '\n'; staff6) | input)" --approved-sha "$SHA" --stage 6
+grep -q LAUNCH_STAGE_6_DONE "$STATE_FILE" && pass "resumes with the addresses already attached" || fail "resumes with the addresses already attached"
+hasnt "without asking to attach them again" 'Type "attach staging domains"' "$OUT"
+after5; echo "$SHA" > "$W/release-ref"
+node -e 'const f=process.env.W+"/domains.json",fs=require("fs"),o=JSON.parse(fs.readFileSync(f));o.domains.push({name:"app.staging."+process.env.D});fs.writeFileSync(f,JSON.stringify(o))'
+run prodstaging "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "a staging address attached for production stops" "app.staging.$D is attached for production, not Preview's release" "$OUT"
+after5; STUB_NO_ASSIGN=1 run assign "$( (ans 1; printf '%s\n' "push release" "" "attach staging domains" "" ""; staff6) | input)" --approved-sha "$SHA" --stage 6
+has "addresses Vercel didn't point at the build ask for a redeploy" "OPENED https://vercel.com/mercurius-projects/mercurius-hoa/stage1" "$LOG"
+grep -q "^LAUNCH_STAGING_DEPLOYMENT='dpl_stage1r'" "$STATE_FILE" && pass "and accept the redeploy they serve" || fail "and accept the redeploy they serve"
+after5; STUB_PUBLIC_HOSTS="staff.staging.$D" run public6 "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "a staging address open to signed-out visitors stops" "staff.staging.$D/ answered 200 to an unauthenticated request" "$OUT"
+hasnt "before any staging login is made" 'Type "add staging staff login"' "$OUT"
+after5; STUB_PUBLIC_HOSTS="mercurius-hoa-stage1.vercel.app" run generated6 "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "so does its generated URL" "mercurius-hoa-stage1.vercel.app/ answered 200" "$OUT"
+grep -q LAUNCH_STAGE_6_DONE "$STATE_FILE" && fail "and staging isn't accepted" || pass "and staging isn't accepted"
+after5; run gated7 "$( (ans 1; ans 7) | input)" --approved-sha "$SHA" --stage 7
+status_is 1; has "production's migration still needs staging accepted" "stage 6 isn't recorded done for this commit" "$OUT"
+hasnt "and production isn't touched" "db push" "$LOG"
+
+echo "a partial stage 4, resumed:"
+fresh; run part4 "$( (answers 3; printf '%s\n' "configure preview" "replace preview secrets" "new staging storage key" y sb_secret_LEAKSTAGING) | input)" --approved-sha "$SHA"
+status_is 1; grep -q LAUNCH_STAGE_4_DONE "$STATE_FILE" && fail "stage 4 isn't recorded" || pass "stage 4 isn't recorded"
+grep -q '^LAUNCH_PREVIEW_STAFF_AUTH_SECRET=' "$STATE_FILE" && pass "the secrets it set are" || fail "the secrets it set are"
+cp "$W/envs.json" "$W/envs.part4"; cp "$STATE_FILE" "$W/state.part4"
+: > "$LOG"; run part4b "$( (ans 1; printf '%s\n' "configure preview" "$STAGING_URL") | input)" --approved-sha "$SHA" --stage 4
+grep -q LAUNCH_STAGE_4_DONE "$STATE_FILE" && pass "a resumed stage 4 completes" || fail "a resumed stage 4 completes"
+has "keeps the secrets this launch set" "PEOPLE_AUTH_SECRET \(Preview\): kept, as this launch set it" "$OUT"
+hasnt "without rotating them again" "env add (PEOPLE_AUTH_SECRET|STAFF_AUTH_SECRET)" "$LOG"
+hasnt "or asking to" 'Type "replace preview secrets"' "$OUT"
+hasnt "or making a second Storage key" 'Type "new staging storage key"' "$OUT"
+hasnt "or storing one" "env add SUPABASE_SERVICE_ROLE_KEY" "$LOG"
+has "and asks only for what it hadn't set" "env add DATABASE_URL preview --sensitive" "$LOG"
+cp "$W/envs.part4" "$W/envs.json"; cp "$W/state.part4" "$STATE_FILE"
+node -e 'const f=process.env.W+"/envs.json",fs=require("fs"),o=JSON.parse(fs.readFileSync(f));o.envs.find(e=>e.key==="PEOPLE_AUTH_SECRET").id="env_swapped";fs.writeFileSync(f,JSON.stringify(o))'
+: > "$LOG"; run part4c "$( (ans 1; printf '%s\n' "configure preview" "replace preview secrets" "$STAGING_URL") | input)" --approved-sha "$SHA" --stage 4
+has "a secret changed out of band is set again" "PEOPLE_AUTH_SECRET \(Preview\) changed after this launch set it" "$OUT"
+has "under its phrase" "vercel env add PEOPLE_AUTH_SECRET preview --sensitive" "$LOG"
+hasnt "and only that one" "env add STAFF_AUTH_SECRET" "$LOG"
+
 echo "interrupted, then resumed:"
 fresh
 run interrupted "$(answers 4 | input)" --approved-sha "$SHA"
@@ -729,6 +910,27 @@ launched; printf 'none\nall\n' > "$W/protection-next"
 STUB_PROTECT_FAIL=1 run dashboard "$( (redo 17; printf '\n') | input)" --approved-sha "$SHA" --stage 17
 status_is 1; has "when the CLI can't, the operator is sent to the dashboard" "couldn't restore it: do it by hand" "$OUT"
 has "and it's read back" "All Deployments restored and read back" "$OUT"; unchanged_protection
+
+echo "the 2026-12-15 partial stage 4, carried to a new approved commit:"
+fresh; run old3 "$(answers 3 | input)" --approved-sha "$SHA"
+first=$(grep '^LAUNCH_STAGE_3_DONE=' "$STATE_FILE" | cut -d"'" -f2 | cut -d'|' -f1); old_backups="$BACKUPS"
+# What the old stage 4 left: four Preview secrets, no record of them, no LAUNCH_FIRST_BACKUP_AT.
+sed -i '/^LAUNCH_FIRST_BACKUP_AT=/d; /^LAUNCH_PREVIEW_/d' "$STATE_FILE"
+node -e 'const f=process.env.W+"/envs.json",fs=require("fs"),o=JSON.parse(fs.readFileSync(f));
+  for (const k of ["PEOPLE_AUTH_SECRET","STAFF_AUTH_SECRET","SUPABASE_SERVICE_ROLE_KEY","DATABASE_URL"])
+    o.envs.push({id:"env_old_"+k.toLowerCase(),key:k,target:["preview"],type:"sensitive",updatedAt:Date.now()+1000});
+  fs.writeFileSync(f,JSON.stringify(o))'
+(cd "$W/repo" && echo fixed > CHANGE && git add CHANGE && git -c user.email=t@t -c user.name=t commit -qm fix)
+SHA2=$(cd "$W/repo" && git rev-parse HEAD)
+NB=$((NB + 1)); BACKUPS="$W/backups.$NB"; mkdir -m 700 "$BACKUPS"; printf 'all\n' > "$W/protection-next"; : > "$LOG"
+run newsha "$( (ans 1; ans 2; ans 3; printf '%s\n' "configure preview" y y y y) | input)" --approved-sha "$SHA2"
+has "clears the old commit's evidence" "Clearing evidence recorded for another commit" "$OUT"
+grep -q "^LAUNCH_STAGE_4_DONE='[^|]*|$SHA2|" "$STATE_FILE" && pass "stage 4 completes for the new commit" || fail "stage 4 completes for the new commit"
+grep -q "^LAUNCH_FIRST_BACKUP_AT='$first'" "$STATE_FILE" && pass "keeps when the launch first backed up" || fail "keeps when the launch first backed up"
+has "offers what the old run set" "by a run that kept no record of it" "$OUT"
+hasnt "and rotates nothing, makes no second Storage key, asks no database address" "env add (PEOPLE_AUTH_SECRET|STAFF_AUTH_SECRET|SUPABASE_SERVICE_ROLE_KEY|DATABASE_URL)" "$LOG"
+[[ -f "$old_backups/SHA256SUMS" && -f "$BACKUPS/SHA256SUMS" ]] && pass "backs up again, beside the first backups" || fail "backs up again, beside the first backups"
+grep -q "^LAUNCH_BACKUP_DIR='$BACKUPS'" "$STATE_FILE" && pass "and checks the new ones from then on" || fail "and checks the new ones from then on"
 
 echo "decisions must be approved in the commit (D-296, D-297):"
 make_repo D-297; fresh
