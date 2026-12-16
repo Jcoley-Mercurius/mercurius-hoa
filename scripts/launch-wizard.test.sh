@@ -354,6 +354,19 @@ if (process.argv[2] === "domains") {
   fs.writeFileSync(`${W}/dpl/${again.id}.json`, JSON.stringify(again));
   for (const h of hosts) if (dom.domains.some((d) => d.name === h && d.gitBranch === "release")) aliases[h] = again.id;
   write("aliases.json", aliases);
+} else if (process.argv[2] === "deployments") {
+  // The Deployments page: opened again only to say "Create Deployment → release",
+  // which Vercel builds from the branch as it stands (unless STUB_NO_CREATE).
+  const n = (fs.existsSync(W + "/deployments-opened") ? +fs.readFileSync(W + "/deployments-opened", "utf8") : 0) + 1;
+  fs.writeFileSync(W + "/deployments-opened", String(n));
+  const any = fs.readdirSync(W + "/dpl").map((f) => read("dpl/" + f))
+    .some((d) => d.meta.githubCommitRef === "release" && d.meta.githubCommitSha === pushed);
+  if (n >= 2 && pushed && !any && !e.STUB_NO_CREATE) {
+    log("CREATED deployment from release");
+    write("dpl/dpl_stage1.json", { id: "dpl_stage1", projectId: e.PROJECT, target: null, readyState: "READY",
+      createdAt: Date.now() + 3600000, url: "mercurius-hoa-stage1.vercel.app",
+      meta: { githubCommitSha: pushed, githubCommitRef: "release" } });
+  }
 }
 JS
 
@@ -374,6 +387,7 @@ case "$1" in
   *deployment-protection*)
     if [[ -s "$W/protection-next" ]]; then head -n1 "$W/protection-next" > "$W/protection"; sed -i 1d "$W/protection-next"; fi ;;
   */settings/domains) node "$STUBS/dashboard.js" domains ;;
+  */deployments) node "$STUBS/dashboard.js" deployments ;;
   https://vercel.com/mercurius-projects/mercurius-hoa/stage*) node "$STUBS/dashboard.js" redeploy ;;
 esac'
 done
@@ -401,7 +415,7 @@ world() {
   ls "$W/repo/supabase/migrations" | cut -d_ -f1 | head -n1 > "$W/remote-$PROD"
   cp "$W/remote-$PROD" "$W/remote-$STAGING"
   # No release branch yet, so no staging addresses: Vercel builds dpl_stage1 once it's pushed.
-  rm -rf "$W/dpl" "$W/aliases.json" "$W/release-ref"; mkdir "$W/dpl"
+  rm -rf "$W/dpl" "$W/aliases.json" "$W/release-ref" "$W/deployments-opened"; mkdir "$W/dpl"
   deployment dpl_stage1 preview release; deployment dpl_prod1 production main
   for h in app staff '*'; do alias_to "$h.$D" dpl_prod1; done
   printf '{"domains":[%s]}' "{\"name\":\"app.$D\"},{\"name\":\"staff.$D\"},{\"name\":\"*.$D\"}" > "$W/domains.json"
@@ -693,6 +707,32 @@ after5; deployment dpl_stage1 preview release "$SHA" BUILDING
 run building6 "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
 status_is 1; has "addresses wait for a READY build" "no READY Preview deployment of the approved commit from release" "$OUT"
 hasnt "and none is attached before it" "OPENED .*/settings/domains" "$LOG"
+after5; deployment dpl_stage1 preview release "$SHA" ERROR
+run failed6 "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "a failed build stops at once" "dpl_stage1, the Preview build of the approved commit from release, is ERROR" "$OUT"
+hasnt "before any address is attached" "OPENED .*/settings/domains" "$LOG"
+# Vercel built 52e5a5b from main, then started nothing when release was pushed at it (2026-12-15).
+after5; rm "$W/dpl/dpl_stage1.json"
+run nobuild6 "$( (ans 1; printf '%s\n' "push release" "" "" "attach staging domains" ""; staff6) | input)" --approved-sha "$SHA" --stage 6
+grep -q LAUNCH_STAGE_6_DONE "$STATE_FILE" && pass "a push Vercel didn't build still completes stage 6" || fail "a push Vercel didn't build still completes stage 6"
+has "says Vercel hasn't started a build" "no Preview deployment of the approved commit from release: Vercel hasn't started one" "$OUT"
+has "asks for one from the branch" "Create Deployment → Git reference: release" "$OUT"
+has "which the dashboard makes" "CREATED deployment from release" "$LOG"
+[[ "$(grep -c 'git push' "$LOG")" == 1 ]] && pass "and never pushes a second time" || fail "and never pushes a second time"
+grep -q "^LAUNCH_STAGING_DEPLOYMENT='dpl_stage1'" "$STATE_FILE" && pass "and accepts that build" || fail "and accepts that build"
+strict; no_leaks
+# The founder's state now: release at the approved commit, no build of it.
+after5; echo "$SHA" > "$W/release-ref"; rm "$W/dpl/dpl_stage1.json"
+run nobuildresume "$( (ans 1; printf '%s\n' "" "" "attach staging domains" ""; staff6) | input)" --approved-sha "$SHA" --stage 6
+grep -q LAUNCH_STAGE_6_DONE "$STATE_FILE" && pass "resumes with release pushed and never built" || fail "resumes with release pushed and never built"
+hasnt "without asking to push again" 'Type "push release"' "$OUT"
+hasnt "or pushing" "git push" "$LOG"
+has "asks for the build from the branch" "Create Deployment → Git reference: release" "$OUT"
+after5; echo "$SHA" > "$W/release-ref"; rm "$W/dpl/dpl_stage1.json"
+STUB_NO_CREATE=1 run nocreate "$( (ans 1; printf '\n%.0s' {1..10}) | input)" --approved-sha "$SHA" --stage 6
+status_is 1; has "no build after ten reads stops" "no READY Preview deployment of the approved commit from release: look at its build log" "$OUT"
+[[ "$(grep -c 'Create Deployment → Git reference' "$OUT")" == 1 ]] && pass "having said how to ask for one once" || fail "having said how to ask for one once"
+hasnt "and attaches nothing" "OPENED .*/settings/domains" "$LOG"
 after5; sed -i '$d' "$W/remote-$STAGING"
 run behind6 "$( (ans 1; ans 6) | input)" --approved-sha "$SHA" --stage 6
 status_is 1; has "staging off this commit's schema stops before the push" "$STAGING is still missing" "$OUT"

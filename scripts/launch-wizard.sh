@@ -682,22 +682,29 @@ require_push_destination() {
     || die "origin pushes somewhere other than $REPO on GitHub"
   ok "origin pushes to one address: $REPO on GitHub"
 }
-# release_deployment: the newest READY Preview deployment of the approved commit
-# from release, or nothing. Listed with Vercel's own filters, then each read.
-release_deployment() {
-  local out ids id facts f_id f_project f_target f_state f_sha f_branch
+# release_build: the approved commit's Preview builds from release, as "READY id"
+# (the newest READY one), "PENDING id STATE" (one still on its way), "FAILED id
+# STATE" (only failed ones) or "NONE" (Vercel never started one). Listed with
+# Vercel's own filters, then each read.
+release_build() {
+  local out ids id facts f_id f_project f_target f_state f_sha f_branch pending="" failed=""
   out=$(vercel_get /v7/deployments "projectId=$PROJECT_ID" "branch=$STAGING_BRANCH" "sha=$APPROVED_SHA") || return 1
   ids=$(json '(() => { if (!Array.isArray(o.deployments)) throw new Error("not a list");
     return o.deployments.filter(d => d.target == null).sort((a, b) => (b.created || 0) - (a.created || 0)).map(d => d.uid).join(" ") })()' <<< "$out") || return 1
   for id in $ids; do
     facts=$(deployment_facts "$id") || return 1
     read -r f_id f_project f_target f_state f_sha f_branch _ <<< "$facts"
-    if [[ "$f_id" == "$id" && "$f_project" == "$PROJECT_ID" && "$f_target" == preview && "$f_state" == READY \
-          && "$f_sha" == "$APPROVED_SHA" && "$f_branch" == "$STAGING_BRANCH" ]]; then
-      printf '%s' "$id"; return 0
-    fi
+    [[ "$f_id" == "$id" && "$f_project" == "$PROJECT_ID" && "$f_target" == preview \
+       && "$f_sha" == "$APPROVED_SHA" && "$f_branch" == "$STAGING_BRANCH" ]] || continue
+    case "$f_state" in
+      READY) printf 'READY %s' "$id"; return 0 ;;
+      ERROR|CANCELED) [[ -n "$failed" ]] || failed="$id $f_state" ;;
+      *) [[ -n "$pending" ]] || pending="$id $f_state" ;;
+    esac
   done
-  return 0
+  if [[ -n "$pending" ]]; then printf 'PENDING %s' "$pending"
+  elif [[ -n "$failed" ]]; then printf 'FAILED %s' "$failed"
+  else printf NONE; fi
 }
 # staging_domains: "attached" when all three staging addresses are on Preview for
 # release only, "missing" while any isn't attached. Dies on one attached any
@@ -1185,15 +1192,30 @@ if begin "Staging: the approved commit on $STAGING_BRANCH, its addresses, accept
       ok "$STAGING_BRANCH is at the approved commit, read back from GitHub"
     fi
   fi
-  # 2. Its Preview build, READY, before any address points at it.
+  # 2. Its Preview build, READY, before any address points at it. Vercel may not
+  # start one: it didn't when release first held a commit main had already built
+  # (2026-12-15). Then it's asked for from the branch, never by a new commit.
   open_page "https://vercel.com/$TEAM_SLUG/$PROJECT_NAME/deployments"
-  built=""
+  built=""; told=""
   for (( i = 1; i <= 10; i++ )); do
     pause "Its Preview deployment of ${APPROVED_SHA:0:12} from $STAGING_BRANCH is Ready? Press Enter and it's read back."
     dry && break
-    built=$(release_deployment) || die "can't list $PROJECT_NAME's deployments"
-    [[ -n "$built" ]] && break
-    note "no READY Preview deployment of the approved commit from $STAGING_BRANCH yet"
+    build=$(release_build) || die "can't list $PROJECT_NAME's deployments"
+    read -r kind id st <<< "$build"
+    case "$kind" in
+      READY) built="$id"; break ;;
+      PENDING) note "no READY Preview deployment of the approved commit from $STAGING_BRANCH yet: $id is $st" ;;
+      FAILED) die "$id, the Preview build of the approved commit from $STAGING_BRANCH, is $st: look at its build log in Vercel, then resume" ;;
+      *)
+        note "no Preview deployment of the approved commit from $STAGING_BRANCH: Vercel hasn't started one"
+        if [[ -z "$told" ]]; then
+          say "Vercel may not build a commit again for a new branch once main has built it. Ask it to, from the branch:"
+          open_page "https://vercel.com/$TEAM_SLUG/$PROJECT_NAME/deployments"
+          step "Deployments → Create Deployment → Git reference: $STAGING_BRANCH → Create Deployment. Wait for Ready."
+          step "Not a new commit on $STAGING_BRANCH: it wouldn't be the approved one."
+          told=1
+        fi ;;
+    esac
   done
   if real; then
     [[ -n "$built" ]] || die "no READY Preview deployment of the approved commit from $STAGING_BRANCH: look at its build log in Vercel, then resume"
