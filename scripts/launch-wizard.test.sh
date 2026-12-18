@@ -130,7 +130,8 @@ if (path === `/v9/projects/${P}`) {
 } else if (path === `/v9/projects/${P}/domains`) {
   out(JSON.parse(read("domains.json")));
 } else if ((m = path.match(/^\/v4\/aliases\/(.+)$/))) {
-  const host = decodeURIComponent(m[1]), aliases = JSON.parse(read("aliases.json"));
+  // As Vercel does: the alias is matched as written, so "%2A.domain" isn't "*.domain" (404, 2026-12-18).
+  const host = m[1], aliases = JSON.parse(read("aliases.json"));
   if (!aliases[host]) process.exit(1);
   out({ alias: host, deploymentId: aliases[host], projectId: P });
 } else if (path === "/v7/deployments") {
@@ -633,7 +634,7 @@ has "plans before migrating" "db push --linked --dry-run pw=set workdir=private"
 has "makes staging's staff login against staging" "staff:add domains=mercuriusmarketplace.com,mercuriuscommunities.com,mercuriushoa.com db=postgres.$STAGING" "$LOG"
 has "makes production's first staff login against production" "staff:add domains=mercuriusmarketplace.com,mercuriuscommunities.com,mercuriushoa.com db=postgres.$PROD" "$LOG"
 has "counts usable staff with the runtime's own test" "query usable staff" "$LOG"
-has "resolves the wildcard address to its deployment" "vercel api GET /v4/aliases/%2A.$D" "$LOG"
+has "resolves the wildcard address to its deployment" "vercel api GET /v4/aliases/\\*\\.$D" "$LOG"
 has "reads the serving deployment" "vercel api GET /v13/deployments/dpl_prod1" "$LOG"
 has "reads the founder's receipt" "gh api repos/Jcoley-Mercurius/mercurius-hoa/issues/comments/123" "$LOG"
 has "and every later comment on #75" "gh api --paginate --slurp repos/Jcoley-Mercurius/mercurius-hoa/issues/75/comments" "$LOG"
@@ -886,6 +887,12 @@ hasnt "before production is migrated" "db push" "$LOG"
 launched; deployment dpl_prod2 production main; alias_to "staff.$D" dpl_prod2
 run split15 "$(redo 15 | input)" --approved-sha "$SHA" --stage 15
 status_is 1; has "production addresses split across deployments stop acceptance" "staff.$D serves dpl_prod2, while the others serve dpl_prod1" "$OUT"
+launched
+run wildcard15 "$(redo 15 | input)" --approved-sha "$SHA" --stage 15
+status_is 3; has "the wildcard check gets through stage 15" "Stage 15 recorded done" "$OUT"
+has "asks Vercel for the wildcard alias as written" "vercel api GET /v4/aliases/\\*\\.$D" "$LOG"
+hasnt "never percent-encodes the wildcard, which Vercel can't find" "aliases/%2A" "$LOG"
+hasnt "finds the wildcard serving the deployment" "isn't serving a deployment" "$OUT"
 launched; deployment dpl_prod2 production main; for h in app staff '*'; do alias_to "$h.$D" dpl_prod2; done
 run moved16 "$(redo 16 | input)" --approved-sha "$SHA" --stage 16
 status_is 1; has "a redeployed production stops key retirement" "not the accepted dpl_prod1" "$OUT"
