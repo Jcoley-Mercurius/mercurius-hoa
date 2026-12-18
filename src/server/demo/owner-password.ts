@@ -1,0 +1,269 @@
+import { hashPassword } from "better-auth/crypto";
+import pg from "pg";
+
+import { databaseUrl } from "@/server/env";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
+import { isFictionalAddress, normaliseEmail } from "@/server/people/addresses";
+
+/**
+ * Setting the password of the demo's shared Owner Area login (D-150), Pat
+ * Alvarez's, from the operator's machine. The seed gives Pat a password nobody
+ * knows unless SEED_PAT_ALVAREZ_PASSWORD is set, the Owner Area refuses to change
+ * a demo login's password, and a further demo reuses the login as it is. This is
+ * the one way to set it afterwards (#75).
+ *
+ * It changes that login's password, and ends its sessions, only when the checks
+ * below all pass inside the same transaction. Otherwise it refuses and writes
+ * nothing. The read-only preflight runs the same checks without writing.
+ */
+
+/** The login to change: its address and the name it must carry. */
+export interface DemoOwnerLogin {
+  email: string;
+  name: string;
+}
+
+/** What the checks found about a login they accept. */
+export interface DemoOwnerFacts {
+  personId: string;
+  /** The demo Associations whose Owner Area it opens. */
+  demoAssociations: number;
+  sessions: number;
+  twoFactorEnabled: boolean;
+}
+
+export type DemoOwnerCheck = { kind: "ready"; facts: DemoOwnerFacts } | { kind: "refused"; reasons: string[] };
+
+/** Thrown when a write is refused; nothing was written. */
+export class DemoOwnerRefused extends Error {
+  constructor(readonly reasons: string[]) {
+    super(`Refused, and nothing was written: ${reasons.join(" ")}`);
+    this.name = "DemoOwnerRefused";
+  }
+}
+
+/** Why this password can't be set, or null when it can. Checked before connecting. */
+export function demoOwnerPasswordProblem(password: string): string | null {
+  if (password.length < MIN_PASSWORD_LENGTH) return `Choose a password of at least ${MIN_PASSWORD_LENGTH} characters.`;
+  if (password.length > MAX_PASSWORD_LENGTH) return `Choose a password of at most ${MAX_PASSWORD_LENGTH} characters.`;
+  return null;
+}
+
+/**
+ * The Supabase project a connection string names, from the pooler's user
+ * (`postgres.<ref>`) or the direct host (`db.<ref>.supabase.co`); null if it names
+ * neither. The script checks it against the project the operator says they mean.
+ */
+export function databaseProjectRef(connectionString: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(connectionString);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") return null;
+  const user = decodeURIComponent(url.username);
+  const pooled = /^postgres\.([a-z0-9]{20})$/.exec(user);
+  if (pooled) return pooled[1]!;
+  const direct = /^db\.([a-z0-9]{20})\.supabase\.co$/.exec(url.hostname);
+  return direct ? direct[1]! : null;
+}
+
+type Queryable = Pick<pg.ClientBase, "query">;
+
+interface PersonReference {
+  schema: string;
+  table: string;
+  column: string;
+  /** Whether each row names the Association it belongs to. */
+  hasAssociation: boolean;
+}
+
+/**
+ * Every column that points at a People login, found from the database itself, so
+ * a table added later is checked too. The login's own records (its password,
+ * sessions and second factor, in the people schema) give no Association access.
+ */
+async function referencesToLogins(client: Queryable): Promise<PersonReference[]> {
+  const { rows } = await client.query<PersonReference & { columns: number }>(`
+    select n.nspname as schema, c.relname as table, a.attname as column,
+      array_length(k.conkey, 1) as columns,
+      exists (
+        select 1 from pg_attribute x
+        where x.attrelid = c.oid and x.attname = 'association_id' and not x.attisdropped
+      ) as "hasAssociation"
+    from pg_constraint k
+    join pg_class c on c.oid = k.conrelid
+    join pg_namespace n on n.oid = c.relnamespace
+    join pg_attribute a on a.attrelid = k.conrelid and a.attnum = k.conkey[1]
+    where k.contype = 'f' and k.confrelid = 'people."user"'::regclass and n.nspname <> 'people'
+    order by 1, 2, 3
+  `);
+  // A reference over several columns can't be read as one login's rows.
+  return rows.map((r) => ({ ...r, hasAssociation: r.hasAssociation && r.columns === 1 }));
+}
+
+/** Every column holding an invitation's address, in a table whose rows name their Association. */
+async function invitationAddressColumns(client: Queryable): Promise<{ schema: string; table: string }[]> {
+  const { rows } = await client.query<{ schema: string; table: string }>(`
+    select e.table_schema as schema, e.table_name as table
+    from information_schema.columns e
+    join information_schema.columns a
+      on a.table_schema = e.table_schema and a.table_name = e.table_name and a.column_name = 'association_id'
+    join information_schema.tables t
+      on t.table_schema = e.table_schema and t.table_name = e.table_name and t.table_type = 'BASE TABLE'
+    where e.column_name = 'email' and e.table_schema <> 'people'
+    order by 1, 2
+  `);
+  return rows;
+}
+
+const ident = (name: string) => pg.escapeIdentifier(name);
+
+/**
+ * The checks, run on `client` inside the caller's transaction. Refuses unless:
+ * the address is fictional (example.com); exactly one login has it, with the
+ * expected name, able to sign in, with exactly one password; every row anywhere
+ * that points at that login, or invites its address, belongs to a demo
+ * Association; and it opens at least one demo's Owner Area.
+ */
+export async function checkDemoOwner(client: Queryable, login: DemoOwnerLogin): Promise<DemoOwnerCheck> {
+  const email = normaliseEmail(login.email);
+  if (!email || !isFictionalAddress(email)) {
+    return { kind: "refused", reasons: ["Only a fictional demo login, at example.com, can be changed here (D-150)."] };
+  }
+
+  const { rows: users } = await client.query<{ id: string; name: string; signInDisabled: boolean; twoFactor: boolean }>(
+    `select id, name, sign_in_disabled as "signInDisabled", two_factor_enabled as "twoFactor"
+     from people."user" where lower(email) = $1`,
+    [email],
+  );
+  if (users.length === 0) return { kind: "refused", reasons: [`There is no login for ${email}.`] };
+  if (users.length > 1) return { kind: "refused", reasons: [`${users.length} logins have the address ${email}.`] };
+  const user = users[0]!;
+
+  const reasons: string[] = [];
+  if (user.name !== login.name) reasons.push(`The login for ${email} is named "${user.name}", not "${login.name}".`);
+  if (user.signInDisabled) reasons.push(`${email} is a fictional person's login, which never signs in (D-150).`);
+
+  const { rows: accounts } = await client.query<{ provider: string; hasPassword: boolean }>(
+    `select provider_id as provider, password is not null as "hasPassword" from people.account where user_id = $1`,
+    [user.id],
+  );
+  const passwords = accounts.filter((a) => a.provider === "credential" && a.hasPassword);
+  if (accounts.length !== 1 || passwords.length !== 1) {
+    reasons.push(`${email} doesn't have exactly one password and nothing else (${accounts.length} account record(s), ${passwords.length} with a password).`);
+  }
+
+  const references = await referencesToLogins(client);
+  if (!references.some((r) => r.schema === "public" && r.table === "owner_access" && r.hasAssociation)) {
+    reasons.push("Can't find public.owner_access, so Owner Area access can't be checked.");
+  }
+  let demoAssociations = 0;
+  for (const r of references) {
+    const table = `${ident(r.schema)}.${ident(r.table)}`;
+    if (!r.hasAssociation) {
+      const { rows } = await client.query<{ n: number }>(`select count(*)::int as n from ${table} where ${ident(r.column)} = $1`, [user.id]);
+      if (rows[0]!.n > 0) reasons.push(`Can't tell whether ${email}'s ${rows[0]!.n} row(s) in ${r.schema}.${r.table} are only in demos.`);
+      continue;
+    }
+    const { rows } = await client.query<{ real: number; demos: number }>(
+      `select count(*) filter (where a.demo is not true)::int as real,
+         count(distinct t.association_id) filter (where a.demo)::int as demos
+       from ${table} t left join public.association a on a.id = t.association_id
+       where t.${ident(r.column)} = $1`,
+      [user.id],
+    );
+    if (rows[0]!.real > 0) {
+      reasons.push(`${email} has ${rows[0]!.real} row(s) in ${r.schema}.${r.table} outside a demo: it reaches a real Association.`);
+    }
+    if (r.schema === "public" && r.table === "owner_access") demoAssociations = rows[0]!.demos;
+  }
+
+  for (const t of await invitationAddressColumns(client)) {
+    const { rows } = await client.query<{ n: number }>(
+      `select count(*)::int as n from ${ident(t.schema)}.${ident(t.table)} t
+       left join public.association a on a.id = t.association_id
+       where lower(t.email) = $1 and a.demo is not true`,
+      [email],
+    );
+    if (rows[0]!.n > 0) reasons.push(`${email} is invited to a real Association (${t.schema}.${t.table}).`);
+  }
+
+  if (demoAssociations === 0) reasons.push(`${email} opens no demo's Owner Area, so there's nothing to set a password for.`);
+  if (reasons.length > 0) return { kind: "refused", reasons };
+
+  const { rows: sessions } = await client.query<{ n: number }>(
+    `select count(*)::int as n from people.session where user_id = $1`,
+    [user.id],
+  );
+  return {
+    kind: "ready",
+    facts: { personId: user.id, demoAssociations, sessions: sessions[0]!.n, twoFactorEnabled: user.twoFactor },
+  };
+}
+
+async function withClient<T>(connectionString: string, work: (client: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString });
+  await client.connect();
+  try {
+    return await work(client);
+  } finally {
+    // After a commit, failing to hang up mustn't read as a failed change.
+    await client.end().catch(() => undefined);
+  }
+}
+
+/** The checks alone, in a read-only transaction: never writes. */
+export async function preflightDemoOwner(
+  login: DemoOwnerLogin,
+  { connectionString = databaseUrl() }: { connectionString?: string } = {},
+): Promise<DemoOwnerCheck> {
+  return withClient(connectionString, async (client) => {
+    await client.query("begin transaction read only");
+    try {
+      return await checkDemoOwner(client, login);
+    } finally {
+      await client.query("rollback");
+    }
+  });
+}
+
+/**
+ * Sets the login's password and ends its sessions, in one serializable
+ * transaction that holds the login's rows while the checks run again. Refuses
+ * with DemoOwnerRefused, writing nothing, if any check fails.
+ */
+export async function setDemoOwnerPassword(
+  login: DemoOwnerLogin,
+  password: string,
+  { connectionString = databaseUrl(), now = new Date() }: { connectionString?: string; now?: Date } = {},
+): Promise<{ sessionsEnded: number }> {
+  const problem = demoOwnerPasswordProblem(password);
+  if (problem) throw new DemoOwnerRefused([problem]);
+  const passwordHash = await hashPassword(password);
+
+  return withClient(connectionString, async (client) => {
+    await client.query("begin isolation level serializable");
+    try {
+      await client.query(`select 1 from people."user" where lower(email) = lower($1) for update`, [login.email.trim()]);
+      const check = await checkDemoOwner(client, login);
+      if (check.kind === "refused") throw new DemoOwnerRefused(check.reasons);
+      const { personId } = check.facts;
+      await client.query(`select 1 from people.account where user_id = $1 for update`, [personId]);
+
+      const updated = await client.query(
+        `update people.account set password = $2, updated_at = $3
+         where user_id = $1 and provider_id = 'credential' and password is not null`,
+        [personId, passwordHash, now],
+      );
+      if (updated.rowCount !== 1) throw new DemoOwnerRefused([`Expected to change one password, not ${updated.rowCount}.`]);
+      const ended = await client.query(`delete from people.session where user_id = $1`, [personId]);
+      await client.query("commit");
+      return { sessionsEnded: ended.rowCount ?? 0 };
+    } catch (error) {
+      await client.query("rollback").catch(() => undefined);
+      throw error;
+    }
+  });
+}
