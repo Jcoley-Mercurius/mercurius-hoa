@@ -23,6 +23,7 @@
     "seed": "tsx scripts/seed.ts",
     "demo-kit": "tsx scripts/demo-kit.ts",
     "staff:add": "tsx scripts/add-staff-member.ts",
+    "demo:pat-password": "tsx scripts/set-demo-owner-password.ts",
     "check": "npm run lint && npm run typecheck && npm run test && npm run test:db && npm run build && npm run test:e2e"
   },
   "dependencies": {
