@@ -606,9 +606,10 @@ kept_preview() {
 
 # ── which deployment serves an address ────────────────────────────────────
 # alias_target HOST: the deployment this project's alias HOST serves now.
+# The wildcard goes as written: Vercel answers 404 for "%2A.domain" (2026-12-18).
 alias_target() {
   local out project deployment
-  out=$(vercel_get "/v4/aliases/${1/\*/%2A}") || return 1
+  out=$(vercel_get "/v4/aliases/$1") || return 1
   project=$(json 'o.projectId || ""' <<< "$out") || return 1
   deployment=$(json 'o.deploymentId || ""' <<< "$out") || return 1
   [[ "$project" == "$PROJECT_ID" && "$deployment" =~ ^dpl_[A-Za-z0-9]+$ ]] || return 1
