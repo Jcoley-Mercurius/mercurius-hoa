@@ -8,11 +8,12 @@ import { APPENDIX_HEADING, APPENDIX_STATEMENT, DOCUMENTS_HEADING, type BoardPack
  * (D-160); each part starts on a new page, and each printed page of the Bid
  * Comparison is a landscape page of four Vendors with the Scope Line column.
  * The appendix's divider page ends it: the Bids' files go in after it (D-161).
+ * A § never ends a line: the space after it doesn't break (#221).
  */
 export async function boardPacketHtml(packet: BoardPacket): Promise<string> {
   // Loaded when called: Next keeps react-dom/server out of the server-component graph's static imports.
   const { renderToStaticMarkup } = await import("react-dom/server");
-  return `<!DOCTYPE html>${renderToStaticMarkup(<BoardPacketDocument packet={packet} />)}`;
+  return `<!DOCTYPE html>${renderToStaticMarkup(<BoardPacketDocument packet={packet} />).replaceAll("§ ", "§\u00a0")}`;
 }
 
 export function BoardPacketDocument({ packet }: { packet: BoardPacket }) {
@@ -171,7 +172,7 @@ function BidRequestSection({ request }: { request: PacketBidRequest }) {
       )}
       {request.referralDisclosure && (
         <>
-          <h3>Referral disclosure</h3>
+          <h3 className="disclosure">Referral disclosure</h3>
           <p>{request.referralDisclosure}</p>
         </>
       )}
@@ -287,7 +288,9 @@ p { margin: 0 0 0.08in; }
 .line { display: block; margin-top: 0.03in; }
 .in-packet { font-style: italic; }
 .pre { white-space: pre-line; }
-.statement { margin-top: 0.12in; }
+.disclosure { break-after: avoid; }
+/* The comparison after it starts a new page, so what runs over would be alone on one (#221). */
+.statement { margin-top: 0.12in; break-before: avoid; break-inside: avoid; }
 .note { margin: 0; }
 .note blockquote { margin: 0 0 0.05in; padding-left: 0.12in; border-left: 3pt solid #999; }
 .block { display: block; }
