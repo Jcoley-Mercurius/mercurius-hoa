@@ -1,0 +1,505 @@
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import type { Locator, Page } from "@playwright/test";
+
+/**
+ * What the layout and keyboard spec (#222) measures on a page, and the results
+ * it keeps. Every check returns its problems instead of throwing, so one failure
+ * doesn't hide the next: each becomes a row, pass or fail, in the results table
+ * CI keeps beside the pictures.
+ */
+
+/** Phone and desktop, in CSS pixels. */
+export const WIDTHS = [1440, 390] as const;
+export type Width = (typeof WIDTHS)[number];
+const HEIGHT: Record<Width, number> = { 1440: 900, 390: 844 };
+
+const RESULTS = "test-results/layout-keyboard";
+
+export interface Row {
+  page: string;
+  state: string;
+  width: Width;
+  check: string;
+  /** Empty when it passed. */
+  problems: string[];
+  at: string;
+}
+
+/** Rows and pictures of one test. Kept on disk, since a failed test starts a new worker. */
+export class Results {
+  readonly #rows: Row[] = [];
+
+  constructor(readonly name: string) {
+    mkdirSync(RESULTS, { recursive: true });
+  }
+
+  add(row: Omit<Row, "at">) {
+    this.#rows.push({ ...row, at: new Date().toISOString() });
+    writeFileSync(join(RESULTS, `${this.name}.json`), JSON.stringify(this.#rows, null, 1));
+  }
+
+  picture(name: string): string {
+    return join(RESULTS, "pictures", `${name.replace(/[^\w]+/g, "-").toLowerCase()}.png`);
+  }
+}
+
+export function readResults(): Row[] {
+  return readdirSync(RESULTS)
+    .filter((file) => file.endsWith(".json"))
+    .flatMap((file) => JSON.parse(readFileSync(join(RESULTS, file), "utf8")) as Row[]);
+}
+
+/** The results table, with the commit and browser they were measured on. */
+export function writeTable(rows: Row[], heading: string) {
+  const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\s+/g, " ");
+  const lines = rows.map((row) =>
+    [row.page, row.state, `${row.width} px`, row.check, row.problems.length ? "FAIL" : "pass", row.problems.join("; "), row.at]
+      .map(cell)
+      .join(" | "),
+  );
+  writeFileSync(
+    join(RESULTS, "results.md"),
+    [heading, "", "| Page | State | Width | Check | Result | Problems | UTC |", "|---|---|---|---|---|---|---|", ...lines.map((l) => `| ${l} |`), ""].join("\n"),
+  );
+}
+
+export async function setWidth(page: Page, width: Width) {
+  await page.setViewportSize({ width, height: HEIGHT[width] });
+}
+
+export async function openEverything(page: Page) {
+  await page.evaluate(() => {
+    for (const details of document.querySelectorAll("details")) details.open = true;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Layout
+// ---------------------------------------------------------------------------
+
+export interface LayoutProblems {
+  sideways: string[];
+  cutOff: string[];
+  covered: string[];
+}
+
+/** Whether the page scrolls sideways, and any text or control cut off or covered. */
+export async function layoutProblems(page: Page): Promise<LayoutProblems> {
+  return page.evaluate(() => {
+    const name = (el: Element) =>
+      `<${el.tagName.toLowerCase()}> “${(el.textContent || (el as HTMLInputElement).name || "").trim().replace(/\s+/g, " ").slice(0, 50)}”`;
+    const add = (list: string[], text: string) => {
+      if (!list.includes(text)) list.push(text);
+    };
+    const ancestors = (el: Element) => {
+      const list: Element[] = [];
+      for (let at: Element | null = el; at && at !== document.body; at = at.parentElement) list.push(at);
+      return list;
+    };
+    const scrolls = (el: Element) => /auto|scroll/.test(getComputedStyle(el).overflowX);
+    /** Text for screen readers only is meant not to be seen. */
+    const readOnlyAloud = (el: Element) =>
+      ancestors(el).some((at) => {
+        const box = at.getBoundingClientRect();
+        return getComputedStyle(at).position === "absolute" && box.width <= 1 && box.height <= 1;
+      });
+
+    const sideways: string[] = [];
+    const cutOff: string[] = [];
+    const covered: string[] = [];
+
+    window.scrollTo(0, 0);
+    const width = document.documentElement.clientWidth;
+    const content = document.documentElement.scrollWidth;
+    if (content > width) {
+      sideways.push(`the page is ${content} px wide in a ${width} px window`);
+      const wide = [...document.body.querySelectorAll("*")].filter(
+        (el) => el.checkVisibility() && el.getBoundingClientRect().right > width + 1 && !ancestors(el).slice(1).some(scrolls),
+      );
+      // The outermost ones that cause it.
+      for (const el of wide.filter((el) => !wide.includes(el.parentElement!)).slice(0, 5)) {
+        sideways.push(`${name(el)} ends at ${Math.round(el.getBoundingClientRect().right)} px`);
+      }
+    }
+
+    // Every piece of text a sighted person should be able to read.
+    const texts: { el: Element; range: Range }[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const el = node.parentElement!;
+      if (!node.textContent!.trim() || el.closest("script,style,template,noscript,select,textarea,next-route-announcer")) continue;
+      if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || readOnlyAloud(el)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      texts.push({ el, range });
+    }
+
+    for (const { el, range } of texts) {
+      for (const box of range.getClientRects()) {
+        if (box.width === 0) continue;
+        for (const at of ancestors(el)) {
+          const style = getComputedStyle(at);
+          const edge = at.getBoundingClientRect();
+          if (/hidden|clip/.test(style.overflowX) && (box.right > edge.right + 1 || box.left < edge.left - 1)) add(cutOff, name(el));
+          if (/hidden|clip/.test(style.overflowY) && (box.bottom > edge.bottom + 1 || box.top < edge.top - 1)) add(cutOff, name(el));
+          if (scrolls(at)) break;
+        }
+        if (box.left < -1) add(cutOff, `${name(el)} starts left of the window`);
+      }
+    }
+    for (const button of document.querySelectorAll("button")) {
+      if (button.checkVisibility() && button.scrollWidth > button.clientWidth + 1) add(cutOff, name(button));
+    }
+    const pen = document.createElement("canvas").getContext("2d")!;
+    for (const select of document.querySelectorAll("select")) {
+      if (!select.checkVisibility()) continue;
+      const style = getComputedStyle(select);
+      pen.font = style.font;
+      const chosen = select.selectedOptions[0]?.text ?? "";
+      const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      if (pen.measureText(chosen).width > room + 1) add(cutOff, `<select> ${select.name} “${chosen.slice(0, 50)}”`);
+    }
+
+    // What is on top at the middle of each piece of text and each control, a screen at a time.
+    const spots = [
+      ...texts.map(({ el, range }) => ({ el, box: () => range.getClientRects()[0] })),
+      ...[...document.querySelectorAll("a[href],button,input:not([type=hidden]),select,textarea,summary")]
+        .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !readOnlyAloud(el))
+        .map((el) => ({ el, box: () => el.getClientRects()[0] })),
+    ];
+    const step = Math.floor(window.innerHeight * 0.7);
+    const seen = new Set<number>();
+    for (let y = 0; y < document.documentElement.scrollHeight; y += step) {
+      window.scrollTo(0, y);
+      spots.forEach(({ el, box }, index) => {
+        if (seen.has(index)) return;
+        const at = box();
+        if (!at) return;
+        const [cx, cy] = [at.left + at.width / 2, at.top + at.height / 2];
+        if (cx < 0 || cy < 0 || cx >= window.innerWidth || cy >= window.innerHeight) return;
+        const outside = ancestors(el).some((box) => {
+          const edge = box.getBoundingClientRect();
+          return scrolls(box) && (cx < edge.left || cx > edge.right);
+        });
+        if (outside) return;
+        seen.add(index);
+        const top = document.elementFromPoint(cx, cy);
+        if (top && top !== el && !el.contains(top) && !top.contains(el)) add(covered, `${name(el)} is under ${name(top)}`);
+      });
+    }
+    window.scrollTo(0, 0);
+    return { sideways, cutOff, covered };
+  });
+}
+
+/** Each box wider inside than out must scroll with the arrow keys, from itself or a link in it. */
+export async function scrollBoxProblems(page: Page): Promise<{ boxes: number; problems: string[] }> {
+  const boxes = await page.evaluate(() => {
+    const found = [...document.body.querySelectorAll<HTMLElement>("*")].filter(
+      (el) =>
+        el.checkVisibility() &&
+        !/^(TEXTAREA|SELECT|INPUT)$/.test(el.tagName) &&
+        /auto|scroll/.test(getComputedStyle(el).overflowX) &&
+        el.scrollWidth > el.clientWidth + 1,
+    );
+    (window as unknown as { scrollBoxes: HTMLElement[] }).scrollBoxes = found;
+    return found.map((el) => (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50));
+  });
+  const problems: string[] = [];
+  for (const [index, label] of boxes.entries()) {
+    const focused = await page.evaluate((i) => {
+      const box = (window as unknown as { scrollBoxes: HTMLElement[] }).scrollBoxes[i]!;
+      box.scrollLeft = 0;
+      const inside = box.querySelector<HTMLElement>("a[href],button,summary");
+      if (box.tabIndex >= 0 || !inside) box.focus();
+      else inside.focus();
+      box.scrollLeft = 0;
+      return box.contains(document.activeElement);
+    }, index);
+    if (!focused) {
+      problems.push(`the box “${label}” can't be focused`);
+      continue;
+    }
+    let moved = 0;
+    for (let press = 0; press < 5 && moved === 0; press += 1) {
+      await page.keyboard.press("ArrowRight");
+      await page.waitForTimeout(100);
+      moved = await page.evaluate((i) => (window as unknown as { scrollBoxes: HTMLElement[] }).scrollBoxes[i]!.scrollLeft, index);
+    }
+    if (moved === 0) problems.push(`the box “${label}” doesn't scroll with the arrow keys`);
+  }
+  return { boxes: boxes.length, problems };
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard
+// ---------------------------------------------------------------------------
+
+interface Stop {
+  /** The stop focus is on; -1 for a scroll box Chromium itself makes a stop, null when focus left the page. */
+  index: number | null;
+  /** Focused, but nothing of it is on screen or on top. */
+  hidden: boolean;
+  /** Focused with no outline. */
+  bare: boolean;
+}
+
+/** Lists the page's Tab stops, in the order they are read, and defines how the walk reads focus. */
+async function listStops(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const focusable = [
+      ...document.querySelectorAll<HTMLElement>("a[href],button,input:not([type=hidden]),select,textarea,summary,[tabindex]"),
+    ].filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.checkVisibility({ visibilityProperty: true }));
+    // A radio group is one stop, wherever in it focus lands.
+    const stops: HTMLElement[][] = [];
+    for (const el of focusable) {
+      if (el instanceof HTMLInputElement && el.type === "radio") {
+        const group = stops.find(([first]) => first instanceof HTMLInputElement && first.type === "radio" && first.name === el.name && first.form === el.form);
+        if (group) {
+          group.push(el);
+          continue;
+        }
+      }
+      stops.push([el]);
+    }
+    const label = (el: HTMLElement) =>
+      `<${el.tagName.toLowerCase()}> “${(el.textContent?.trim() || (el as HTMLInputElement).name || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").slice(0, 50)}”`;
+    const read = () => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el || el === document.body || el === document.documentElement) return { index: null, hidden: false, bare: false };
+      const index = stops.findIndex((stop) => stop.includes(el));
+      const seen = [...el.getClientRects()].some((box) => {
+        const left = Math.max(box.left, 0);
+        const right = Math.min(box.right, window.innerWidth);
+        const top = Math.max(box.top, 0);
+        const bottom = Math.min(box.bottom, window.innerHeight);
+        if (right <= left || bottom <= top) return false;
+        return [0.5, 0.1, 0.9].some((part) => {
+          const hit = document.elementFromPoint(left + (right - left) * part, top + (bottom - top) * 0.5);
+          return hit !== null && (hit === el || el.contains(hit));
+        });
+      });
+      const style = getComputedStyle(el);
+      return { index, hidden: !seen, bare: style.outlineStyle === "none" || parseFloat(style.outlineWidth) < 1 };
+    };
+    Object.assign(window, { tabStops: stops, readFocus: read });
+    return stops.map(([first]) => label(first!));
+  });
+}
+
+const readFocus = (page: Page) => page.evaluate(() => (window as unknown as { readFocus: () => unknown }).readFocus()) as Promise<Stop>;
+const focusStop = (page: Page, index: number) =>
+  page.evaluate((i) => {
+    const stop = (window as unknown as { tabStops: HTMLElement[][] }).tabStops[i]!;
+    (stop.find((el) => (el as HTMLInputElement).checked) ?? stop[0]!).focus();
+  }, index);
+
+export interface KeyboardProblems {
+  stops: number;
+  forwards: string[];
+  backwards: string[];
+  hidden: string[];
+  bare: string[];
+}
+
+/** Tabs from the first control to the last, then back again. */
+export async function tabProblems(page: Page): Promise<KeyboardProblems> {
+  const labels = await listStops(page);
+  const result: KeyboardProblems = { stops: labels.length, forwards: [], backwards: [], hidden: [], bare: [] };
+  if (labels.length === 0) return result;
+
+  const walk = async (key: "Tab" | "Shift+Tab", problems: string[]) => {
+    const step = key === "Tab" ? 1 : -1;
+    const [first, last] = step === 1 ? [0, labels.length - 1] : [labels.length - 1, 0];
+    await focusStop(page, first);
+    let at = first;
+    let held = 0;
+    while (at !== last) {
+      await page.keyboard.press(key);
+      const now = await readFocus(page);
+      if (now.index === null) {
+        problems.push(`focus left the page after ${labels[at]}`);
+        return;
+      }
+      if (now.index === -1 || now.index === at) {
+        // A date field is several stops; anything that holds focus longer than that is a trap.
+        held += 1;
+        if (held > 8) {
+          problems.push(`focus is trapped at ${labels[at]}`);
+          return;
+        }
+        continue;
+      }
+      held = 0;
+      if (now.index !== at + step) problems.push(`${labels[at]} goes to ${labels[now.index]}, not ${labels[at + step]}`);
+      if (problems.length > 20) return;
+      if ((now.index - at) * step < 0) return;
+      at = now.index;
+      if (now.hidden && !result.hidden.includes(labels[at]!)) result.hidden.push(labels[at]!);
+      if (now.bare && !result.bare.includes(labels[at]!)) result.bare.push(labels[at]!);
+    }
+  };
+  await walk("Tab", result.forwards);
+  await walk("Shift+Tab", result.backwards);
+  return result;
+}
+
+/**
+ * Presses Enter on every link, and Enter and Space on every button and
+ * disclosure. The click each press makes is caught before the page sees it, so
+ * nothing is followed, sent or opened: safe on every control, Publish included.
+ */
+export async function pressProblems(page: Page): Promise<string[]> {
+  const labels = await listStops(page);
+  await page.evaluate(() => {
+    const catcher = (event: Event) => {
+      (window as unknown as { clicked: EventTarget | null }).clicked = event.target;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    Object.assign(window, { clicked: null, catcher });
+    window.addEventListener("click", catcher, true);
+  });
+  const problems: string[] = [];
+  for (const [index, label] of labels.entries()) {
+    const keys = label.startsWith("<a>") ? ["Enter"] : /^<(button|summary)>/.test(label) ? ["Enter", "Space"] : [];
+    for (const key of keys) {
+      await focusStop(page, index);
+      await page.evaluate(() => Object.assign(window, { clicked: null }));
+      await page.keyboard.press(key);
+      const worked = await page.evaluate((i) => {
+        const { clicked, tabStops } = window as unknown as { clicked: Node | null; tabStops: HTMLElement[][] };
+        return clicked !== null && tabStops[i]!.some((el) => el.contains(clicked));
+      }, index);
+      if (!worked) problems.push(`${key} doesn't work ${label}`);
+    }
+  }
+  await page.evaluate(() => {
+    window.removeEventListener("click", (window as unknown as { catcher: EventListener }).catcher, true);
+  });
+  return problems;
+}
+
+// ---------------------------------------------------------------------------
+// Date and time fields
+// ---------------------------------------------------------------------------
+
+/** How much of the page around the field each picture takes in, for its outline. */
+const AROUND = 8;
+
+export interface DateFieldProblems {
+  field: string[];
+  picker: string[];
+}
+
+/**
+ * Tabs into a date or time field and through its parts to its picker button,
+ * comparing pictures of it. The browser draws the parts itself, out of reach of
+ * the page's own scripts, so only the picture shows what a person sees.
+ * `tools` is a blank page that reads the pictures.
+ */
+export async function dateFieldProblems(page: Page, tools: Page, field: Locator, picture: (part: string) => string): Promise<DateFieldProblems> {
+  const problems: DateFieldProblems = { field: [], picker: [] };
+  await field.evaluate((el) => {
+    el.scrollIntoView({ block: "center", inline: "nearest" });
+    (document.activeElement as HTMLElement | null)?.blur();
+  });
+  const scroll = await page.evaluate(() => [window.scrollX, window.scrollY] as const);
+  const take = async (path?: string) => {
+    await page.evaluate(([x, y]) => window.scrollTo(x, y), scroll);
+    const box = (await field.boundingBox())!;
+    const clip = {
+      x: Math.floor(box.x) - AROUND,
+      y: Math.floor(box.y) - AROUND,
+      width: Math.ceil(box.width) + AROUND * 2,
+      height: Math.ceil(box.height) + AROUND * 2,
+    };
+    return (await page.screenshot({ clip, path })).toString("base64");
+  };
+  const focused = () => field.evaluate((el) => el === document.activeElement);
+
+  const before = await take();
+  // Away and back, so focus arrives by the keyboard.
+  await field.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  if (!(await focused())) {
+    problems.field.push("Tab doesn't reach the field");
+    problems.picker.push("Tab doesn't reach the field");
+    return problems;
+  }
+  const parts: string[] = [];
+  while ((await focused()) && parts.length < 8) {
+    parts.push(await take(parts.length === 0 ? picture("field") : undefined));
+    await page.keyboard.press("Tab");
+  }
+  if (parts.length === 8) problems.field.push("Tab doesn't leave the field");
+  // Back onto its last part, the picker button, for its picture.
+  await page.keyboard.press("Shift+Tab");
+  if (await focused()) await take(picture("picker"));
+
+  const measured = await tools.evaluate(
+    async ({ before, first, previous, last, around }) => {
+      const pixels = async (data: string) => {
+        const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext("2d")!;
+        context.drawImage(bitmap, 0, 0);
+        return context.getImageData(0, 0, bitmap.width, bitmap.height);
+      };
+      const light = (image: ImageData, x: number, y: number) => {
+        const at = (y * image.width + x) * 4;
+        const [r, g, b] = [0, 1, 2].map((i) => {
+          const value = image.data[at + i]! / 255;
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      /** Whether a pixel changed by at least 3:1, the contrast WCAG 2.2 asks of a focus indicator. */
+      const changed = (a: ImageData, b: ImageData, x: number, y: number) => {
+        const [one, two] = [light(a, x, y), light(b, x, y)];
+        return (Math.max(one, two) + 0.05) / (Math.min(one, two) + 0.05) >= 3;
+      };
+      const [a, b, c, d] = await Promise.all([before, first, previous, last].map(pixels)) as [ImageData, ImageData, ImageData, ImageData];
+      const { width, height } = a;
+
+      // The share of each side of the field with a changed pixel in the band outside it.
+      const share = (length: number, hit: (along: number, out: number) => boolean) => {
+        let count = 0;
+        for (let along = around; along < length - around; along += 1) {
+          for (let out = 0; out < around; out += 1) {
+            if (hit(along, out)) {
+              count += 1;
+              break;
+            }
+          }
+        }
+        return count / (length - around * 2);
+      };
+      const sides = {
+        top: share(width, (x, y) => changed(a, b, x, y)),
+        bottom: share(width, (x, y) => changed(a, b, x, height - 1 - y)),
+        left: share(height, (y, x) => changed(a, b, x, y)),
+        right: share(height, (y, x) => changed(a, b, width - 1 - x, y)),
+      };
+      // The picker button is at the right-hand end, inside the border and padding.
+      let picker = 0;
+      for (let y = around + 3; y < height - around - 3; y += 1) {
+        for (let x = width - around - 46; x < width - around - 3; x += 1) if (changed(c, d, x, y)) picker += 1;
+      }
+      return { sides, picker };
+    },
+    { before, first: parts[0]!, previous: parts.at(-2) ?? before, last: parts.at(-1)!, around: AROUND },
+  );
+
+  for (const [side, part] of Object.entries(measured.sides)) {
+    if (part < 0.9) problems.field.push(`the outline shows on ${Math.round(part * 100)}% of its ${side} side`);
+  }
+  // Month, day and year, or hour, minute and AM/PM; then the picker button.
+  if (parts.length !== 4) problems.picker.push(`the field has ${parts.length} Tab stops, not 4 with its picker button last`);
+  if (measured.picker < 40) problems.picker.push(`only ${measured.picker} pixels change by 3:1 or more around the picker button`);
+  return problems;
+}
