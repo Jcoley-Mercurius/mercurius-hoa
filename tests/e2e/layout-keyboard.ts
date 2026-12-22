@@ -243,7 +243,7 @@ interface Stop {
   index: number | null;
   /** Focused, but nothing of it is on screen or on top. */
   hidden: boolean;
-  /** Focused with no outline. */
+  /** Focused with no outline. Never a date or time field, whose picker button shows its own: see dateFieldProblems. */
   bare: boolean;
 }
 
@@ -283,7 +283,8 @@ async function listStops(page: Page): Promise<string[]> {
         });
       });
       const style = getComputedStyle(el);
-      return { index, hidden: !seen, bare: style.outlineStyle === "none" || parseFloat(style.outlineWidth) < 1 };
+      const bare = !el.matches('[type="date"],[type="time"]') && (style.outlineStyle === "none" || parseFloat(style.outlineWidth) < 1);
+      return { index, hidden: !seen, bare };
     };
     Object.assign(window, { tabStops: stops, readFocus: read });
     return stops.map(([first]) => label(first!));

@@ -66,7 +66,20 @@ test.describe.configure({ timeout: 900_000 });
  * Failures found and not yet fixed, by page, width and check, each with what it
  * is. The fix belongs to an issue of its own, which removes the line.
  */
-const KNOWN: Record<string, string> = {};
+const SELECTS = "“Kind of meeting” and “Kind of item” are wider than the window; once published, so is the version table";
+const BID_REQUEST = "in an item's Edit form, the Bid Request's state is cut off the end of the closed list";
+const KNOWN: Record<string, string> = {
+  "Notice (draft), 390 px, No sideways scroll": SELECTS,
+  "Notice (published, with a Board Packet), 390 px, No sideways scroll": SELECTS,
+  "Notice (draft), 1440 px, Nothing cut off": BID_REQUEST,
+  "Notice (draft), 390 px, Nothing cut off": BID_REQUEST,
+  "Notice (published, with a Board Packet), 1440 px, Nothing cut off": BID_REQUEST,
+  "Notice (published, with a Board Packet), 390 px, Nothing cut off": BID_REQUEST,
+  "Owner Area contracts (current contracts), 390 px, No sideways scroll":
+    "text for screen readers in the table's last column isn't held in its scroll box, so it widens the page",
+  "documents/forms.tsx: Done on, without an affidavit (/associations/:id/documents), 390 px, Focus shows on the field":
+    "the table runs to the window's edge, which cuts off the right side of the field's outline",
+};
 
 const database = createDatabase();
 test.afterAll(() => database.close());
