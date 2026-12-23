@@ -195,9 +195,14 @@ export async function layoutProblems(page: Page): Promise<LayoutProblems> {
   });
 }
 
-/** Each box wider inside than out must scroll with the arrow keys, from itself or a link in it. */
+/**
+ * Each box wider inside than out must be reached with Tab, and then scroll with
+ * the arrow keys, from itself or a link in it. Focus is only ever moved by
+ * pressing Tab, from the top of the page: a script can focus what a keyboard
+ * can't reach.
+ */
 export async function scrollBoxProblems(page: Page): Promise<{ boxes: number; problems: string[] }> {
-  const boxes = await page.evaluate(() => {
+  const { labels, limit } = await page.evaluate(() => {
     const found = [...document.body.querySelectorAll<HTMLElement>("*")].filter(
       (el) =>
         el.checkVisibility() &&
@@ -205,33 +210,65 @@ export async function scrollBoxProblems(page: Page): Promise<{ boxes: number; pr
         /auto|scroll/.test(getComputedStyle(el).overflowX) &&
         el.scrollWidth > el.clientWidth + 1,
     );
-    (window as unknown as { scrollBoxes: HTMLElement[] }).scrollBoxes = found;
-    return found.map((el) => (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50));
+    if (found.length > 0) {
+      // Where the walk starts: a marker before everything else, since blur() alone leaves Tab where it was.
+      const start = document.createElement("span");
+      start.tabIndex = -1;
+      start.style.position = "fixed";
+      document.body.prepend(start);
+      start.focus();
+      Object.assign(window, { scrollBoxes: found, walkStart: start });
+    }
+    return {
+      labels: found.map((el) => (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50)),
+      // A date field is several stops, so this is far more than any page needs.
+      limit: document.querySelectorAll("a,button,input,select,textarea,summary,[tabindex]").length * 8 + found.length + 8,
+    };
   });
-  const problems: string[] = [];
-  for (const [index, label] of boxes.entries()) {
-    const focused = await page.evaluate((i) => {
-      const box = (window as unknown as { scrollBoxes: HTMLElement[] }).scrollBoxes[i]!;
-      box.scrollLeft = 0;
-      const inside = box.querySelector<HTMLElement>("a[href],button,summary");
-      if (box.tabIndex >= 0 || !inside) box.focus();
-      else inside.focus();
-      box.scrollLeft = 0;
-      return box.contains(document.activeElement);
-    }, index);
-    if (!focused) {
-      problems.push(`the box “${label}” can't be focused`);
-      continue;
+  if (labels.length === 0) return { boxes: 0, problems: [] };
+
+  const reached = new Set<number>();
+  const scrolled = new Set<number>();
+  let held = 0;
+  for (let press = 0; press < limit && scrolled.size < labels.length; press += 1) {
+    await page.keyboard.press("Tab");
+    const at = await page.evaluate(() => {
+      const { scrollBoxes, lastStop } = window as unknown as { scrollBoxes: HTMLElement[]; lastStop?: Element };
+      const el = document.activeElement;
+      if (!el || el === document.body || el === document.documentElement) return null;
+      const same = el === lastStop;
+      Object.assign(window, { lastStop: el });
+      const inside = scrollBoxes.flatMap((box, index) => (box.contains(el) ? [index] : []));
+      // An arrow key moves the caret or the choice in a field, so only these scroll the box.
+      return { same, inside, scrolls: scrollBoxes.includes(el as HTMLElement) || el.matches("a[href],button,summary") };
+    });
+    if (at === null) break;
+    held = at.same ? held + 1 : 0;
+    if (held > 8) break;
+    for (const index of at.inside) {
+      reached.add(index);
+      if (!at.scrolls || scrolled.has(index)) continue;
+      const left = () => page.evaluate((i) => (window as unknown as { scrollBoxes: HTMLElement[] }).scrollBoxes[i]!.scrollLeft, index);
+      await page.evaluate((i) => {
+        (window as unknown as { scrollBoxes: HTMLElement[] }).scrollBoxes[i]!.scrollLeft = 0;
+      }, index);
+      for (let arrow = 0; arrow < 5 && !scrolled.has(index); arrow += 1) {
+        await page.keyboard.press("ArrowRight");
+        await page.waitForTimeout(100);
+        if ((await left()) > 0) scrolled.add(index);
+      }
     }
-    let moved = 0;
-    for (let press = 0; press < 5 && moved === 0; press += 1) {
-      await page.keyboard.press("ArrowRight");
-      await page.waitForTimeout(100);
-      moved = await page.evaluate((i) => (window as unknown as { scrollBoxes: HTMLElement[] }).scrollBoxes[i]!.scrollLeft, index);
-    }
-    if (moved === 0) problems.push(`the box “${label}” doesn't scroll with the arrow keys`);
   }
-  return { boxes: boxes.length, problems };
+  await page.evaluate(() => {
+    const { walkStart } = window as unknown as { walkStart: HTMLElement };
+    walkStart.remove();
+    Object.assign(window, { lastStop: undefined });
+  });
+  const problems = labels.flatMap((label, index) => {
+    if (scrolled.has(index)) return [];
+    return [reached.has(index) ? `the box “${label}” doesn't scroll with the arrow keys` : `Tab doesn't reach the box “${label}”`];
+  });
+  return { boxes: labels.length, problems };
 }
 
 // ---------------------------------------------------------------------------

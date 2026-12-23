@@ -130,7 +130,7 @@ async function checkPage(results: Results, page: Page, name: string, state: stri
     add("Nothing cut off", both("cutOff"));
     add("Nothing covered", both("covered"));
     const boxes = await scrollBoxProblems(page);
-    if (boxes.boxes > 0) add("Wide tables scroll by keyboard", boxes.problems);
+    if (boxes.boxes > 0) add("Tab reaches wide tables, and arrow keys scroll them", boxes.problems);
     const keyboard = await tabProblems(page);
     expect(keyboard.stops, `${name} has controls to tab to`).toBeGreaterThan(0);
     add("Tab reaches every control in order", keyboard.forwards);
