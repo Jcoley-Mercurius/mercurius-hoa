@@ -196,23 +196,31 @@ export async function layoutProblems(page: Page): Promise<LayoutProblems> {
 }
 
 /**
+ * Puts focus on an unseen marker before everything on the page, or after it all,
+ * so the next Tab, or Shift+Tab, goes where a person's would. blur() alone leaves
+ * Tab where it was. The marker is no Tab stop itself; stopWalk removes it.
+ */
+const startWalk = (page: Page, from: "top" | "end") =>
+  page.evaluate((from) => {
+    const start = document.createElement("span");
+    start.tabIndex = -1;
+    start.style.position = "fixed";
+    document.body[from === "top" ? "prepend" : "append"](start);
+    start.focus({ preventScroll: true });
+    Object.assign(window, { walkStart: start, lastStop: null });
+  }, from);
+const stopWalk = (page: Page) => page.evaluate(() => (window as unknown as { walkStart: HTMLElement }).walkStart.remove());
+
+/**
  * Presses Tab from the top of the page to its end, calling `atStop` wherever
  * focus lands, until it says it is done, focus leaves the page or something holds
  * it. Focus moves only by pressing Tab: a script can focus what a keyboard can't
  * reach.
  */
 async function tabFromTop(page: Page, atStop: () => Promise<boolean>) {
-  const limit = await page.evaluate(() => {
-    // Where the walk starts: a marker before everything else, since blur() alone leaves Tab where it was.
-    const start = document.createElement("span");
-    start.tabIndex = -1;
-    start.style.position = "fixed";
-    document.body.prepend(start);
-    start.focus();
-    Object.assign(window, { walkStart: start, lastStop: null });
-    // A date field is several stops, so this is far more than any page needs.
-    return document.querySelectorAll("*").length * 8;
-  });
+  await startWalk(page, "top");
+  // A date field is several stops, so this is far more than any page needs.
+  const limit = await page.evaluate(() => document.querySelectorAll("*").length * 8);
   let held = 0;
   for (let press = 0; press < limit && held <= 8; press += 1) {
     await page.keyboard.press("Tab");
@@ -227,7 +235,7 @@ async function tabFromTop(page: Page, atStop: () => Promise<boolean>) {
     held = at === "same" ? held + 1 : 0;
     if (await atStop()) break;
   }
-  await page.evaluate(() => (window as unknown as { walkStart: HTMLElement }).walkStart.remove());
+  await stopWalk(page);
 }
 
 /** For each of `fields`, whether pressing Tab from the top of the page reaches it. */
@@ -365,7 +373,7 @@ export interface KeyboardProblems {
   bare: string[];
 }
 
-/** Tabs from the first control to the last, then back again. */
+/** Tabs from the top of the page to the last control, then from its end back to the first. */
 export async function tabProblems(page: Page): Promise<KeyboardProblems> {
   const labels = await listStops(page);
   const result: KeyboardProblems = { stops: labels.length, forwards: [], backwards: [], hidden: [], bare: [] };
@@ -373,28 +381,29 @@ export async function tabProblems(page: Page): Promise<KeyboardProblems> {
 
   const walk = async (key: "Tab" | "Shift+Tab", problems: string[]) => {
     const step = key === "Tab" ? 1 : -1;
-    const [first, last] = step === 1 ? [0, labels.length - 1] : [labels.length - 1, 0];
-    await focusStop(page, first);
-    let at = first;
+    const last = step === 1 ? labels.length - 1 : 0;
+    const label = (index: number) => labels[index] ?? (step === 1 ? "the top of the page" : "the end of the page");
+    // Before the first stop, or after the last: a key press has to reach that one too.
+    let at = step === 1 ? -1 : labels.length;
     let held = 0;
     while (at !== last) {
       await page.keyboard.press(key);
       const now = await readFocus(page);
       if (now.index === null) {
-        problems.push(`focus left the page after ${labels[at]}`);
+        problems.push(`focus left the page after ${label(at)}`);
         return;
       }
       if (now.index === -1 || now.index === at) {
         // A date field is several stops; anything that holds focus longer than that is a trap.
         held += 1;
         if (held > 8) {
-          problems.push(`focus is trapped at ${labels[at]}`);
+          problems.push(`focus is trapped at ${label(at)}`);
           return;
         }
         continue;
       }
       held = 0;
-      if (now.index !== at + step) problems.push(`${labels[at]} goes to ${labels[now.index]}, not ${labels[at + step]}`);
+      if (now.index !== at + step) problems.push(`${label(at)} goes to ${label(now.index)}, not ${label(at + step)}`);
       if (problems.length > 20) return;
       if ((now.index - at) * step < 0) return;
       at = now.index;
@@ -402,8 +411,12 @@ export async function tabProblems(page: Page): Promise<KeyboardProblems> {
       if (now.bare && !result.bare.includes(labels[at]!)) result.bare.push(labels[at]!);
     }
   };
+  await startWalk(page, "top");
   await walk("Tab", result.forwards);
+  await stopWalk(page);
+  await startWalk(page, "end");
   await walk("Shift+Tab", result.backwards);
+  await stopWalk(page);
   return result;
 }
 

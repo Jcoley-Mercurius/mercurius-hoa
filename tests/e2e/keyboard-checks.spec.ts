@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { reachedByTab, scrollBoxProblems } from "./layout-keyboard";
+import { reachedByTab, scrollBoxProblems, tabProblems } from "./layout-keyboard";
 
 /**
  * The layout spec's own keyboard checks (#222), on small pages that are right or
@@ -53,4 +53,23 @@ test("finds the fields Tab reaches from the top of the page, and not one behind 
   await expect(page.locator("#behind")).toBeFocused();
 
   expect(await reachedByTab(page, [page.locator("#first"), page.locator("#behind")])).toEqual([true, false]);
+});
+
+test("passes a page whose every control Tab and Shift+Tab reach in order, and leaves it as it was", async ({ page }) => {
+  await show(page, `<button>Middle</button><input type="date">`);
+  const before = await page.locator("body").innerHTML();
+  expect(await tabProblems(page)).toEqual({ stops: 4, forwards: [], backwards: [], hidden: [], bare: [] });
+  expect(await page.locator("body").innerHTML()).toBe(before);
+});
+
+test("fails a page whose first or last control only a script can reach", async ({ page }) => {
+  // Something before the first control, and after the last, that turns focus away as it arrives from outside.
+  const away = (id: string, to: string) =>
+    `<a href="#${id}" id="${id}" onfocus="if (!event.relatedTarget || event.relatedTarget.tabIndex < 0) document.getElementById('${to}').focus()">${id}</a>`;
+  await page.setContent(
+    `<!doctype html><title>Check</title>${away("first", "second")}<a href="#s" id="second">second</a><a href="#t" id="third">third</a>${away("last", "third")}`,
+  );
+  const { forwards, backwards } = await tabProblems(page);
+  expect(forwards[0]).toContain("the top of the page goes to <a> “second”, not <a> “first”");
+  expect(backwards[0]).toContain("the end of the page goes to <a> “third”, not <a> “last”");
 });
