@@ -15,7 +15,8 @@
  * Without it, the same checks run again inside the write's own transaction, and
  * the change needs a typed phrase. It refuses, writing nothing, unless
  * pat.alvarez@example.com is exactly one login named Pat Alvarez, able to sign in,
- * with one password, that reaches only demo Associations.
+ * with one password and two-factor sign-in off, that reaches only demo
+ * Associations and opens the Owner Area of at least one now.
  *
  * It exits 4 when the connection was lost while saving: the password may or may
  * not have changed, and it says how to find out. It never tries again by itself.
@@ -47,7 +48,8 @@ function parseArguments(args: string[]): { projectRef: string; preflight: boolea
     const arg = args[i]!;
     if (arg === "--preflight") preflight = true;
     else if (arg === "--project-ref" && args[i + 1]) projectRef = args[++i]!;
-    else throw new Error(`${USAGE}\n"${arg}" isn't one of its options.`);
+    // Never shown: it could be a password or an address typed here by mistake.
+    else throw new Error(`${USAGE}\n  It was given something else, not shown here. If that was a secret, change it: your shell keeps what you type.`);
   }
   if (!/^[a-z0-9]{20}$/.test(projectRef)) throw new Error(USAGE);
   return { projectRef, preflight };
@@ -68,11 +70,11 @@ function report(check: DemoOwnerCheck): void {
     for (const reason of check.reasons) console.log(`  - ${reason}`);
     return;
   }
-  const { demoAssociations, sessions, twoFactorEnabled } = check.facts;
+  const { demoAssociations, sessions } = check.facts;
   console.log(
     `✓ ${LOGIN.email} (${LOGIN.name}) is one login with one password. It opens the Owner Area of ${demoAssociations} demo Association(s) and reaches no real one.`,
   );
-  console.log(`  It has ${sessions} session(s); two-factor sign-in is ${twoFactorEnabled ? "on" : "off"}.`);
+  console.log(`  It has ${sessions} session(s), and two-factor sign-in is off.`);
 }
 
 /** Set once the change itself starts, so a failure is reported for what it is. */

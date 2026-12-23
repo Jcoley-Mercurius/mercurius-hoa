@@ -5,6 +5,7 @@ import { hashPassword } from "better-auth/crypto";
 import pg from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+import { takeSiteOffline } from "@/server/associations/commands";
 import { createDatabase } from "@/server/db/database";
 import {
   DemoOwnerOutcomeUnknown,
@@ -15,6 +16,7 @@ import {
 } from "@/server/demo/owner-password";
 import { databaseUrl } from "@/server/env";
 import { acceptOwnerInvitation, inviteOwner, viewOwnerInvitation } from "@/server/owner-area/invitations";
+import { suspendOwnerLogin } from "@/server/owner-area/logins";
 import { acceptAsNewOwnerLogin, ownerAreaVisitor, signInToOwnerArea } from "@/server/owner-area/sign-in";
 import { browser, keep, launchedAssociation, type Setup } from "./owner-support";
 import { PASSWORD, uniqueEmail } from "./support";
@@ -108,7 +110,7 @@ describe("setting the demo Owner login's password (#75, D-150)", () => {
 
     expect(await preflightDemoOwner(login, LOCAL)).toEqual({
       kind: "ready",
-      facts: { personId, demoAssociations: 2, sessions: 1, twoFactorEnabled: false },
+      facts: { personId, demoAssociations: 2, sessions: 1 },
     });
     expect(await passwordChangedAt(personId)).toBe(changed);
     expect(await sessionCount(personId)).toBe(1);
@@ -257,6 +259,44 @@ describe("setting the demo Owner login's password (#75, D-150)", () => {
       } finally {
         await direct.query(`drop schema ${schema} cascade`);
       }
+    });
+  });
+
+  it("refuses, writing nothing, when two-factor sign-in is on: a password alone wouldn't sign in (D-150)", async () => {
+    const { login, personId } = await demoOwner();
+    await direct.query(`update people."user" set two_factor_enabled = true where id = $1`, [personId]);
+    await refusesWithoutWriting(login, personId, /has two-factor sign-in on/);
+  });
+
+  describe("counts only the demos whose Owner Area the login opens now", () => {
+    /** Each way a login's grant stops giving access, as the app itself decides it. */
+    const ENDINGS: Record<string, (setup: Setup, personId: string) => Promise<unknown>> = {
+      "the login is suspended": ({ services, manager, associationId }, personId) =>
+        services.run(suspendOwnerLogin, manager, { associationId, personId, reason: "A test suspension" }),
+      "its person holds no Parcel": ({ associationId, ownerId }) =>
+        direct.query(`update public.roster_holding set ended_at = now() where association_id = $1 and owner_id = $2`, [associationId, ownerId(OWNER)]),
+      "the site is offline": ({ services, manager, associationId }) =>
+        services.run(takeSiteOffline, manager, { associationId, authorisingDirector: "A Director", reason: "A test" }),
+      "the demo is archived": ({ associationId, subdomain }) =>
+        direct.query(
+          `insert into public.demo_archive (association_id, archived_at, subdomain, actor_kind, actor_id, actor_name)
+           values ($1, now(), $2, 'staff', $3, 'Test Staff')`,
+          [associationId, subdomain, randomUUID()],
+        ),
+    };
+
+    it.each(Object.keys(ENDINGS))("refuses when the only one is closed to it: %s", async (ending) => {
+      const { setup, login, personId } = await demoOwner();
+      expect((await preflightDemoOwner(login, LOCAL)).kind).toBe("ready");
+      await ENDINGS[ending]!(setup, personId);
+      await refusesWithoutWriting(login, personId, /opens no demo's Owner Area/);
+    });
+
+    it("is ready when another demo is still open, and counts that one alone", async () => {
+      const { setup, email, login, personId } = await demoOwner();
+      await alsoOwnerIn(await launchedAssociation(database, { demo: true }), email, personId);
+      await ENDINGS["the login is suspended"]!(setup, personId);
+      expect(await preflightDemoOwner(login, LOCAL)).toMatchObject({ kind: "ready", facts: { demoAssociations: 1 } });
     });
   });
 

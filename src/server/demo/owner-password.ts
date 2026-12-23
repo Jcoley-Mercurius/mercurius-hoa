@@ -1,7 +1,9 @@
 import { hashPassword } from "better-auth/crypto";
+import { DummyDriver, Kysely, PostgresAdapter, PostgresIntrospector, PostgresQueryCompiler } from "kysely";
 import pg from "pg";
 
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
+import { GIVES_ACCESS } from "@/server/owner-area/access";
 import { isFictionalAddress, normaliseEmail } from "@/server/people/addresses";
 
 /**
@@ -25,10 +27,9 @@ export interface DemoOwnerLogin {
 /** What the checks found about a login they accept. */
 export interface DemoOwnerFacts {
   personId: string;
-  /** The demo Associations whose Owner Area it opens. */
+  /** The demo Associations whose Owner Area it opens now. */
   demoAssociations: number;
   sessions: number;
-  twoFactorEnabled: boolean;
 }
 
 export type DemoOwnerCheck = { kind: "ready"; facts: DemoOwnerFacts } | { kind: "refused"; reasons: string[] };
@@ -109,14 +110,47 @@ async function invitationAddressColumns(client: Queryable): Promise<{ schema: st
   return rows;
 }
 
+/** Writes the app's own access rule as SQL. It connects to nothing. */
+const sqlWriter = new Kysely<unknown>({
+  dialect: {
+    createAdapter: () => new PostgresAdapter(),
+    createDriver: () => new DummyDriver(),
+    createIntrospector: (db) => new PostgresIntrospector(db),
+    createQueryCompiler: () => new PostgresQueryCompiler(),
+  },
+});
+
+/**
+ * How many demos' Owner Area the login opens now: a grant that gives access today,
+ * by the app's own rule, in a demo whose site is live and which no reset archived.
+ */
+async function demosOpenTo(client: Queryable, personId: string): Promise<number> {
+  const { rows } = await client.query<{ n: number }>(
+    `select count(distinct a.association_id)::int as n
+     from public.owner_access a
+     join public.association demo on demo.id = a.association_id and demo.demo
+     left join public.roster_representative r on r.id = a.roster_representative_id
+     join public.roster_owner o on o.id = coalesce(a.roster_owner_id, r.owner_id)
+     where a.person_id = $1
+       and not exists (select 1 from public.demo_archive x where x.association_id = a.association_id)
+       and (
+         select e.change from public.site_status_event e
+         where e.association_id = a.association_id order by e.occurred_at desc, e.sequence desc limit 1
+       ) = 'launched'
+       and ${GIVES_ACCESS.compile(sqlWriter).sql}`,
+    [personId],
+  );
+  return rows[0]!.n;
+}
+
 const ident = (name: string) => pg.escapeIdentifier(name);
 
 /**
  * The checks, run on `client` inside the caller's transaction. Refuses unless:
  * the address is fictional (example.com); exactly one login has it, with the
- * expected name, able to sign in, with exactly one password; every row anywhere
+ * expected name, able to sign in with a password alone, and with exactly one; every row anywhere
  * that points at that login, or invites its address, belongs to a demo
- * Association; and it opens at least one demo's Owner Area.
+ * Association; and it opens at least one demo's Owner Area now.
  */
 export async function checkDemoOwner(client: Queryable, login: DemoOwnerLogin): Promise<DemoOwnerCheck> {
   const email = normaliseEmail(login.email);
@@ -136,6 +170,7 @@ export async function checkDemoOwner(client: Queryable, login: DemoOwnerLogin): 
   const reasons: string[] = [];
   if (user.name !== login.name) reasons.push(`The login for ${email} is named "${user.name}", not "${login.name}".`);
   if (user.signInDisabled) reasons.push(`${email} is a fictional person's login, which never signs in (D-150).`);
+  if (user.twoFactor) reasons.push(`${email} has two-factor sign-in on, so a password alone wouldn't sign in. A demo Owner's is off (D-150).`);
 
   const { rows: accounts } = await client.query<{ provider: string; hasPassword: boolean }>(
     `select provider_id as provider, password is not null as "hasPassword" from people.account where user_id = $1`,
@@ -150,7 +185,6 @@ export async function checkDemoOwner(client: Queryable, login: DemoOwnerLogin): 
   if (!references.some((r) => r.schema === "public" && r.table === "owner_access" && r.hasAssociation)) {
     reasons.push("Can't find public.owner_access, so Owner Area access can't be checked.");
   }
-  let demoAssociations = 0;
   for (const r of references) {
     const table = `${ident(r.schema)}.${ident(r.table)}`;
     if (!r.hasAssociation) {
@@ -158,9 +192,8 @@ export async function checkDemoOwner(client: Queryable, login: DemoOwnerLogin): 
       if (rows[0]!.n > 0) reasons.push(`Can't tell whether ${email}'s ${rows[0]!.n} row(s) in ${r.schema}.${r.table} are only in demos.`);
       continue;
     }
-    const { rows } = await client.query<{ real: number; demos: number }>(
-      `select count(*) filter (where a.demo is not true)::int as real,
-         count(distinct t.association_id) filter (where a.demo)::int as demos
+    const { rows } = await client.query<{ real: number }>(
+      `select count(*) filter (where a.demo is not true)::int as real
        from ${table} t left join public.association a on a.id = t.association_id
        where t.${ident(r.column)} = $1`,
       [user.id],
@@ -168,7 +201,6 @@ export async function checkDemoOwner(client: Queryable, login: DemoOwnerLogin): 
     if (rows[0]!.real > 0) {
       reasons.push(`${email} has ${rows[0]!.real} row(s) in ${r.schema}.${r.table} outside a demo: it reaches a real Association.`);
     }
-    if (r.schema === "public" && r.table === "owner_access") demoAssociations = rows[0]!.demos;
   }
 
   for (const t of await invitationAddressColumns(client)) {
@@ -181,6 +213,7 @@ export async function checkDemoOwner(client: Queryable, login: DemoOwnerLogin): 
     if (rows[0]!.n > 0) reasons.push(`${email} is invited to a real Association (${t.schema}.${t.table}).`);
   }
 
+  const demoAssociations = await demosOpenTo(client, user.id);
   if (demoAssociations === 0) reasons.push(`${email} opens no demo's Owner Area, so there's nothing to set a password for.`);
   if (reasons.length > 0) return { kind: "refused", reasons };
 
@@ -190,7 +223,7 @@ export async function checkDemoOwner(client: Queryable, login: DemoOwnerLogin): 
   );
   return {
     kind: "ready",
-    facts: { personId: user.id, demoAssociations, sessions: sessions[0]!.n, twoFactorEnabled: user.twoFactor },
+    facts: { personId: user.id, demoAssociations, sessions: sessions[0]!.n },
   };
 }
 
