@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 const REF = "abcdefghijklmnopqrst";
 const SECRET = "made-up-secret-value";
 
-/** Runs the script as `npm run demo:pat-password` does, with no terminal: everything it prints, and its exit code. */
+/** Runs the script itself, with no terminal (without -s, npm prints the command it was given before this starts): everything it prints, and its exit code. */
 function run(...args: string[]) {
   const { stdout, stderr, status } = spawnSync(process.execPath, ["--import", "tsx", "scripts/set-demo-owner-password.ts", ...args], {
     encoding: "utf8",
@@ -27,5 +27,6 @@ describe("a secret typed as an argument by mistake", () => {
     expect(said).toContain("Nothing was written.");
     expect(said).not.toContain(SECRET);
     expect(said).not.toContain("--password");
+    expect(said).toContain("npm or your shell may have shown or kept it");
   });
 });

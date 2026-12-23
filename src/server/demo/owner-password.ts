@@ -43,13 +43,13 @@ export class DemoOwnerRefused extends Error {
 }
 
 /**
- * Thrown when the connection failed while the change was being saved. The server
+ * Thrown when the connection failed, or the script was stopped, while the change was being saved. The server
  * may have saved it before the answer was lost, so nobody can say from here, and
  * it isn't tried again.
  */
 export class DemoOwnerOutcomeUnknown extends Error {
   constructor() {
-    super("The connection was lost while the change was being saved, so it may or may not have been saved.");
+    super("This was cut short while the change was being saved, so it may or may not have been saved.");
     this.name = "DemoOwnerOutcomeUnknown";
   }
 }
@@ -125,6 +125,9 @@ const sqlWriter = new Kysely<unknown>({
  * by the app's own rule, in a demo whose site is live and which no reset archived.
  */
 async function demosOpenTo(client: Queryable, personId: string): Promise<number> {
+  const givesAccess = GIVES_ACCESS.compile(sqlWriter);
+  // Its values would clash with $1 below.
+  if (givesAccess.parameters.length > 0) throw new Error("The app's access rule now takes values; this check must pass them on.");
   const { rows } = await client.query<{ n: number }>(
     `select count(distinct a.association_id)::int as n
      from public.owner_access a
@@ -137,7 +140,7 @@ async function demosOpenTo(client: Queryable, personId: string): Promise<number>
          select e.change from public.site_status_event e
          where e.association_id = a.association_id order by e.occurred_at desc, e.sequence desc limit 1
        ) = 'launched'
-       and ${GIVES_ACCESS.compile(sqlWriter).sql}`,
+       and ${givesAccess.sql}`,
     [personId],
   );
   return rows[0]!.n;
@@ -148,9 +151,9 @@ const ident = (name: string) => pg.escapeIdentifier(name);
 /**
  * The checks, run on `client` inside the caller's transaction. Refuses unless:
  * the address is fictional (example.com); exactly one login has it, with the
- * expected name, able to sign in with a password alone, and with exactly one; every row anywhere
- * that points at that login, or invites its address, belongs to a demo
- * Association; and it opens at least one demo's Owner Area now.
+ * expected name, exactly one password and two-factor sign-in off, so that the
+ * password alone signs in; every row anywhere that points at that login, or
+ * invites its address, belongs to a demo Association; and it opens at least one demo's Owner Area now.
  */
 export async function checkDemoOwner(client: Queryable, login: DemoOwnerLogin): Promise<DemoOwnerCheck> {
   const email = normaliseEmail(login.email);
@@ -253,8 +256,12 @@ async function withClient<T>(connection: pg.ClientConfig, work: (client: pg.Clie
   try {
     return await work(client);
   } finally {
-    // After a commit, failing to hang up mustn't read as a failed change.
-    await client.end().catch(() => undefined);
+    // After a commit, failing to hang up, or a server that never does, mustn't
+    // read as a failed change or keep the operator waiting for the answer.
+    let timer: NodeJS.Timeout | undefined;
+    const enough = new Promise<void>((resolve) => (timer = setTimeout(resolve, 5_000)));
+    await Promise.race([client.end().catch(() => undefined), enough]);
+    clearTimeout(timer);
   }
 }
 

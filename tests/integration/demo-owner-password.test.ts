@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { connect, createServer, type AddressInfo } from "node:net";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 
 import { hashPassword } from "better-auth/crypto";
 import pg from "pg";
@@ -133,14 +133,16 @@ describe("setting the demo Owner login's password (#75, D-150)", () => {
   });
 
   describe("when the connection fails during the change", () => {
-    /** What happens to the change's commit: saved with the answer lost, lost on the way, or refused by the server. */
-    type Failure = "answer lost" | "never arrived" | "refused" | "lost before the commit";
+    /** What happens to the change's commit: saved with the answer lost, lost on the way, refused by the server, or saved and answered before the server goes quiet. */
+    type Failure = "answer lost" | "never arrived" | "refused" | "lost before the commit" | "quiet after the answer";
 
     /** Runs the change through a proxy that fails the connection; counts the commits and connections it saw. */
     async function throughFailing(failure: Failure, login: DemoOwnerLogin) {
       const { hostname, port } = new URL(databaseUrl());
       const seen = { commits: 0, connections: 0 };
-      const proxy = createServer((client) => {
+      const sockets: Socket[] = [];
+      const proxy = createServer({ allowHalfOpen: failure === "quiet after the answer" }, (client) => {
+        sockets.push(client);
         seen.connections += 1;
         const server = connect(Number(port), hostname);
         for (const socket of [client, server]) socket.on("error", () => undefined);
@@ -150,7 +152,10 @@ describe("setting the demo Owner login's password (#75, D-150)", () => {
           if (failure === "lost before the commit" && sent.includes("update people.account")) return void client.destroy();
           if (!sent.includes("commit")) return void server.write(sent);
           seen.commits += 1;
-          if (failure === "answer lost") {
+          if (failure === "quiet after the answer") {
+            client.removeAllListeners("data").resume();
+            server.write(sent);
+          } else if (failure === "answer lost") {
             answerLost = true;
             server.write(sent);
           } else if (failure === "never arrived") client.destroy();
@@ -170,12 +175,17 @@ describe("setting the demo Owner login's password (#75, D-150)", () => {
         const url = new URL(databaseUrl());
         url.hostname = "127.0.0.1";
         url.port = String((proxy.address() as AddressInfo).port);
+        let result: { sessionsEnded: number } | null = null;
         const error = await setDemoOwnerPassword(login, NEW_PASSWORD, { connection: { connectionString: url.href } }).then(
-          () => null,
+          (done) => {
+            result = done;
+            return null;
+          },
           (thrown: unknown) => thrown,
         );
-        return { error, seen };
+        return { error, result, seen };
       } finally {
+        for (const socket of sockets) socket.destroy();
         proxy.close();
       }
     }
@@ -195,6 +205,14 @@ describe("setting the demo Owner login's password (#75, D-150)", () => {
       expect(seen).toEqual({ commits: 1, connections: 1 });
       expect(await signsIn(setup, email, PASSWORD)).toBe(true);
     });
+
+    it("reports the change as saved when the server goes quiet after saying so, instead of waiting for it", async () => {
+      const { setup, email, login } = await demoOwner();
+      const { error, result } = await throughFailing("quiet after the answer", login);
+      expect(error).toBeNull();
+      expect(result).toEqual({ sessionsEnded: 0 });
+      expect(await signsIn(setup, email, NEW_PASSWORD)).toBe(true);
+    }, 20_000);
 
     it.each(["refused", "lost before the commit"] as const)("reports an ordinary failure, with nothing written, when the change was %s", async (failure) => {
       const { setup, email, login } = await demoOwner();

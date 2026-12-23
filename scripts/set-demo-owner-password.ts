@@ -18,8 +18,8 @@
  * with one password and two-factor sign-in off, that reaches only demo
  * Associations and opens the Owner Area of at least one now.
  *
- * It exits 4 when the connection was lost while saving: the password may or may
- * not have changed, and it says how to find out. It never tries again by itself.
+ * It exits 4 when the connection was lost, or it was stopped, while saving: the
+ * password may or may not have changed, and it says how to find out. It never tries again by itself.
  */
 import { createInterface } from "node:readline/promises";
 
@@ -36,10 +36,14 @@ import {
 } from "@/server/demo/owner-password";
 import { PAT_ALVAREZ, PAT_ALVAREZ_EMAIL } from "@/seed/heron-reach-roster";
 import { HiddenPrompts } from "./hidden-prompt";
+import { reportingInterruption } from "./interruption";
 
 const LOGIN = { email: PAT_ALVAREZ_EMAIL, name: PAT_ALVAREZ };
 const PHRASE = "set pat alvarez password";
 const USAGE = "Usage: npm run -s demo:pat-password -- --project-ref <ref> [--preflight]";
+/** What was typed is never shown: it could be a password or an address put here by mistake. */
+const WRONG_ARGUMENTS = `${USAGE}
+  What you typed isn't shown here. If it held a secret, change that secret: npm or your shell may have shown or kept it.`;
 
 function parseArguments(args: string[]): { projectRef: string; preflight: boolean } {
   let projectRef = "";
@@ -48,10 +52,9 @@ function parseArguments(args: string[]): { projectRef: string; preflight: boolea
     const arg = args[i]!;
     if (arg === "--preflight") preflight = true;
     else if (arg === "--project-ref" && args[i + 1]) projectRef = args[++i]!;
-    // Never shown: it could be a password or an address typed here by mistake.
-    else throw new Error(`${USAGE}\n  It was given something else, not shown here. If that was a secret, change it: your shell keeps what you type.`);
+    else throw new Error(WRONG_ARGUMENTS);
   }
-  if (!/^[a-z0-9]{20}$/.test(projectRef)) throw new Error(USAGE);
+  if (!/^[a-z0-9]{20}$/.test(projectRef)) throw new Error(WRONG_ARGUMENTS);
   return { projectRef, preflight };
 }
 
@@ -102,7 +105,9 @@ async function main(): Promise<number> {
   }
 
   writing = true;
-  const { sessionsEnded } = await setDemoOwnerPassword(LOGIN, secrets.password, { connection: secrets.connection });
+  const { sessionsEnded } = await reportingInterruption(() =>
+    setDemoOwnerPassword(LOGIN, secrets.password, { connection: secrets.connection }),
+  );
   console.log(`✓ Set the password for ${LOGIN.email}, and ended ${sessionsEnded} session(s). Keep it in your password manager.`);
   return 0;
 }
@@ -113,9 +118,9 @@ async function askSecrets(
   projectRef: string,
   preflight: boolean,
 ): Promise<{ connection: pg.ClientConfig; password: string } | number> {
-  const connection = supabaseConnection(await hidden.ask(`DATABASE_URL for project ${projectRef} (hidden):`), projectRef);
+  const connection = supabaseConnection(await hidden.ask("DATABASE_URL for the project you named (hidden):"), projectRef);
   if (!connection) {
-    console.log(`✗ That DATABASE_URL isn't project ${projectRef}'s at Supabase's own server. Nothing was sent, read or written.`);
+    console.log(`✗ That DATABASE_URL isn't the address of the project you named, at Supabase's own server. Nothing was sent, read or written.`);
     return 1;
   }
 
@@ -146,3 +151,5 @@ try {
   for (const line of failureReport(error, writing)) console.log(line);
   process.exitCode = error instanceof DemoOwnerOutcomeUnknown ? 4 : 1;
 }
+// A server that never hangs up mustn't keep the script running.
+process.exit();
