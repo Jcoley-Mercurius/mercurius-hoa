@@ -1,7 +1,6 @@
 import { hashPassword } from "better-auth/crypto";
 import pg from "pg";
 
-import { databaseUrl } from "@/server/env";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/server/logins/passwords";
 import { isFictionalAddress, normaliseEmail } from "@/server/people/addresses";
 
@@ -42,31 +41,23 @@ export class DemoOwnerRefused extends Error {
   }
 }
 
+/**
+ * Thrown when the connection failed while the change was being saved. The server
+ * may have saved it before the answer was lost, so nobody can say from here, and
+ * it isn't tried again.
+ */
+export class DemoOwnerOutcomeUnknown extends Error {
+  constructor() {
+    super("The connection was lost while the change was being saved, so it may or may not have been saved.");
+    this.name = "DemoOwnerOutcomeUnknown";
+  }
+}
+
 /** Why this password can't be set, or null when it can. Checked before connecting. */
 export function demoOwnerPasswordProblem(password: string): string | null {
   if (password.length < MIN_PASSWORD_LENGTH) return `Choose a password of at least ${MIN_PASSWORD_LENGTH} characters.`;
   if (password.length > MAX_PASSWORD_LENGTH) return `Choose a password of at most ${MAX_PASSWORD_LENGTH} characters.`;
   return null;
-}
-
-/**
- * The Supabase project a connection string names, from the pooler's user
- * (`postgres.<ref>`) or the direct host (`db.<ref>.supabase.co`); null if it names
- * neither. The script checks it against the project the operator says they mean.
- */
-export function databaseProjectRef(connectionString: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(connectionString);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") return null;
-  const user = decodeURIComponent(url.username);
-  const pooled = /^postgres\.([a-z0-9]{20})$/.exec(user);
-  if (pooled) return pooled[1]!;
-  const direct = /^db\.([a-z0-9]{20})\.supabase\.co$/.exec(url.hostname);
-  return direct ? direct[1]! : null;
 }
 
 type Queryable = Pick<pg.ClientBase, "query">;
@@ -203,8 +194,28 @@ export async function checkDemoOwner(client: Queryable, login: DemoOwnerLogin): 
   };
 }
 
-async function withClient<T>(connectionString: string, work: (client: pg.Client) => Promise<T>): Promise<T> {
-  const client = new pg.Client({ connectionString });
+/**
+ * Commits, and tells a change that wasn't saved from one that may have been. Only
+ * the server's own refusal says it wasn't; any other failure leaves it unknown.
+ */
+async function commit(client: pg.Client): Promise<void> {
+  let command: string;
+  try {
+    ({ command } = await client.query("commit"));
+  } catch (error) {
+    // 40003 is the server's own "completion unknown"; class 08 is a lost connection.
+    if (error instanceof pg.DatabaseError && error.severity === "ERROR" && !/^(40003|08)/.test(error.code ?? "08")) throw error;
+    throw new DemoOwnerOutcomeUnknown();
+  }
+  // PostgreSQL answers ROLLBACK, without an error, when the transaction had already failed.
+  if (command !== "COMMIT") throw new Error("The database rolled the change back.");
+}
+
+async function withClient<T>(connection: pg.ClientConfig, work: (client: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client(connection);
+  // A lost connection also fails the query in hand, or the next one, which says
+  // what happened. Unheard, this event would end the process before that.
+  client.on("error", () => undefined);
   await client.connect();
   try {
     return await work(client);
@@ -217,9 +228,9 @@ async function withClient<T>(connectionString: string, work: (client: pg.Client)
 /** The checks alone, in a read-only transaction: never writes. */
 export async function preflightDemoOwner(
   login: DemoOwnerLogin,
-  { connectionString = databaseUrl() }: { connectionString?: string } = {},
+  { connection }: { connection: pg.ClientConfig },
 ): Promise<DemoOwnerCheck> {
-  return withClient(connectionString, async (client) => {
+  return withClient(connection, async (client) => {
     await client.query("begin transaction read only");
     try {
       return await checkDemoOwner(client, login);
@@ -232,18 +243,20 @@ export async function preflightDemoOwner(
 /**
  * Sets the login's password and ends its sessions, in one serializable
  * transaction that holds the login's rows while the checks run again. Refuses
- * with DemoOwnerRefused, writing nothing, if any check fails.
+ * with DemoOwnerRefused, writing nothing, if any check fails. Throws
+ * DemoOwnerOutcomeUnknown if the connection fails during the commit. After any
+ * other error, nothing was written. It never tries again by itself.
  */
 export async function setDemoOwnerPassword(
   login: DemoOwnerLogin,
   password: string,
-  { connectionString = databaseUrl(), now = new Date() }: { connectionString?: string; now?: Date } = {},
+  { connection, now = new Date() }: { connection: pg.ClientConfig; now?: Date },
 ): Promise<{ sessionsEnded: number }> {
   const problem = demoOwnerPasswordProblem(password);
   if (problem) throw new DemoOwnerRefused([problem]);
   const passwordHash = await hashPassword(password);
 
-  return withClient(connectionString, async (client) => {
+  return withClient(connection, async (client) => {
     await client.query("begin isolation level serializable");
     try {
       await client.query(`select 1 from people."user" where lower(email) = lower($1) for update`, [login.email.trim()]);
@@ -259,11 +272,28 @@ export async function setDemoOwnerPassword(
       );
       if (updated.rowCount !== 1) throw new DemoOwnerRefused([`Expected to change one password, not ${updated.rowCount}.`]);
       const ended = await client.query(`delete from people.session where user_id = $1`, [personId]);
-      await client.query("commit");
+      await commit(client);
       return { sessionsEnded: ended.rowCount ?? 0 };
     } catch (error) {
-      await client.query("rollback").catch(() => undefined);
+      // Once a commit is sent, there's nothing left to roll back.
+      if (!(error instanceof DemoOwnerOutcomeUnknown)) await client.query("rollback").catch(() => undefined);
       throw error;
     }
   });
+}
+
+/** What to tell the operator when a run fails; `writing` once the change itself had started. */
+export function failureReport(error: unknown, writing: boolean): string[] {
+  if (error instanceof DemoOwnerRefused) return ["✗ Refused, and nothing was written:", ...error.reasons.map((reason) => `  - ${reason}`)];
+  if (error instanceof DemoOwnerOutcomeUnknown) {
+    return [
+      `? UNKNOWN: ${error.message}`,
+      "  Don't run this again yet. First try the new password at a demo's Owner Area: if it signs in, the change was saved.",
+    ];
+  }
+  const message = (error instanceof Error ? error.message : String(error)).replace(/postgres(ql)?:\/\/\S+/gi, "[connection string]");
+  return [
+    `✗ ${message}`,
+    writing ? "  The change is one transaction, so it rolled back: nothing was written. Run --preflight to see the login as it is." : "  Nothing was written.",
+  ];
 }

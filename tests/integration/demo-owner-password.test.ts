@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { connect, createServer, type AddressInfo } from "node:net";
 
 import { hashPassword } from "better-auth/crypto";
 import pg from "pg";
@@ -6,6 +7,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { createDatabase } from "@/server/db/database";
 import {
+  DemoOwnerOutcomeUnknown,
   DemoOwnerRefused,
   preflightDemoOwner,
   setDemoOwnerPassword,
@@ -27,6 +29,8 @@ afterAll(async () => {
   await direct.end();
 });
 
+/** The local and CI database, which has no TLS. The script itself connects only through supabaseConnection. */
+const LOCAL = { connection: { connectionString: databaseUrl() } };
 const NEW_PASSWORD = "a new demo owner passphrase";
 const OWNER = "Grace Hopper";
 
@@ -76,11 +80,11 @@ async function signsIn(setup: Setup, email: string, password: string): Promise<b
 /** The write refuses with these reasons, and the login's password and sessions are as they were. */
 async function refusesWithoutWriting(login: DemoOwnerLogin, personId: string | null, reason: RegExp) {
   const before = personId ? { changed: await passwordChangedAt(personId), sessions: await sessionCount(personId) } : null;
-  const preflight = await preflightDemoOwner(login);
+  const preflight = await preflightDemoOwner(login, LOCAL);
   expect(preflight.kind).toBe("refused");
   expect(preflight.kind === "refused" && preflight.reasons.join(" ")).toMatch(reason);
 
-  const write = setDemoOwnerPassword(login, NEW_PASSWORD);
+  const write = setDemoOwnerPassword(login, NEW_PASSWORD, LOCAL);
   await expect(write).rejects.toBeInstanceOf(DemoOwnerRefused);
   await expect(write).rejects.toThrow(reason);
   if (personId) {
@@ -102,14 +106,14 @@ describe("setting the demo Owner login's password (#75, D-150)", () => {
     expect((await ownerAreaVisitor(setup.services, setup.associationId, session.headers)).kind).toBe("owner");
     const changed = await passwordChangedAt(personId);
 
-    expect(await preflightDemoOwner(login)).toEqual({
+    expect(await preflightDemoOwner(login, LOCAL)).toEqual({
       kind: "ready",
       facts: { personId, demoAssociations: 2, sessions: 1, twoFactorEnabled: false },
     });
     expect(await passwordChangedAt(personId)).toBe(changed);
     expect(await sessionCount(personId)).toBe(1);
 
-    expect(await setDemoOwnerPassword(login, NEW_PASSWORD)).toEqual({ sessionsEnded: 1 });
+    expect(await setDemoOwnerPassword(login, NEW_PASSWORD, LOCAL)).toEqual({ sessionsEnded: 1 });
     expect(await passwordChangedAt(personId)).not.toBe(changed);
     expect((await ownerAreaVisitor(setup.services, setup.associationId, session.headers)).kind).toBe("signed-out");
     expect(await signsIn(setup, email, PASSWORD)).toBe(false);
@@ -122,8 +126,82 @@ describe("setting the demo Owner login's password (#75, D-150)", () => {
 
   it("refuses a password of the wrong length before connecting", async () => {
     await expect(setDemoOwnerPassword({ email: "pat.alvarez@example.com", name: "Pat Alvarez" }, "short", {
-      connectionString: "postgres://nobody@127.0.0.1:1/none",
+      connection: { connectionString: "postgres://nobody@127.0.0.1:1/none" },
     })).rejects.toThrow(/at least 12 characters/);
+  });
+
+  describe("when the connection fails during the change", () => {
+    /** What happens to the change's commit: saved with the answer lost, lost on the way, or refused by the server. */
+    type Failure = "answer lost" | "never arrived" | "refused" | "lost before the commit";
+
+    /** Runs the change through a proxy that fails the connection; counts the commits and connections it saw. */
+    async function throughFailing(failure: Failure, login: DemoOwnerLogin) {
+      const { hostname, port } = new URL(databaseUrl());
+      const seen = { commits: 0, connections: 0 };
+      const proxy = createServer((client) => {
+        seen.connections += 1;
+        const server = connect(Number(port), hostname);
+        for (const socket of [client, server]) socket.on("error", () => undefined);
+        client.on("close", () => server.destroy());
+        let answerLost = false;
+        client.on("data", (sent) => {
+          if (failure === "lost before the commit" && sent.includes("update people.account")) return void client.destroy();
+          if (!sent.includes("commit")) return void server.write(sent);
+          seen.commits += 1;
+          if (failure === "answer lost") {
+            answerLost = true;
+            server.write(sent);
+          } else if (failure === "never arrived") client.destroy();
+          else {
+            // The real server never sees this commit; the rollback after it goes through.
+            const fields = Buffer.from("SERROR\0VERROR\0C40001\0Mcould not serialize access\0\0");
+            const length = Buffer.alloc(4);
+            length.writeInt32BE(fields.length + 4);
+            client.write(Buffer.concat([Buffer.from("E"), length, fields, Buffer.from("Z\0\0\0\x05I", "latin1")]));
+          }
+        });
+        // The answer arrives here only once the server has committed.
+        server.on("data", (answer) => void (answerLost ? client.destroy() : client.write(answer)));
+      });
+      await new Promise<void>((ready) => proxy.listen(0, "127.0.0.1", ready));
+      try {
+        const url = new URL(databaseUrl());
+        url.hostname = "127.0.0.1";
+        url.port = String((proxy.address() as AddressInfo).port);
+        const error = await setDemoOwnerPassword(login, NEW_PASSWORD, { connection: { connectionString: url.href } }).then(
+          () => null,
+          (thrown: unknown) => thrown,
+        );
+        return { error, seen };
+      } finally {
+        proxy.close();
+      }
+    }
+
+    it("says the outcome is unknown when the change was saved but the answer was lost, and doesn't try again", async () => {
+      const { setup, email, login } = await demoOwner();
+      const { error, seen } = await throughFailing("answer lost", login);
+      expect(error).toBeInstanceOf(DemoOwnerOutcomeUnknown);
+      expect(seen).toEqual({ commits: 1, connections: 1 });
+      expect(await signsIn(setup, email, NEW_PASSWORD)).toBe(true);
+    });
+
+    it("says the outcome is unknown when the commit never arrived, since it can't tell", async () => {
+      const { setup, email, login } = await demoOwner();
+      const { error, seen } = await throughFailing("never arrived", login);
+      expect(error).toBeInstanceOf(DemoOwnerOutcomeUnknown);
+      expect(seen).toEqual({ commits: 1, connections: 1 });
+      expect(await signsIn(setup, email, PASSWORD)).toBe(true);
+    });
+
+    it.each(["refused", "lost before the commit"] as const)("reports an ordinary failure, with nothing written, when the change was %s", async (failure) => {
+      const { setup, email, login } = await demoOwner();
+      const { error, seen } = await throughFailing(failure, login);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(DemoOwnerOutcomeUnknown);
+      expect(seen.connections).toBe(1);
+      expect(await signsIn(setup, email, PASSWORD)).toBe(true);
+    });
   });
 
   describe("refuses, writing nothing, when the login is missing or ambiguous", () => {
@@ -185,7 +263,7 @@ describe("setting the demo Owner login's password (#75, D-150)", () => {
   describe("refuses, writing nothing, when the login reaches a real Association", () => {
     it("is an Owner of a real Association too, even when that came after a clean preflight", async () => {
       const { setup, email, login, personId } = await demoOwner();
-      expect((await preflightDemoOwner(login)).kind).toBe("ready");
+      expect((await preflightDemoOwner(login, LOCAL)).kind).toBe("ready");
 
       const real = await launchedAssociation(database);
       await alsoOwnerIn(real, email, personId);

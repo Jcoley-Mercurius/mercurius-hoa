@@ -8,20 +8,27 @@
  * It asks for the database's DATABASE_URL, and then the new password, in hidden
  * prompts. It never takes either from its arguments, the environment or a file,
  * and never prints them. The connection string must name the project given as
- * --project-ref.
+ * --project-ref, at Supabase's own server. Nothing in it is sent until that server
+ * has proved its name with a certificate from Supabase.
  *
  * --preflight runs every check in a read-only transaction and writes nothing.
  * Without it, the same checks run again inside the write's own transaction, and
  * the change needs a typed phrase. It refuses, writing nothing, unless
  * pat.alvarez@example.com is exactly one login named Pat Alvarez, able to sign in,
  * with one password, that reaches only demo Associations.
+ *
+ * It exits 4 when the connection was lost while saving: the password may or may
+ * not have changed, and it says how to find out. It never tries again by itself.
  */
 import { createInterface } from "node:readline/promises";
 
+import type pg from "pg";
+
+import { supabaseConnection } from "@/server/db/supabase-connection";
 import {
-  databaseProjectRef,
-  DemoOwnerRefused,
+  DemoOwnerOutcomeUnknown,
   demoOwnerPasswordProblem,
+  failureReport,
   preflightDemoOwner,
   setDemoOwnerPassword,
   type DemoOwnerCheck,
@@ -68,12 +75,6 @@ function report(check: DemoOwnerCheck): void {
   console.log(`  It has ${sessions} session(s); two-factor sign-in is ${twoFactorEnabled ? "on" : "off"}.`);
 }
 
-/** An error's message, with anything that looks like a connection string taken out. */
-function safeMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.replace(/postgres(ql)?:\/\/\S+/gi, "[connection string]");
-}
-
 /** Set once the change itself starts, so a failure is reported for what it is. */
 let writing = false;
 
@@ -85,7 +86,7 @@ async function main(): Promise<number> {
     console.log("Stopped: nothing was written.");
     process.exit(130);
   });
-  let secrets: { connectionString: string; password: string } | number;
+  let secrets: { connection: pg.ClientConfig; password: string } | number;
   try {
     secrets = await askSecrets(hidden, projectRef, preflight);
   } finally {
@@ -99,24 +100,24 @@ async function main(): Promise<number> {
   }
 
   writing = true;
-  const { sessionsEnded } = await setDemoOwnerPassword(LOGIN, secrets.password, { connectionString: secrets.connectionString });
+  const { sessionsEnded } = await setDemoOwnerPassword(LOGIN, secrets.password, { connection: secrets.connection });
   console.log(`✓ Set the password for ${LOGIN.email}, and ended ${sessionsEnded} session(s). Keep it in your password manager.`);
   return 0;
 }
 
-/** The connection string and new password, once the checks pass; or the exit code to stop with. */
+/** The connection and new password, once the checks pass; or the exit code to stop with. */
 async function askSecrets(
   hidden: HiddenPrompts,
   projectRef: string,
   preflight: boolean,
-): Promise<{ connectionString: string; password: string } | number> {
-  const connectionString = await hidden.ask(`DATABASE_URL for project ${projectRef} (hidden):`);
-  if (databaseProjectRef(connectionString) !== projectRef) {
-    console.log(`✗ That DATABASE_URL isn't project ${projectRef}'s. Nothing was read or written.`);
+): Promise<{ connection: pg.ClientConfig; password: string } | number> {
+  const connection = supabaseConnection(await hidden.ask(`DATABASE_URL for project ${projectRef} (hidden):`), projectRef);
+  if (!connection) {
+    console.log(`✗ That DATABASE_URL isn't project ${projectRef}'s at Supabase's own server. Nothing was sent, read or written.`);
     return 1;
   }
 
-  const check = await preflightDemoOwner(LOGIN, { connectionString });
+  const check = await preflightDemoOwner(LOGIN, { connection });
   report(check);
   if (check.kind === "refused") return 1;
   if (preflight) {
@@ -134,22 +135,12 @@ async function askSecrets(
     console.log("✗ The two passwords differ. Nothing was written.");
     return 1;
   }
-  return { connectionString, password };
+  return { connection, password };
 }
 
 try {
   process.exitCode = await main();
 } catch (error) {
-  if (error instanceof DemoOwnerRefused) {
-    console.log("✗ Refused, and nothing was written:");
-    for (const reason of error.reasons) console.log(`  - ${reason}`);
-  } else {
-    console.log(`✗ ${safeMessage(error)}`);
-    console.log(
-      writing
-        ? "  The change is one transaction, so it rolled back: nothing was written. Run --preflight to see the login as it is."
-        : "  Nothing was written.",
-    );
-  }
-  process.exitCode = 1;
+  for (const line of failureReport(error, writing)) console.log(line);
+  process.exitCode = error instanceof DemoOwnerOutcomeUnknown ? 4 : 1;
 }

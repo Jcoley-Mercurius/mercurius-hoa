@@ -1,22 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { checkDemoOwner, databaseProjectRef, demoOwnerPasswordProblem } from "@/server/demo/owner-password";
-
-const REF = "abcdefghijklmnopqrst";
-
-describe("which project a DATABASE_URL names", () => {
-  it("reads the transaction pooler's user and the direct host", () => {
-    expect(databaseProjectRef(`postgresql://postgres.${REF}:secret@aws-0-us-east-1.pooler.supabase.com:6543/postgres`)).toBe(REF);
-    expect(databaseProjectRef(`postgres://postgres:secret@db.${REF}.supabase.co:5432/postgres`)).toBe(REF);
-  });
-
-  it("names no project for anything else, so the script refuses it", () => {
-    expect(databaseProjectRef("postgres://postgres:postgres@127.0.0.1:54422/postgres")).toBeNull();
-    expect(databaseProjectRef(`https://postgres.${REF}@example.com/`)).toBeNull();
-    expect(databaseProjectRef("not a url")).toBeNull();
-    expect(databaseProjectRef(`postgres://postgres.${REF}x:secret@pooler.supabase.com/postgres`)).toBeNull();
-  });
-});
+import { checkDemoOwner, DemoOwnerOutcomeUnknown, demoOwnerPasswordProblem, failureReport } from "@/server/demo/owner-password";
 
 describe("the new password", () => {
   it("takes 12 to 128 characters, like every login", () => {
@@ -39,5 +23,20 @@ describe("the login it may change", () => {
         reasons: ["Only a fictional demo login, at example.com, can be changed here (D-150)."],
       });
     }
+  });
+});
+
+describe("what a failed run says", () => {
+  it("says the outcome is unknown when the connection was lost while saving, never that nothing was written", () => {
+    const said = failureReport(new DemoOwnerOutcomeUnknown(), true).join("\n");
+    expect(said).toMatch(/UNKNOWN: .*may or may not have been saved/);
+    expect(said).toMatch(/Don't run this again yet/);
+    expect(said).not.toMatch(/nothing was written|rolled back/i);
+  });
+
+  it("says nothing was written after any other failure, without the connection string", () => {
+    const said = failureReport(new Error("can't use postgresql://postgres:made-up@db.example/postgres"), true).join("\n");
+    expect(said).toMatch(/nothing was written/);
+    expect(said).not.toMatch(/made-up/);
   });
 });
