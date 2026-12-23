@@ -196,73 +196,95 @@ export async function layoutProblems(page: Page): Promise<LayoutProblems> {
 }
 
 /**
+ * Presses Tab from the top of the page to its end, calling `atStop` wherever
+ * focus lands, until it says it is done, focus leaves the page or something holds
+ * it. Focus moves only by pressing Tab: a script can focus what a keyboard can't
+ * reach.
+ */
+async function tabFromTop(page: Page, atStop: () => Promise<boolean>) {
+  const limit = await page.evaluate(() => {
+    // Where the walk starts: a marker before everything else, since blur() alone leaves Tab where it was.
+    const start = document.createElement("span");
+    start.tabIndex = -1;
+    start.style.position = "fixed";
+    document.body.prepend(start);
+    start.focus();
+    Object.assign(window, { walkStart: start, lastStop: null });
+    // A date field is several stops, so this is far more than any page needs.
+    return document.querySelectorAll("*").length * 8;
+  });
+  let held = 0;
+  for (let press = 0; press < limit && held <= 8; press += 1) {
+    await page.keyboard.press("Tab");
+    const at = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body || el === document.documentElement) return "left";
+      const same = el === (window as unknown as { lastStop: Element | null }).lastStop;
+      Object.assign(window, { lastStop: el });
+      return same ? "same" : "new";
+    });
+    if (at === "left") break;
+    held = at === "same" ? held + 1 : 0;
+    if (await atStop()) break;
+  }
+  await page.evaluate(() => (window as unknown as { walkStart: HTMLElement }).walkStart.remove());
+}
+
+/** For each of `fields`, whether pressing Tab from the top of the page reaches it. */
+export async function reachedByTab(page: Page, fields: Locator[]): Promise<boolean[]> {
+  const targets = await Promise.all(fields.map((field) => field.elementHandle()));
+  await page.evaluate((tabTargets) => void Object.assign(window, { tabTargets }), targets);
+  const reached = fields.map(() => false);
+  await tabFromTop(page, async () => {
+    const at = await page.evaluate(() => (window as unknown as { tabTargets: Element[] }).tabTargets.indexOf(document.activeElement!));
+    if (at >= 0) reached[at] = true;
+    return reached.every(Boolean);
+  });
+  return reached;
+}
+
+/**
  * Each box wider inside than out must be reached with Tab, and then scroll with
- * the arrow keys, from itself or a link in it. Focus is only ever moved by
- * pressing Tab, from the top of the page: a script can focus what a keyboard
- * can't reach.
+ * the arrow keys, from itself or a link in it.
  */
 export async function scrollBoxProblems(page: Page): Promise<{ boxes: number; problems: string[] }> {
-  const { labels, limit } = await page.evaluate(() => {
-    const found = [...document.body.querySelectorAll<HTMLElement>("*")].filter(
+  const labels = await page.evaluate(() => {
+    const scrollBoxes = [...document.body.querySelectorAll<HTMLElement>("*")].filter(
       (el) =>
         el.checkVisibility() &&
         !/^(TEXTAREA|SELECT|INPUT)$/.test(el.tagName) &&
         /auto|scroll/.test(getComputedStyle(el).overflowX) &&
         el.scrollWidth > el.clientWidth + 1,
     );
-    if (found.length > 0) {
-      // Where the walk starts: a marker before everything else, since blur() alone leaves Tab where it was.
-      const start = document.createElement("span");
-      start.tabIndex = -1;
-      start.style.position = "fixed";
-      document.body.prepend(start);
-      start.focus();
-      Object.assign(window, { scrollBoxes: found, walkStart: start });
-    }
-    return {
-      labels: found.map((el) => (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50)),
-      // A date field is several stops, so this is far more than any page needs.
-      limit: document.querySelectorAll("a,button,input,select,textarea,summary,[tabindex]").length * 8 + found.length + 8,
-    };
+    Object.assign(window, { scrollBoxes });
+    return scrollBoxes.map((el) => (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50));
   });
   if (labels.length === 0) return { boxes: 0, problems: [] };
 
   const reached = new Set<number>();
   const scrolled = new Set<number>();
-  let held = 0;
-  for (let press = 0; press < limit && scrolled.size < labels.length; press += 1) {
-    await page.keyboard.press("Tab");
+  await tabFromTop(page, async () => {
     const at = await page.evaluate(() => {
-      const { scrollBoxes, lastStop } = window as unknown as { scrollBoxes: HTMLElement[]; lastStop?: Element };
-      const el = document.activeElement;
-      if (!el || el === document.body || el === document.documentElement) return null;
-      const same = el === lastStop;
-      Object.assign(window, { lastStop: el });
+      const { scrollBoxes } = window as unknown as { scrollBoxes: HTMLElement[] };
+      const el = document.activeElement!;
       const inside = scrollBoxes.flatMap((box, index) => (box.contains(el) ? [index] : []));
       // An arrow key moves the caret or the choice in a field, so only these scroll the box.
-      return { same, inside, scrolls: scrollBoxes.includes(el as HTMLElement) || el.matches("a[href],button,summary") };
+      return { inside, scrolls: scrollBoxes.includes(el as HTMLElement) || el.matches("a[href],button,summary") };
     });
-    if (at === null) break;
-    held = at.same ? held + 1 : 0;
-    if (held > 8) break;
     for (const index of at.inside) {
       reached.add(index);
       if (!at.scrolls || scrolled.has(index)) continue;
-      const left = () => page.evaluate((i) => (window as unknown as { scrollBoxes: HTMLElement[] }).scrollBoxes[i]!.scrollLeft, index);
       await page.evaluate((i) => {
         (window as unknown as { scrollBoxes: HTMLElement[] }).scrollBoxes[i]!.scrollLeft = 0;
       }, index);
       for (let arrow = 0; arrow < 5 && !scrolled.has(index); arrow += 1) {
         await page.keyboard.press("ArrowRight");
         await page.waitForTimeout(100);
-        if ((await left()) > 0) scrolled.add(index);
+        const left = await page.evaluate((i) => (window as unknown as { scrollBoxes: HTMLElement[] }).scrollBoxes[i]!.scrollLeft, index);
+        if (left > 0) scrolled.add(index);
       }
     }
-  }
-  await page.evaluate(() => {
-    const { walkStart } = window as unknown as { walkStart: HTMLElement };
-    walkStart.remove();
-    Object.assign(window, { lastStop: undefined });
+    return scrolled.size === labels.length;
   });
   const problems = labels.flatMap((label, index) => {
     if (scrolled.has(index)) return [];
@@ -389,6 +411,7 @@ export async function tabProblems(page: Page): Promise<KeyboardProblems> {
  * Presses Enter on every link, and Enter and Space on every button and
  * disclosure. The click each press makes is caught before the page sees it, so
  * nothing is followed, sent or opened: safe on every control, Publish included.
+ * So it shows that the keys click the control, not what the app then does.
  */
 export async function pressProblems(page: Page): Promise<string[]> {
   const labels = await listStops(page);
@@ -434,7 +457,8 @@ export interface DateFieldProblems {
 }
 
 /**
- * Tabs into a date or time field and through its parts to its picker button,
+ * Tabs through a date or time field's parts to its picker button (reachedByTab
+ * shows that Tab gets to the field at all),
  * comparing pictures of it. The browser draws the parts itself, out of reach of
  * the page's own scripts, so only the picture shows what a person sees.
  * `tools` is a blank page that reads the pictures.

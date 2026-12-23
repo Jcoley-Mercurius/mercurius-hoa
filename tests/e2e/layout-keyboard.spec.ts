@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { globSync, readFileSync } from "node:fs";
 
-import { test, type Browser, type Page } from "@playwright/test";
+import { test, type Browser, type Locator, type Page } from "@playwright/test";
 
 import { addAssociationDocument } from "@/server/association-documents/commands";
 import { editAssociationRecord, launchSite } from "@/server/associations/commands";
@@ -38,6 +38,7 @@ import {
   layoutProblems,
   openEverything,
   pressProblems,
+  reachedByTab,
   readResults,
   Results,
   scrollBoxProblems,
@@ -137,7 +138,7 @@ async function checkPage(results: Results, page: Page, name: string, state: stri
     add("Shift+Tab goes back in order", keyboard.backwards);
     add("Focused control is in view", keyboard.hidden);
     add("Focused control has an outline", keyboard.bare);
-    add("Enter and Space work", await pressProblems(page));
+    add("Enter and Space click every control", await pressProblems(page));
   }
   await setWidth(page, 1440);
 }
@@ -370,19 +371,26 @@ async function checkDateFields(
     }
 
     await showChosenFields(page);
+    const fields: { title: string; input: Locator }[] = [];
     for (const { field, input } of await dateFieldsOn(page, condominium)) {
       const title = fieldTitle(field);
       if (done.has(title)) continue;
       done.add(title);
-      for (const width of WIDTHS) {
-        await setWidth(page, width);
+      fields.push({ title, input });
+    }
+    if (fields.length === 0) continue;
+    for (const width of WIDTHS) {
+      await setWidth(page, width);
+      const reached = await reachedByTab(page, fields.map(({ input }) => input));
+      for (const [index, { title, input }] of fields.entries()) {
         const problems = await dateFieldProblems(page, tools, input, (part) => results.picture(`field ${title} ${part} ${width}`));
         const row = { page: title, state: kind(url), width };
+        results.add({ ...row, check: "Tab reaches the field", problems: reached[index] ? [] : ["Tab from the top of the page doesn't reach it"] });
         results.add({ ...row, check: "Focus shows on the field", problems: problems.field });
         results.add({ ...row, check: "Focus shows on the picker button", problems: problems.picker });
       }
-      await setWidth(page, 1440);
     }
+    await setWidth(page, 1440);
   }
 }
 
@@ -538,7 +546,7 @@ test("every result is a pass or a known failure, and every date field has one", 
   const reached = new Set(rows.map((row) => `${row.page}, ${row.width} px, ${row.check}`));
   const notVerified = DATE_FIELDS.flatMap((field) =>
     WIDTHS.flatMap((width) =>
-      ["Focus shows on the field", "Focus shows on the picker button"]
+      ["Tab reaches the field", "Focus shows on the field", "Focus shows on the picker button"]
         .map((check) => `${fieldTitle(field)}, ${width} px, ${check}`)
         .filter((wanted) => !reached.has(wanted)),
     ),

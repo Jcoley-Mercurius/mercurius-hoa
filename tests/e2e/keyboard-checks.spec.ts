@@ -1,11 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { scrollBoxProblems } from "./layout-keyboard";
+import { reachedByTab, scrollBoxProblems } from "./layout-keyboard";
 
 /**
- * The layout spec's wide-table check (#222), on small pages that are right or
- * wrong on purpose: it must fail a box a keyboard can't reach, even one a script
- * could focus and scroll.
+ * The layout spec's own keyboard checks (#222), on small pages that are right or
+ * wrong on purpose: they must fail what a keyboard can't reach, even where a
+ * script could put focus on it.
  */
 
 const WIDE = `<div style="width:2000px">Wide</div>`;
@@ -43,4 +43,14 @@ test("passes boxes reached with Tab, on themselves or a link in them, wherever f
   const before = await page.locator("body").innerHTML();
   expect(await scrollBoxProblems(page)).toEqual({ boxes: 2, problems: [] });
   expect(await page.locator("body").innerHTML()).toBe(before);
+});
+
+test("finds the fields Tab reaches from the top of the page, and not one behind a control that holds focus", async ({ page }) => {
+  const date = (id: string) => `<input type="date" id="${id}">`;
+  await show(page, `${date("first")}<button onkeydown="if (event.key === 'Tab') event.preventDefault()">Trap</button>${date("behind")}`);
+  // What the check used to accept: focus put on the field by a script, then Shift+Tab and Tab near it.
+  await page.locator("#behind").focus();
+  await expect(page.locator("#behind")).toBeFocused();
+
+  expect(await reachedByTab(page, [page.locator("#first"), page.locator("#behind")])).toEqual([true, false]);
 });
