@@ -27,6 +27,7 @@ import {
   type DemoOwnerCheck,
 } from "@/server/demo/owner-password";
 import { PAT_ALVAREZ, PAT_ALVAREZ_EMAIL } from "@/seed/heron-reach-roster";
+import { HiddenPrompts } from "./hidden-prompt";
 
 const LOGIN = { email: PAT_ALVAREZ_EMAIL, name: PAT_ALVAREZ };
 const PHRASE = "set pat alvarez password";
@@ -43,37 +44,6 @@ function parseArguments(args: string[]): { projectRef: string; preflight: boolea
   }
   if (!/^[a-z0-9]{20}$/.test(projectRef)) throw new Error(USAGE);
   return { projectRef, preflight };
-}
-
-/** Reads a line from the terminal without showing it. Refuses when not a terminal. */
-async function askHidden(prompt: string): Promise<string> {
-  const { stdin, stderr } = process;
-  if (!stdin.isTTY) throw new Error("Run this in a terminal: it asks for secrets without showing them.");
-  stderr.write(`${prompt} `);
-  return new Promise((resolve, reject) => {
-    let value = "";
-    const finish = (error?: Error) => {
-      stdin.off("data", onData);
-      stdin.setRawMode(false);
-      stdin.pause();
-      stderr.write("\n");
-      if (error) reject(error);
-      else resolve(value);
-    };
-    const onData = (chunk: string) => {
-      // A terminal may wrap a paste in bracketed-paste markers.
-      for (const ch of chunk.replace(/\x1b\[20[01]~/g, "")) {
-        if (ch === "\r" || ch === "\n") return finish();
-        if (ch === "\u0003" || ch === "\u0004") return finish(new Error("Stopped: nothing was written."));
-        if (ch === "\u007f" || ch === "\b") value = value.slice(0, -1);
-        else if (ch >= " ") value += ch;
-      }
-    };
-    stdin.setEncoding("utf8");
-    stdin.setRawMode(true);
-    stdin.resume();
-    stdin.on("data", onData);
-  });
 }
 
 async function askVisible(prompt: string): Promise<string> {
@@ -109,7 +79,38 @@ let writing = false;
 
 async function main(): Promise<number> {
   const { projectRef, preflight } = parseArguments(process.argv.slice(2));
-  const connectionString = await askHidden(`DATABASE_URL for project ${projectRef} (hidden):`);
+  // Before anything is printed: nothing pasted from here on is shown.
+  const hidden = new HiddenPrompts(process.stdin, process.stderr, () => {
+    process.stdin.setRawMode(false);
+    console.log("Stopped: nothing was written.");
+    process.exit(130);
+  });
+  let secrets: { connectionString: string; password: string } | number;
+  try {
+    secrets = await askSecrets(hidden, projectRef, preflight);
+  } finally {
+    hidden.close();
+  }
+  if (typeof secrets === "number") return secrets;
+
+  if ((await askVisible(`Type "${PHRASE}" to set it, or press Enter to stop:`)) !== PHRASE) {
+    console.log("Stopped: nothing was written.");
+    return 3;
+  }
+
+  writing = true;
+  const { sessionsEnded } = await setDemoOwnerPassword(LOGIN, secrets.password, { connectionString: secrets.connectionString });
+  console.log(`✓ Set the password for ${LOGIN.email}, and ended ${sessionsEnded} session(s). Keep it in your password manager.`);
+  return 0;
+}
+
+/** The connection string and new password, once the checks pass; or the exit code to stop with. */
+async function askSecrets(
+  hidden: HiddenPrompts,
+  projectRef: string,
+  preflight: boolean,
+): Promise<{ connectionString: string; password: string } | number> {
+  const connectionString = await hidden.ask(`DATABASE_URL for project ${projectRef} (hidden):`);
   if (databaseProjectRef(connectionString) !== projectRef) {
     console.log(`✗ That DATABASE_URL isn't project ${projectRef}'s. Nothing was read or written.`);
     return 1;
@@ -123,25 +124,17 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  const password = await askHidden(`New password for ${LOGIN.name}, 12–128 characters (hidden):`);
+  const password = await hidden.ask(`New password for ${LOGIN.name}, 12–128 characters (hidden):`);
   const problem = demoOwnerPasswordProblem(password);
   if (problem) {
     console.log(`✗ ${problem} Nothing was written.`);
     return 1;
   }
-  if ((await askHidden("The same password again (hidden):")) !== password) {
+  if ((await hidden.ask("The same password again (hidden):")) !== password) {
     console.log("✗ The two passwords differ. Nothing was written.");
     return 1;
   }
-  if ((await askVisible(`Type "${PHRASE}" to set it, or press Enter to stop:`)) !== PHRASE) {
-    console.log("Stopped: nothing was written.");
-    return 3;
-  }
-
-  writing = true;
-  const { sessionsEnded } = await setDemoOwnerPassword(LOGIN, password, { connectionString });
-  console.log(`✓ Set the password for ${LOGIN.email}, and ended ${sessionsEnded} session(s). Keep it in your password manager.`);
-  return 0;
+  return { connectionString, password };
 }
 
 try {
