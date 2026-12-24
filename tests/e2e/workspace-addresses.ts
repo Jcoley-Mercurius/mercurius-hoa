@@ -42,7 +42,7 @@ export function workspaceAddresses(): WorkspaceAddress[] {
   const addresses = readdirSync(root, { recursive: true, encoding: "utf8" })
     .filter((file) => /^(page\.tsx|route\.ts)$/.test(path.basename(file)))
     .sort()
-    .map((file) => {
+    .map((file): WorkspaceAddress => {
       const folder = path.dirname(file);
       const pattern = folder === "." ? "/" : `/${folder.split(path.sep).join("/")}`;
       const isPage = path.basename(file) === "page.tsx";
