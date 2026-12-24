@@ -313,6 +313,8 @@ These checks are signed in, on the recorded production deployment. If they pass 
 | `/api/cron/reminder-digest` answered 200 at its daily 13:00 UTC run (Vercel logs) | Cron reaches the app. Vercel's docs don't say whether cron calls pass Deployment Protection; if it is refused while protected, Protection Bypass for Automation is the remedy, separately authorised, and stage 17 would then refuse to open until it is removed again. |
 | Preview logs show `[e-mail]` copies only | Previews send nothing (D-293) |
 
+The Owner Area check signs in as Pat Alvarez (`pat.alvarez@example.com`), the one **Parcel Owner** login in every demo (D-150). The seed gives Pat a password nobody knows unless `SEED_PAT_ALVAREZ_PASSWORD` is set, and production's and staging's were seeded without it (#75). `npm run -s demo:pat-password -- --project-ref <ref> --preflight` checks, read-only, that the login is Pat's alone, has one password and two-factor sign-in off, reaches only demos and opens at least one demo's Owner Area now. Without `--preflight`, and only with its own approval, it sets the password and ends Pat's sessions after the same checks pass in the write's transaction, and otherwise writes nothing. It asks for the `DATABASE_URL` and the password in hidden prompts only, accepts only that project's address at Supabase's own server, and sends nothing until the server's certificate is verified. If the connection is lost, or the script is stopped, while saving, it says the outcome is unknown: try the new password before running it again.
+
 ## Credentials
 
 | Credential | Used by | Stage | Separate operation |

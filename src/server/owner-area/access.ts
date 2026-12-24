@@ -34,8 +34,8 @@ export interface OwnerAreaIdentity {
   bannerAcknowledged: boolean;
 }
 
-/** The SQL condition that a grant `a`, through owner `o` and representative `r`, gives access now. */
-const GIVES_ACCESS = sql`
+/** The SQL condition that a grant `a`, through owner `o` and representative `r`, gives access now. The demo password script reads it too. */
+export const GIVES_ACCESS = sql`
   not exists (
     select 1 from public.owner_login_suspension s
     where s.association_id = a.association_id and s.person_id = a.person_id and s.lifted_at is null
