@@ -6,6 +6,7 @@ For the founder, who authorises each hosted change, and for the independent revi
 - **Facts:** checked read-only on 2026-12-14.
 - **Status, 2026-12-15:** the founder ran stages 1–3 for `641c3c3`, then stage 4 partly: Vercel refused the first staging address (`git_branch_not_found`), because `release` didn't exist yet. Stage 4 had already set Preview's variables, its two auth secrets, a staging Storage key and the staging `DATABASE_URL`. No staging address is attached and All Deployments is still on. The wizard now attaches the addresses in stage 6, after `release` is pushed and has a READY build. See [Resuming after the partial stage 4](#resuming-after-the-partial-stage-4-2026-12-15).
 - **Status, 2026-12-15, later:** the founder ran stages 1–5 for `52e5a5b`, kept the four Preview secrets in stage 4, and pushed `release` at `52e5a5b` in stage 6. Vercel started no Preview build of `release`: it had already built that commit from `main`. No staging address is attached. See [Stage 6 when Vercel doesn't build release](#stage-6-when-vercel-doesnt-build-release-2026-12-15).
+- **Status, 2026-12-21:** stages 1–16 are complete for `2b55d13`, recorded on #75. That is milestone 1. Stage 17 is deferred and its receipt is left to expire. This runbook is now the record of that launch: don't rerun the wizard. Later changes follow [protected development](protected-development.md) (D-304, D-305), and recovery follows [recovery](recovery.md) (D-306).
 
 ## Order, in one screen
 
@@ -78,7 +79,7 @@ The wizard installs nothing and signs in to nothing.
 | 9 | Google Workspace | `set up workspace mail` | Secondary domain, apex MX, SPF, DKIM and DMARC (`p=none`), Groups, the `jcoley@` alias | Confirmed by the founder | Delete the records |
 | 10 | Resend | `set up resend` | A free account of its own; `mail.` records; a sending-only key on production | The key looks like a Resend key; still nothing unsafe on Preview | Revoke the key |
 | 11 | Turnstile | `set up turnstile` | A free Cloudflare account and one production widget | Site key format | Recreate the widget |
-| 12 | Credentials | `replace production app secrets`, `new production storage key`, `reset production database password` | New `PEOPLE_AUTH_SECRET`, `STAFF_AUTH_SECRET` and `CRON_SECRET`; a named `sb_secret_` key; a new database password and `DATABASE_URL` | Key kind; `DATABASE_URL` parsed, with production's own host and user | The old values still work until stage 16 |
+| 12 | Credentials | `replace production app secrets`, `new production storage key`, `reset production database password` | New `PEOPLE_AUTH_SECRET`, `STAFF_AUTH_SECRET` and `CRON_SECRET`; a named `sb_secret_` key; a new database password and `DATABASE_URL` | Key kind; `DATABASE_URL` parsed, with production's own host and user | Only the old Supabase key still works, until stage 16. The old database password stops at once, so the serving deployment loses its database until stage 13; the old app secrets are gone after stage 13 ([#212](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/212)) |
 | 13 | Production deployment | `redeploy production` | A redeploy of the approved commit | `app.`, `staff.` and `*.` serve one READY production deployment of the approved commit from `main`, built after the last production variable change; it and its generated URL answer only Vercel's sign-in; the deployment and variable fingerprint are recorded | Roll back in Vercel |
 | 14 | Staff and presenter | `add production staff login` | One staff login in production | Production still serves the recorded deployment and variables; not a shared mailbox; a Mercurius address; the `DATABASE_URL` is production's; no usable staff login exists (the runtime's own test, run read-only), unless this run already made yours; `staff:add` refuses in a locked transaction too | Remove the login from the Staff Console |
 | 15 | Security acceptance | none | Nothing | Still the recorded deployment and variables, before and after; nine signed-in checks (below); prints the receipt line | n/a |
@@ -252,6 +253,8 @@ There is no top-level DML: every insert or update sits inside a function body. T
 
 ## Recovery strategy
 
+> **Ended.** This section describes recovery while both databases held fixtures only. Both have since had real logins. The restore steps below also leave out role memberships, migration history and Storage files ([#209](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/209)). Use [recovery](recovery.md).
+
 **While both databases hold fixtures only (D-297).** Before launch neither database holds anything real. Recovery is reconstruction, not a tested restore:
 
 | What | How |
@@ -356,7 +359,7 @@ No new spending is authorised.
 | Item | Now | Needed by | Cost |
 |---|---|---|---|
 | Domains (2) | Bought; auto-renew | n/a | Renews yearly |
-| Vercel Pro team | Existing, shared (D-225) | n/a | Existing |
+| Vercel team, on **Pro** since 2026-12-23 UTC, shared (D-225) | Existing. On Hobby until then (D-226, [#215](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/215)) | In place | Not recorded here |
 | Vercel Authentication, All Deployments | Off | Stage 2 | $0 |
 | Vercel Password Protection | Not used | n/a | $20/month per project. Not authorised. |
 | Wildcard domain and certificates | Not attached | Stage 8 | No per-subdomain charge found |
@@ -396,12 +399,13 @@ No new spending is authorised.
 **First real customer**, on top of both:
 
 - Supabase Pro, approved with its cost (D-118, D-124);
+- encrypted, verified database connections, required by the app and by both databases (#232);
 - #76 backups with a timed restore drill;
 - virus scanning (D-123);
 - Sentry and an uptime check (D-130);
 - migrations applied by a controlled step, not by hand;
-- ecosystem names reserved (#198);
-- an isolated demonstration environment (#200), so real tenants and the demo don't share a database;
+- ecosystem names reserved (#198, D-310);
+- an isolated demonstration environment (#200, D-313), so real tenants and the demo don't share a database;
 - deletion of the `default` secret key, and JWT signing-key rotation, each separately authorised.
 
 Not blocking: own domains (#199), Turnstile on own domains (#197), the logo (#201), premium domains and design (D-295).
