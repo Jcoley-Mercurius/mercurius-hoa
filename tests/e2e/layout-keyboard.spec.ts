@@ -34,8 +34,10 @@ import { fictionalStaff, publishTerms, referralFeeSteps } from "../support/refer
 import { totpCode } from "../support/totp";
 import { address } from "./addresses";
 import {
+  cutOffOutlines,
   dateFieldProblems,
   layoutProblems,
+  NOTICE_WIDTHS,
   openEverything,
   pressProblems,
   reachedByTab,
@@ -44,6 +46,7 @@ import {
   scrollBoxProblems,
   setWidth,
   tabProblems,
+  type Width,
   WIDTHS,
   writeTable,
 } from "./layout-keyboard";
@@ -67,11 +70,8 @@ test.describe.configure({ timeout: 900_000 });
  * Failures found and not yet fixed, by page, width and check, each with what it
  * is. The fix belongs to an issue of its own, which removes the line.
  */
-const SELECTS = "“Kind of meeting” and “Kind of item” are wider than the window; once published, so is the version table";
 const BID_REQUEST = "in an item's Edit form, the Bid Request's state is cut off the end of the closed list";
 const KNOWN: Record<string, string> = {
-  "Notice (draft), 390 px, No sideways scroll": SELECTS,
-  "Notice (published, with a Board Packet), 390 px, No sideways scroll": SELECTS,
   "Notice (draft), 1440 px, Nothing cut off": BID_REQUEST,
   "Notice (draft), 390 px, Nothing cut off": BID_REQUEST,
   "Notice (published, with a Board Packet), 1440 px, Nothing cut off": BID_REQUEST,
@@ -113,10 +113,10 @@ async function signInManager(page: Page, associationId: string, name: string): P
 // Part A: the demo path
 // ---------------------------------------------------------------------------
 
-/** Checks the page as it stands at both widths, first as it loads, then with everything on it open. */
-async function checkPage(results: Results, page: Page, name: string, state: string) {
+/** Checks the page as it stands at each width, first as it loads, then with everything on it open. */
+async function checkPage(results: Results, page: Page, name: string, state: string, widths: readonly Width[] = WIDTHS) {
   await page.waitForLoadState("networkidle");
-  for (const width of WIDTHS) {
+  for (const width of widths) {
     await setWidth(page, width);
     const add = (check: string, problems: string[]) => results.add({ page: name, state, width, check, problems });
     await page.evaluate(() => {
@@ -139,6 +139,7 @@ async function checkPage(results: Results, page: Page, name: string, state: stri
     add("Focused control is in view", keyboard.hidden);
     add("Focused control has an outline", keyboard.bare);
     add("Enter and Space click every control", await pressProblems(page));
+    if (widths === NOTICE_WIDTHS) add("Nothing cuts off a focus outline", await cutOffOutlines(page));
   }
   await setWidth(page, 1440);
 }
@@ -184,15 +185,18 @@ test("A: the demo path at phone and desktop widths", async ({ page, browser }) =
   await needsAttention.getByRole("link", { name: /^Board Meeting/ }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "Board Meeting Notice" })).toBeVisible();
   const notice = page.url();
-  await check(page, "Notice", "draft");
+  await checkPage(results, page, "Notice", "draft", NOTICE_WIDTHS);
 
   await page.goto(notice);
   await page.getByRole("region", { name: "Publish", exact: true }).getByRole("button", { name: "Publish Notice" }).press("Enter");
   await expect(page.getByRole("region", { name: "Publication history" })).toContainText("Layout Manager");
   const packet = page.getByRole("region", { name: "Board Packet" });
   await packet.getByRole("button", { name: "Produce the Board Packet" }).press("Enter");
-  await expect(packet.getByRole("region", { name: "Version 1" })).toBeVisible({ timeout: 120_000 });
-  await check(page, "Notice", "published, with a Board Packet");
+  const version = packet.getByRole("region", { name: "Version 1", exact: true });
+  await expect(version).toBeVisible({ timeout: 120_000 });
+  await version.getByRole("button", { name: "Create a share link to version 1" }).press("Enter");
+  await expect(version.getByRole("table", { name: "Share links to version 1" })).toBeVisible();
+  await checkPage(results, page, "Notice", "published, with a Board Packet", NOTICE_WIDTHS);
 
   await page.goto(`${home}/contracts`);
   await page.locator(`main a[href*="/contracts/"]:not([href$="/new"])`).first().click();

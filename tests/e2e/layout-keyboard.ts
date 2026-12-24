@@ -12,8 +12,10 @@ import type { Locator, Page } from "@playwright/test";
 
 /** Phone and desktop, in CSS pixels. */
 export const WIDTHS = [1440, 390] as const;
-export type Width = (typeof WIDTHS)[number];
-const HEIGHT: Record<Width, number> = { 1440: 900, 390: 844 };
+/** For the Notice page, which was wider than a phone's window: the smallest phone and a tablet as well (#226). */
+export const NOTICE_WIDTHS = [1440, 768, 390, 320] as const;
+export type Width = (typeof NOTICE_WIDTHS)[number];
+const HEIGHT: Record<Width, number> = { 1440: 900, 768: 1024, 390: 844, 320: 568 };
 
 const RESULTS = "test-results/layout-keyboard";
 
@@ -454,6 +456,42 @@ export async function pressProblems(page: Page): Promise<string[]> {
   await page.evaluate(() => {
     window.removeEventListener("click", (window as unknown as { catcher: EventListener }).catcher, true);
   });
+  return problems;
+}
+
+/**
+ * The outlines that a scroll box around the control, or the window's edge, cuts
+ * off when the control has focus. Focus scrolls the control into view first, as Tab does.
+ */
+export async function cutOffOutlines(page: Page): Promise<string[]> {
+  const labels = await listStops(page);
+  const problems: string[] = [];
+  for (const [index, label] of labels.entries()) {
+    await focusStop(page, index);
+    const cut = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement;
+      const style = getComputedStyle(el);
+      // None on a date field's picker, which draws its own; tabProblems finds any other control without one.
+      if (style.outlineStyle === "none") return [];
+      const out = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const box = el.getBoundingClientRect();
+      const outline = { left: box.left - out, right: box.right + out, top: box.top - out, bottom: box.bottom + out };
+      const sides: string[] = [];
+      if (outline.left < 0) sides.push("left");
+      if (outline.right > document.documentElement.clientWidth) sides.push("right");
+      for (let at = el.parentElement; at && at !== document.body; at = at.parentElement) {
+        if (getComputedStyle(at).overflowX === "visible") continue;
+        const edge = at.getBoundingClientRect();
+        // Half a pixel, for rounding. Above and below are cut off too: such a box holds both ways.
+        if (outline.left < edge.left - 0.5) sides.push("left");
+        if (outline.right > edge.right + 0.5) sides.push("right");
+        if (outline.top < edge.top - 0.5) sides.push("top");
+        if (outline.bottom > edge.bottom + 0.5) sides.push("bottom");
+      }
+      return [...new Set(sides)];
+    });
+    if (cut.length > 0) problems.push(`${label}: ${cut.join(", ")}`);
+  }
   return problems;
 }
 

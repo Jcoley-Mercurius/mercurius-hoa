@@ -193,7 +193,7 @@ test("a presenter walks the Heron Reach demo path, and Pat Alvarez reads the res
   const packet = page.getByRole("region", { name: "Board Packet" });
   await packet.getByRole("button", { name: "Produce the Board Packet" }).click();
   await expect(packet.getByRole("status").first()).toHaveText("Board Packet version 1 produced.", { timeout: 120_000 });
-  const packetVersion = packet.getByRole("region", { name: "Version 1" });
+  const packetVersion = packet.getByRole("region", { name: "Version 1", exact: true });
   await expect(packetVersion).toContainText("by Jordan Presenter, from Notice version 1.");
   await expectAxeClean(page);
   // Downloading the PDF is a send (D-082).
