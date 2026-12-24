@@ -1,6 +1,6 @@
 # Visual review of a pull request (HOA-LAUNCH-003B)
 
-**Status: approved, 2026-12-23 (D-307).** The before and after pictures it describes aren't built yet ([#235](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/235)). For whoever writes or reviews a change people can see.
+**Status: approved, 2026-12-23 (D-307).** CI takes the before and after pictures it describes ([#235](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/235)); the trial change ([#226](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/226)) hasn't been through them yet. For whoever writes or reviews a change people can see.
 
 Pull request previews can't be used: a generated Vercel address serves none of our surfaces (D-119). So screens are reviewed from pictures CI takes of a local copy, and then on staging before release.
 
@@ -24,26 +24,26 @@ A small fault that an existing pattern already answers skips steps 2 and 3. The 
 
 ## The path
 
-1. **The pull request.** CI starts the same local copy the browser tests use and photographs the screens the change touches, before and after, at 390 and 1440 px. The pictures never block a merge by themselves.
-2. **The pictures.** Uploaded as a CI artifact kept 14 days, with an index: surface, who is signed in, data used, route, size, commit, UTC time.
+1. **The pull request.** The `pictures` job, for a pull request into `main`, builds the app twice, from `main` and from the pull request merged into it. It photographs the screens the change touches on each, at 390 and 1440 px. It isn't a required check, so the pictures never block a merge by themselves.
+2. **The pictures.** One CI artifact, `before-and-after-pictures`, kept 14 days and linked from the job's summary. Its `index.html` puts before and after side by side with the surface, who is signed in, data used, route, size, commit and UTC time, says which pairs differ, and lists every picture that is missing and why. `index.json` holds the same for a program.
 3. **Independent review.** Codex reviews standards, spec, security, accessibility and the match to the approved design, on the exact commit, and records APPROVED, APPROVED WITH CONDITIONS or BLOCKED. Claude wrote the change, so another Claude model's opinion doesn't count as independent.
 4. **The founder looks** at the pictures and accepts or returns them in the pull request.
 5. **Staging**, as part of the [release](protected-development.md#the-release-procedure): the same screens on the exact commit, at `app.`, `staff.` and `heronreach-demo.staging.`.
 
-Which screens a change needs: those of the surface it edits. A change to a shared file (`globals.css`, `src/components/`) needs all of them.
+Which screens a change needs: those of the surface it edits. A change to a shared file needs all of them. Shared means anything the app is built from that isn't one surface's own folder: `globals.css`, `src/components/`, `src/lib/`, `src/server/`, the seed, migrations, packages. So does a change to how the pictures are taken. A change to none of these has no pictures, and the index says so. The list is `tests/pictures/screens.ts`.
 
 ## The screens
 
 | Surface | Screens | Signed in as |
 |---|---|---|
-| Public Site | Homepage, Notices Page, access request, accessibility, sign-in | Nobody |
+| Public Site | Homepage, Notices Page, access request, accessibility, sign-in, code, invitation | Nobody |
 | Owner Area | All seven pages; "No Owner Area access" | Pat; an Owner of one Association only |
-| Workspace | Needs attention, Bid Request, Bid Comparison, Notice with Board Packet, Contracts, Association documents, Roster, Association record | The presenter |
-| Board | The Board Packet share page; the PDF's first and comparison pages | Nobody |
-| Staff Console | Associations, Referral Requests, Vendors | Morgan Reyes |
-| Shared | Sign-in, code, invitation, password reset, errors, empty states | As needed |
+| Workspace | Needs attention, Bid Request, Bid Comparison, Notice with Board Packet, a draft Notice, Contracts, Association documents, Roster, Association record; sign-in, code, invitation, password reset | A Manager; nobody |
+| Board | The Board Packet share page, and a link that isn't valid; the PDF's first and comparison pages | Nobody |
+| Staff Console | Associations, Referral Requests, Vendors; sign-in | A test staff member: Morgan Reyes can't sign in (D-152) |
+| Shared | An address with no website | Nobody |
 
-Sizes: 390 and 1440 px for every change; 360, 768 and 1280 px as well for the first full set and for changes to shared files. Data: the Heron Reach seed, and a Chapter 718 Association built by the tests, because no 718 demo exists. The demo seed doesn't change for this.
+Sizes: 390 and 1440 px for every change; 360, 768 and 1280 px as well for the first full set and for changes to shared files. Data: the Heron Reach seed, with its next Notice published and a Board Packet made, and Mangrove Key, a Chapter 718 Association built by the tests, because no 718 demo exists. The demo seed doesn't change for this. Both sides use the same reset moment, each in a new database under its own migrations.
 
 ## Rules
 
@@ -64,9 +64,17 @@ Sizes: 390 and 1440 px for every change; 360, 768 and 1280 px as well for the fi
 - Data written that the earlier release can't read: none / list
 ```
 
-## To build it
+The template is `.github/pull_request_template.md`.
 
-One pull request, [#235](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/235). [#225](https://github.com/Jcoley-Mercurius/mercurius-hoa/pull/225), merged on 2026-12-24 UTC, already photographs the demo path at 390 and 1440 px and keeps the pictures as a CI artifact, so extend it rather than build a second suite: the missing surfaces, the Chapter 718 Association, a list mapping folders to screens, the same pictures from `main` for the *before*, and the template above. It changes nothing the app serves.
+## How the pictures are taken
+
+`.github/workflows/pictures.yml` runs `tests/pictures/run.ts`, with no secrets:
+
+- **Choose.** The changed files pick the surfaces, and the plan of every picture is written down first. A picture that can't be taken is then a line in the index, not a gap.
+- **Take.** For each side: build, reset the local database, make the test data, photograph. `main` is photographed by the pull request's code in `tests/pictures/`, but with `main`'s own app, commands, seed and test helpers.
+- **Compare.** Screens are found by what the test data made, not by id, because ids differ between two databases. A pair marked different may differ only in a time shown.
+
+To add a screen, add a line to `tests/pictures/screens.ts`. It changes nothing the app serves.
 
 ## Existing tickets
 

@@ -1,0 +1,91 @@
+name: Pictures
+
+# Before and after pictures of the screens a pull request touches (#235, D-307;
+# docs/launch/visual-review.md). For a person to look at: this is never a
+# required check, and a picture that can't be taken is a line in the index, not
+# a failure. It needs no secrets: seed and test data only, on a local stack.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pictures-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pictures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PICTURES: /tmp/pictures
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # The pull request merged into main, and both its parents.
+          fetch-depth: 2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - run: npm ci
+
+      - name: Choose the screens
+        id: plan
+        run: npx tsx tests/pictures/run.ts plan "$PICTURES"
+
+      - name: Install what the pictures need
+        # As in ci.yml: each attempt alternates between the two image registries.
+        if: steps.plan.outputs.wanted != '0'
+        continue-on-error: true
+        run: |
+          npx playwright install --with-deps chromium
+          # Draws the Board Packet's PDF pages.
+          sudo apt-get install -y poppler-utils
+          for attempt in 1 2 3; do
+            if [ "$attempt" = 2 ]; then export SUPABASE_INTERNAL_IMAGE_REGISTRY=public.ecr.aws; fi
+            if [ "$attempt" = 3 ]; then export SUPABASE_INTERNAL_IMAGE_REGISTRY=ghcr.io; fi
+            if npx supabase start; then
+              echo "SUPABASE_INTERNAL_IMAGE_REGISTRY=${SUPABASE_INTERNAL_IMAGE_REGISTRY:-ghcr.io}" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "Starting Supabase failed (attempt $attempt of 3); retrying after a pause."
+            npx supabase stop --no-backup > /dev/null 2>&1 || true
+            sleep 60
+          done
+          exit 1
+
+      - name: After, from the pull request
+        if: steps.plan.outputs.wanted != '0'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: npx tsx tests/pictures/run.ts take "$PICTURES" after
+
+      - name: Before, from main
+        if: steps.plan.outputs.wanted != '0'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: npx tsx tests/pictures/run.ts take "$PICTURES" before
+
+      - name: Index the pictures
+        run: npx tsx tests/pictures/run.ts index "$PICTURES"
+
+      - name: Upload the pictures
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: before-and-after-pictures
+          path: ${{ env.PICTURES }}
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Link to them
+        env:
+          ARTIFACT: ${{ steps.upload.outputs.artifact-url }}
+        run: echo "[Download the pictures]($ARTIFACT) and open index.html. Kept for 14 days." >> "$GITHUB_STEP_SUMMARY"
