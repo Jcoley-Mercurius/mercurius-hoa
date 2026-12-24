@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { choosePictures, SCREENS } from "../pictures/screens";
+import { choosePictures, elsewhere, SCREENS } from "../pictures/screens";
 
 /** Which screens a pull request's changed files put in front of a reviewer (#235, D-307). */
 
@@ -27,6 +27,9 @@ describe("the screens a change needs", () => {
     "src/seed/heron-reach.ts",
     "supabase/migrations/20270201000000_new.sql",
     "package-lock.json",
+    "tsconfig.json",
+    // The local database and file storage both sides' records are made in.
+    "supabase/config.toml",
     // Only the scheduled jobs under src/app/api show nowhere: anything else there might.
     "src/app/api/uploads/route.ts",
   ])("are all of them, at every width in the workflow, when it edits a shared file: %s", (file) => {
@@ -102,5 +105,19 @@ describe("the screens a change needs", () => {
   it("include a form that refuses what was typed", () => {
     const { screens } = choosePictures(["src/app/workspace/forms.tsx"]);
     expect(screens.map((screen) => screen.name)).toContain("Sign-in, refused");
+  });
+});
+
+describe("a page that opened somewhere else", () => {
+  const wanted = "http://mangrove-key.localhost:3290/notices";
+
+  it("is not the screen's picture, on another address with the same path too", () => {
+    expect(elsewhere(wanted, "http://mangrove-key.localhost:3290/sign-in?next=%2Fnotices")).toBe("mangrove-key.localhost:3290/sign-in");
+    expect(elsewhere(wanted, "http://heronreach-demo.localhost:3290/notices")).toBe("heronreach-demo.localhost:3290/notices");
+  });
+
+  it("is told from one that opened where it should", () => {
+    expect(elsewhere(wanted, wanted)).toBeNull();
+    expect(elsewhere("http://app.localhost:3290", "http://app.localhost:3290/")).toBeNull();
   });
 });

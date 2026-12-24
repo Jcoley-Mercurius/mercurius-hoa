@@ -13,7 +13,7 @@ import { expect, pasteInto } from "../e2e/workspace";
 import { totpCode } from "../support/totp";
 import { keep, readPlan, type Side } from "./artifact";
 import { OWNER_718_EMAIL, STAFF_EMAIL, type World } from "./people";
-import { HERON_REACH, MANGROVE_KEY, SCREENS, type Person, type Screen } from "./screens";
+import { elsewhere, HERON_REACH, MANGROVE_KEY, SCREENS, type Person, type Screen } from "./screens";
 
 /**
  * Takes one side's pictures: every one in the plan, from the app this checkout
@@ -79,8 +79,8 @@ async function windowOf(page: Page, url: string, screen: Screen, width: number, 
 
 async function open(page: Page, url: string, status = 200) {
   const response = await page.goto(url);
-  const [wanted, got] = [new URL(url).pathname, new URL(page.url()).pathname];
-  if (got !== wanted) throw new Error(`it went to ${got} instead`);
+  const went = elsewhere(url, page.url());
+  if (went) throw new Error(`it went to ${went} instead`);
   if (response?.status() !== status) throw new Error(`it answered ${response?.status()}`);
   await page.waitForLoadState("networkidle");
   await page.evaluate(async () => void (await document.fonts.ready));
@@ -90,10 +90,12 @@ async function open(page: Page, url: string, status = 200) {
 async function pdfPage(page: Page, url: string, screen: Screen): Promise<Buffer> {
   // Fetched from the share page: Node can't resolve *.localhost, the browser can.
   await open(page, url.replace(/\/pdf$/, ""));
-  const { status, bytes } = await page.evaluate(async (from) => {
+  const { status, from, bytes } = await page.evaluate(async (from) => {
     const response = await fetch(from);
-    return { status: response.status, bytes: [...new Uint8Array(await response.arrayBuffer())] };
+    return { status: response.status, from: response.url, bytes: [...new Uint8Array(await response.arrayBuffer())] };
   }, url);
+  const went = elsewhere(url, from);
+  if (went) throw new Error(`it went to ${went} instead`);
   if (status !== 200) throw new Error(`it answered ${status}`);
   const pages = (await PDFDocument.load(Uint8Array.from(bytes))).getPages();
   const number = screen.pdfPage === "first" ? 1 : pages.findIndex((at) => at.getWidth() > at.getHeight()) + 1;

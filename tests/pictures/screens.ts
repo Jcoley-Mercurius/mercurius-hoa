@@ -142,7 +142,7 @@ const SHOWS_ON: readonly [RegExp, readonly Surface[] | "shared"][] = [
   // Scheduled jobs: no screen.
   [/^src\/app\/api\/cron\//, []],
   [/^(src|public|supabase\/migrations)\//, "shared"],
-  [/^(package(-lock)?\.json|(next|postcss)\.config\.\w+)$/, "shared"],
+  [/^(package(-lock)?\.json|tsconfig\.json|(next|postcss)\.config\.\w+|supabase\/config\.toml)$/, "shared"],
   // How the pictures are taken, and the test helpers that uses: every one could change.
   [/^(tests\/pictures\/|\.github\/workflows\/pictures\.yml$|playwright\.config\.ts$)/, "shared"],
   [/^tests\/(e2e\/(addresses|workspace)|integration\/support|support\/totp)\.ts$/, "shared"],
@@ -164,4 +164,10 @@ export function choosePictures(files: readonly string[]): Choice {
     screens: SCREENS.filter((screen) => touched.has(screen.surface)),
     widths: shared ? SHARED_WIDTHS : WIDTHS,
   };
+}
+
+/** The address a page ended on when it isn't the `wanted` one: another Association's can have the same path. */
+export function elsewhere(wanted: string, got: string): string | null {
+  const [from, to] = [new URL(wanted), new URL(got)];
+  return from.host === to.host && from.pathname === to.pathname ? null : `${to.host}${to.pathname}`;
 }
