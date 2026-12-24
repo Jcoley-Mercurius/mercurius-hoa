@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { buildIndex, keep, planPictures, stop, type Side } from "../pictures/artifact";
+import { buildIndex, keep, missingWarning, planPictures, stop, type Side } from "../pictures/artifact";
 
 /** The folder a run leaves behind, which CI uploads as one artifact (#235, D-307). */
 
@@ -37,6 +37,7 @@ describe("the index of a pull request's pictures", () => {
     const { json, html } = index();
     expect(json.pictures.find((row: { id: string }) => row.id === "staff-vendors-390")).toEqual({
       id: "staff-vendors-390",
+      screenId: "staff-vendors",
       surface: "Staff Console",
       screen: "Vendors",
       person: "A staff member",
@@ -44,11 +45,12 @@ describe("the index of a pull request's pictures", () => {
       route: "staff.localhost/vendors",
       width: 390,
       before: { commit: COMMITS.before, at: "2026-12-24T01:02:03.000Z", picture: "before/staff-vendors-390.png" },
-      after: { commit: COMMITS.after, at: "2026-12-24T01:02:03.000Z", picture: "after/staff-vendors-390.png" },
+      after: { commit: COMMITS.after, mergedInto: COMMITS.before, at: "2026-12-24T01:02:03.000Z", picture: "after/staff-vendors-390.png" },
       result: "different",
     });
     const row = html.slice(html.indexOf('id="staff-vendors-390"'));
     const cells = row.slice(0, row.indexOf("</section>"));
+    expect(cells).toContain("After, <code>aaaaaaaaaaaa</code> merged into <code>bbbbbbbbbbbb</code>");
     for (const fact of ["Staff Console", "Vendors", "A staff member", "staff.localhost/vendors", "390 px", "bbbbbbbbbbbb", "aaaaaaaaaaaa", "2026-12-24 01:02:03 UTC"]) {
       expect(cells).toContain(fact);
     }
@@ -127,7 +129,26 @@ describe("the index of a pull request's pictures", () => {
     took("after", { "staff-vendors-390": new Error("\u001b[31mTimed out\u001b[39m after 30 s\n    at take.spec.ts:1") });
     expect(buildIndex(folder).find((row) => row.id === "staff-vendors-390")!.after).toEqual({
       commit: COMMITS.after,
+      mergedInto: COMMITS.before,
       missing: "Timed out after 30 s",
     });
+  });
+
+  it("warns on the pull request when pictures are missing, with counts and none of its text", () => {
+    planPictures(folder, { files: [VENDORS], commits: COMMITS, moment: "2026-12-24T01:00:00.000Z" });
+    took("before", { "staff-vendors-390": new Error("50% done\r\n::error::not ours") });
+    took("after", Object.fromEntries(buildIndex(folder).map(({ id }) => [id, "new"])));
+    expect(missingWarning(buildIndex(folder))).toBe(
+      "::warning title=Pictures missing::8 of 8 before pictures and 0 of 8 after pictures weren't taken.%0AThe index in the artifact gives the reason for each.",
+    );
+  });
+
+  it("gives no warning when every picture was taken, or none was wanted", () => {
+    planPictures(folder, { files: [VENDORS], commits: COMMITS, moment: "2026-12-24T01:00:00.000Z" });
+    const all = Object.fromEntries(buildIndex(folder).map(({ id }) => [id, "same"]));
+    took("before", all);
+    took("after", all);
+    expect(missingWarning(buildIndex(folder))).toBeNull();
+    expect(missingWarning([])).toBeNull();
   });
 });

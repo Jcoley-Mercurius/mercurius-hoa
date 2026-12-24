@@ -25,20 +25,20 @@ A small fault that an existing pattern already answers skips steps 2 and 3. The 
 ## The path
 
 1. **The pull request.** The `pictures` job, for a pull request into `main`, builds the app twice, from `main` and from the pull request merged into it. It photographs the screens the change touches on each, at 390 and 1440 px. It isn't a required check, so the pictures never block a merge by themselves.
-2. **The pictures.** One CI artifact, `before-and-after-pictures`, kept 14 days and linked from the job's summary. Its `index.html` puts before and after side by side with the surface, who is signed in, data used, route, size, commit and UTC time, says which pairs differ, and lists every picture that is missing and why. `index.json` holds the same for a program.
+2. **The pictures.** One CI artifact, `before-and-after-pictures`, kept 14 days and linked from the job's summary. Its `index.html` puts before and after side by side with the surface, who is signed in, data used, route, size, commit and UTC time, says which pairs differ, and lists every picture that is missing and why. The job doesn't fail for one; it shows a warning with the counts. `index.json` holds the same for a program.
 3. **Independent review.** Codex reviews standards, spec, security, accessibility and the match to the approved design, on the exact commit, and records APPROVED, APPROVED WITH CONDITIONS or BLOCKED. Claude wrote the change, so another Claude model's opinion doesn't count as independent.
 4. **The founder looks** at the pictures and accepts or returns them in the pull request.
 5. **Staging**, as part of the [release](protected-development.md#the-release-procedure): the same screens on the exact commit, at `app.`, `staff.` and `heronreach-demo.staging.`.
 
-Which screens a change needs: those of the surface it edits. A change to a shared file needs all of them. Shared means anything the app is built from that isn't one surface's own folder: `globals.css`, `src/components/`, `src/lib/`, `src/server/`, the seed, migrations, packages. So does a change to how the pictures are taken. A change to none of these has no pictures, and the index says so. The list is `tests/pictures/screens.ts`.
+Which screens a change needs: those of the surface it edits. A change to a shared file needs all of them. Shared means anything the app is built from that isn't one surface's own folder: `globals.css`, `src/components/`, `src/lib/`, `src/server/`, the seed, migrations, packages. So does a change to how the pictures are taken, or to a test helper that uses. A change to none of these has no pictures, and the index says so. The list is `tests/pictures/screens.ts`.
 
 ## The screens
 
 | Surface | Screens | Signed in as |
 |---|---|---|
 | Public Site | Homepage, Notices Page, access request, accessibility, sign-in, code, invitation | Nobody |
-| Owner Area | All seven pages; "No Owner Area access" | Pat; an Owner of one Association only |
-| Workspace | Needs attention, Bid Request, Bid Comparison, Notice with Board Packet, a draft Notice, Contracts, Association documents, Roster, Association record; sign-in, code, invitation, password reset | A Manager; nobody |
+| Owner Area | All seven pages; "No Owner Area access" | Pat; a Unit Owner at Mangrove Key only |
+| Workspace | Needs attention, Bid Request, Bid Comparison, Notice with Board Packet, a draft Notice, Contracts, Association documents, Roster, Association record; sign-in, a refused sign-in, code, invitation, password reset | A Manager; nobody |
 | Board | The Board Packet share page, and a link that isn't valid; the PDF's first and comparison pages | Nobody |
 | Staff Console | Associations, Referral Requests, Vendors; sign-in | A test staff member: Morgan Reyes can't sign in (D-152) |
 | Shared | An address with no website | Nobody |
@@ -73,6 +73,8 @@ The template is `.github/pull_request_template.md`.
 - **Choose.** The changed files pick the surfaces, and the plan of every picture is written down first. A picture that can't be taken is then a line in the index, not a gap.
 - **Take.** For each side: build, reset the local database, make the test data, photograph. `main` is photographed by the pull request's code in `tests/pictures/`, but with `main`'s own app, commands, seed and test helpers.
 - **Compare.** Screens are found by what the test data made, not by id, because ids differ between two databases. A pair marked different may differ only in a time shown.
+
+It is a separate suite from the end-to-end tests: those must run once, on one build, and pass; this runs on two builds, judges nothing and mustn't fail them. It uses their server settings and helpers.
 
 To add a screen, add a line to `tests/pictures/screens.ts`. It changes nothing the app serves.
 

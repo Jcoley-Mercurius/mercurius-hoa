@@ -46,8 +46,6 @@ jobs:
         continue-on-error: true
         run: |
           npx playwright install --with-deps chromium
-          # Draws the Board Packet's PDF pages.
-          sudo apt-get install -y poppler-utils
           for attempt in 1 2 3; do
             if [ "$attempt" = 2 ]; then export SUPABASE_INTERNAL_IMAGE_REGISTRY=public.ecr.aws; fi
             if [ "$attempt" = 3 ]; then export SUPABASE_INTERNAL_IMAGE_REGISTRY=ghcr.io; fi
@@ -60,6 +58,12 @@ jobs:
             sleep 60
           done
           exit 1
+
+      - name: Install Poppler
+        # Draws the Board Packet's PDF pages, and nothing else needs it.
+        if: steps.plan.outputs.wanted != '0'
+        continue-on-error: true
+        run: sudo apt-get install -y poppler-utils
 
       - name: After, from the pull request
         if: steps.plan.outputs.wanted != '0'

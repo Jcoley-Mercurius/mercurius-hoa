@@ -9,8 +9,8 @@ import { PDFDocument } from "pdf-lib";
 import { PAT_ALVAREZ_EMAIL } from "@/seed/heron-reach-roster";
 import { PASSWORD } from "../integration/support";
 import { address } from "../e2e/addresses";
-import { firstStaffSignIn } from "../e2e/staff";
-import { acceptAndEnrol, expect } from "../e2e/workspace";
+import { expect, pasteInto } from "../e2e/workspace";
+import { totpCode } from "../support/totp";
 import { keep, readPlan, type Side } from "./artifact";
 import { OWNER_718_EMAIL, STAFF_EMAIL, type World } from "./people";
 import { HERON_REACH, MANGROVE_KEY, SCREENS, type Person, type Screen } from "./screens";
@@ -36,14 +36,16 @@ test("the pictures in the plan", async ({ browser }) => {
   };
 
   for (const screen of SCREENS) {
-    const wanted = plan.pictures.filter(({ id }) => id.replace(/-(\d+|page)$/, "") === screen.id);
+    const wanted = plan.pictures.filter(({ screenId }) => screenId === screen.id);
     const left = new Set(wanted.map(({ id }) => id));
     if (left.size === 0) continue;
     try {
       const page = await pageFor(screen.person);
       const url = address(screen.host, pathOf(screen, world));
       for (const { id, width } of wanted) {
-        keep(folder, side, id, width === null ? await pdfPage(page, url, screen) : await windowOf(page, url, screen, width));
+        // Refused once and then resized: repeated failures would make the next sign-in wait (D-126).
+        const showing = screen.refused === true && left.size < wanted.length;
+        keep(folder, side, id, width === null ? await pdfPage(page, url, screen) : await windowOf(page, url, screen, width, showing));
         left.delete(id);
       }
     } catch (error) {
@@ -60,10 +62,18 @@ function pathOf(screen: Screen, { places, problems }: World): string {
   });
 }
 
-/** The whole page, in a window of one width. Opened again for each, as a person on that device opens it. */
-async function windowOf(page: Page, url: string, screen: Screen, width: number): Promise<Buffer> {
+/** The whole page, in a window of one width. Opened again for each, unless it is `showing` already. */
+async function windowOf(page: Page, url: string, screen: Screen, width: number, showing: boolean): Promise<Buffer> {
   await page.setViewportSize({ width, height: width < 768 ? 844 : 900 });
-  await open(page, url, screen.status);
+  if (!showing) {
+    await open(page, url, screen.status);
+    if (screen.refused) {
+      await page.getByLabel("E-mail address").fill("nobody@test.invalid");
+      await page.getByLabel("Password").fill(PASSWORD);
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+    }
+  }
   return page.screenshot({ fullPage: true, animations: "disabled" });
 }
 
@@ -113,6 +123,18 @@ async function signInOwner(page: Page, host: string, email: string) {
   await expect(page).toHaveURL(address(host, "/owner-area"));
 }
 
+/** Enrols the authenticator the page asks for. */
+async function enrol(page: Page) {
+  const setupKey = (await page.getByTestId("setup-key").textContent())!.trim();
+  await pasteInto(page, "Authentication code", totpCode(setupKey));
+  await page.getByRole("button", { name: "Finish setting up" }).click();
+  await expect(page.getByTestId("setup-key")).toHaveCount(0);
+}
+
+/**
+ * How each person signs in. The end-to-end tests' own helpers check
+ * accessibility on the way, and a fault there would lose every picture after it.
+ */
 const signedIn: Record<Person, (browser: Browser, world: World) => Promise<Page>> = {
   Nobody: newPage,
 
@@ -123,7 +145,7 @@ const signedIn: Record<Person, (browser: Browser, world: World) => Promise<Page>
   },
 
   /** Their session's cookie is put on Heron Reach's address too, where it opens "No Owner Area access". */
-  async "An Owner at Mangrove Key only"(browser) {
+  async "A Unit Owner at Mangrove Key only"(browser) {
     const page = await newPage(browser);
     await signInOwner(page, MANGROVE_KEY, OWNER_718_EMAIL);
     const own = (await page.context().cookies(address(MANGROVE_KEY))).filter((cookie) => cookie.value !== "");
@@ -135,7 +157,12 @@ const signedIn: Record<Person, (browser: Browser, world: World) => Promise<Page>
   async "A Manager"(browser, { places }) {
     const page = await newPage(browser);
     if (!places.heronReachInvitation) throw new Error("the test data has no Manager's invitation");
-    await acceptAndEnrol(page, address("app", `/invitation/${places.heronReachInvitation}`), "Avery Manager");
+    await page.goto(address("app", `/invitation/${places.heronReachInvitation}`));
+    await page.getByLabel("Your name").fill("Avery Manager");
+    await page.getByLabel("CAM licence number").fill("CAM 77001");
+    await page.getByLabel("Choose a password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Accept and continue" }).click();
+    await enrol(page);
     if (places.mangroveKeyInvitation) {
       await page.goto(address("app", `/invitation/${places.mangroveKeyInvitation}`));
       const become = page.getByRole("button", { name: /^Become a Manager of / });
@@ -147,7 +174,12 @@ const signedIn: Record<Person, (browser: Browser, world: World) => Promise<Page>
 
   async "A staff member"(browser) {
     const page = await newPage(browser);
-    await firstStaffSignIn(page, STAFF_EMAIL);
+    await page.goto(address("staff", "/sign-in"));
+    await page.getByLabel("Mercurius e-mail address").fill(STAFF_EMAIL);
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await enrol(page);
+    await expect(page).toHaveURL(address("staff"));
     return page;
   },
 };

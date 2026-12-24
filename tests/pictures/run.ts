@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, cpSync } from "node:fs";
 import { resolve } from "node:path";
+import { setTimeout } from "node:timers/promises";
 
-import { buildIndex, planPictures, stop, summary, type Side } from "./artifact";
+import { buildIndex, missingWarning, planPictures, stop, summary, type Side } from "./artifact";
 
 /**
  * Before and after pictures of a pull request (#235, D-307). CI runs this from
@@ -34,11 +35,11 @@ function plan() {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `wanted=${pictures.length}\n`);
 }
 
-function take(side: Side) {
+async function take(side: Side) {
   // Each side's app, commands, seed and migrations are its own.
   const checkout = side === "after" ? process.cwd() : `${folder}-main`;
   const world = `${folder}-${side}-world.json`;
-  const step = (what: string, file: string, args: string[], attempts = 1) => {
+  const step = async (what: string, file: string, args: string[], attempts = 1) => {
     for (let attempt = 1; ; attempt += 1) {
       try {
         execFileSync(file, args, {
@@ -50,22 +51,26 @@ function take(side: Side) {
       } catch (error) {
         console.error(error);
         if (attempt === attempts) throw new Error(`${what} failed: see the job's log`);
+        await setTimeout(5_000);
       }
     }
   };
   try {
     if (side === "before") {
       git("worktree", "add", "--detach", checkout, "HEAD^1");
-      // Main may not have this code, or may have older code: both sides are taken the same way.
-      cpSync("tests/pictures", resolve(checkout, "tests/pictures"), { recursive: true });
-      step("Installing main's packages", "npm", ["ci"]);
-      step("Installing main's browser", "npx", ["playwright", "install", "chromium"]);
+      await step("Installing main's packages", "npm", ["ci"]);
+      await step("Installing main's browser", "npx", ["playwright", "install", "chromium"]);
     }
-    step("Building the app", "npm", ["run", "build"]);
+    await step("Building the app", "npm", ["run", "build"]);
+    if (side === "before") {
+      // Main may not have this code, or may have older code: both sides are taken the same way. Copied after
+      // the build, which typechecks tests/ too: this code need not fit main's types.
+      cpSync("tests/pictures", resolve(checkout, "tests/pictures"), { recursive: true });
+    }
     // The reset can reconnect before Postgres is ready, so it is tried again.
-    step("Resetting the database", "npx", ["supabase", "db", "reset", "--local"], 3);
-    step("Making the test data", "npx", ["tsx", "tests/pictures/world.ts", folder, world]);
-    step("The browser run", "npx", ["playwright", "test", "--config", "tests/pictures/playwright.config.ts"]);
+    await step("Resetting the database", "npx", ["supabase", "db", "reset", "--local"], 3);
+    await step("Making the test data", "npx", ["tsx", "tests/pictures/world.ts", folder, world]);
+    await step("The browser run", "npx", ["playwright", "test", "--config", "tests/pictures/playwright.config.ts"]);
   } catch (error) {
     console.error(error);
     stop(folder, side, error as Error);
@@ -73,12 +78,15 @@ function take(side: Side) {
 }
 
 function index() {
-  const result = summary(buildIndex(folder));
+  const pictures = buildIndex(folder);
+  const result = summary(pictures);
   console.log(result);
+  const warning = missingWarning(pictures);
+  if (warning) console.log(warning);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Before and after pictures\n\n${result}\n`);
 }
 
 if (command === "plan") plan();
-else if (command === "take" && (side === "before" || side === "after")) take(side);
+else if (command === "take" && (side === "before" || side === "after")) await take(side);
 else if (command === "index") index();
 else throw new Error("Usage: run.ts plan|index <folder>, or run.ts take <folder> before|after");

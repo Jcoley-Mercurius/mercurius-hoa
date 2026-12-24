@@ -16,6 +16,8 @@ export type Side = "before" | "after";
 
 export interface PlannedPicture {
   id: string;
+  /** The screen's, in screens.ts. */
+  screenId: string;
   surface: Surface;
   screen: string;
   person: Person;
@@ -39,7 +41,8 @@ export interface Plan {
 /** What a side has to show, by picture id. */
 type Taken = Record<string, { picture: string; at: string } | { missing: string }>;
 
-type Shown = { commit: string } & ({ picture: string; at: string } | { missing: string });
+/** `mergedInto`: "after" is the pull request's head merged into main, not its head alone. */
+type Shown = { commit: string; mergedInto?: string } & ({ picture: string; at: string } | { missing: string });
 
 export interface IndexedPicture extends PlannedPicture {
   before: Shown;
@@ -60,6 +63,7 @@ export function planPictures(folder: string, { files, commits, moment }: Pick<Pl
   const pictures = screens.flatMap((screen) =>
     (screen.pdfPage ? [null] : widths).map((width) => ({
       id: `${screen.id}-${width ?? "page"}`,
+      screenId: screen.id,
       surface: screen.surface,
       screen: screen.name,
       person: screen.person,
@@ -105,7 +109,7 @@ export function buildIndex(folder: string): IndexedPicture[] {
   const pictures = plan.pictures.map((planned): IndexedPicture => {
     const pair = {
       before: { commit: plan.commits.before, ...before(planned.id) },
-      after: { commit: plan.commits.after, ...after(planned.id) },
+      after: { commit: plan.commits.after, mergedInto: plan.commits.before, ...after(planned.id) },
     };
     return { ...planned, ...pair, result: compare(folder, pair.before, pair.after) };
   });
@@ -125,6 +129,15 @@ export function summary(pictures: readonly IndexedPicture[]): string {
   if (pictures.length === 0) return "This change touches no screen, so no pictures were taken.";
   const count = (result: IndexedPicture["result"]) => pictures.filter((row) => row.result === result).length;
   return `${count("different")} different, ${count("same")} the same, ${count("missing")} missing.`;
+}
+
+/** The line that makes GitHub warn about missing pictures, or null. Counts only: a reason may hold the pull request's text. */
+export function missingWarning(pictures: readonly IndexedPicture[]): string | null {
+  const count = (side: Side) => `${pictures.filter((row) => "missing" in row[side]).length} of ${pictures.length} ${side} pictures`;
+  if (!pictures.some((row) => row.result === "missing")) return null;
+  const message = `${count("before")} and ${count("after")} weren't taken.\nThe index in the artifact gives the reason for each.`;
+  const escaped = message.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  return `::warning title=Pictures missing::${escaped}`;
 }
 
 /** What a side shows for a picture. A side that stopped early, or never started, still answers for each. */
@@ -194,7 +207,8 @@ ${pictures.length === 0 ? "" : `${lists}\n${pictures.map(pair).join("\n")}`}
 
 function pair(row: IndexedPicture): string {
   const side = (name: string, shown: Shown) => {
-    const caption = `${name}, <code>${text(shown.commit.slice(0, 12))}</code>`;
+    const sha = (commit: string) => `<code>${text(commit.slice(0, 12))}</code>`;
+    const caption = `${name}, ${sha(shown.commit)}${shown.mergedInto ? ` merged into ${sha(shown.mergedInto)}` : ""}`;
     if ("missing" in shown) return `<figure><figcaption>${caption}</figcaption><p>Missing: ${text(shown.missing)}</p></figure>`;
     const alt = text(`${name}: ${titleOf(row)}`);
     return `<figure><figcaption>${caption}, ${utc(shown.at)}</figcaption><a href="${shown.picture}"><img loading="lazy" src="${shown.picture}" alt="${alt}"></a></figure>`;

@@ -27,6 +27,8 @@ describe("the screens a change needs", () => {
     "src/seed/heron-reach.ts",
     "supabase/migrations/20270201000000_new.sql",
     "package-lock.json",
+    // Only the scheduled jobs under src/app/api show nowhere: anything else there might.
+    "src/app/api/uploads/route.ts",
   ])("are all of them, at every width in the workflow, when it edits a shared file: %s", (file) => {
     const { surfaces, screens, widths } = choosePictures(["docs/adr/0001.md", file]);
     expect(surfaces).toEqual(["Public Site", "Owner Area", "Workspace", "Board", "Staff Console", "Shared"]);
@@ -83,5 +85,22 @@ describe("the screens a change needs", () => {
       }
     }
     expect(missed).toEqual([]);
+  });
+
+  it("are all of them when it edits a file the picture code is built from", () => {
+    const seen = new Set(globSync("tests/pictures/*.ts"));
+    for (const file of seen) {
+      for (const [, from] of readFileSync(file, "utf8").matchAll(/from "(\.[^"]+)"/g)) {
+        const imported = `${join(dirname(file), from!)}.ts`;
+        if (existsSync(imported)) seen.add(imported);
+      }
+    }
+    expect([...seen]).toEqual(expect.arrayContaining(["playwright.config.ts", "tests/e2e/workspace.ts", "tests/integration/support.ts"]));
+    expect([...seen].filter((file) => choosePictures([file]).screens.length < SCREENS.length)).toEqual([]);
+  });
+
+  it("include a form that refuses what was typed", () => {
+    const { screens } = choosePictures(["src/app/workspace/forms.tsx"]);
+    expect(screens.map((screen) => screen.name)).toContain("Sign-in, refused");
   });
 });
