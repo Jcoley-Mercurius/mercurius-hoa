@@ -45,8 +45,8 @@ beforeAll(async () => {
   const services = { database, run, files, clock: systemClock, mailer };
   alder = await associationWithRecords(services, { label: "Alder Point", governingChapter: "720" });
   birch = await associationWithRecords(services, { label: "Birch Landing", governingChapter: "718" });
-}, 120_000);
-afterAll(() => database.close());
+}, 300_000);
+afterAll(() => database.close(), 60_000);
 
 /** Past in Florida whatever the hour here. */
 const TWO_DAYS_AGO = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);

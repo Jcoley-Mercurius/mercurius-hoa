@@ -57,11 +57,10 @@ export async function associationWithRecords(
   const pdf = (title: string) =>
     upload(files, associationId, fictionalPdf({ title: `${label} ${title}`, paragraphs: [`Kept by ${label}.`] }), "application/pdf");
 
-  const subdomain = uniqueSubdomain("e2e");
   const { associationId } = await run(createAssociation, STAFF, {
     legalName: governingChapter === "718" ? `${label} Condominium Association, Inc.` : `${label} Homeowners' Association, Inc.`,
     county: "Lee",
-    subdomain,
+    subdomain: uniqueSubdomain("e2e"),
     demo: false,
     governingChapter,
   });
@@ -152,11 +151,11 @@ export async function associationWithRecords(
     parcelId: roster.parcels[0]!.id,
     unsortedFileId: unsortedFileIds[0]!,
   };
-  return { label, chapter: governingChapter, associationId, subdomain, manager, ids };
+  return { label, chapter: governingChapter, associationId, manager, ids };
 }
 
 /**
- * Every row kept for one Association, table by table, its audit log included:
+ * Every row kept for one Association, table by table, its own row and audit log included:
  * equal before and after when nothing was written for it.
  */
 export async function everythingKeptFor(database: Database, associationId: string): Promise<Record<string, string[]>> {
@@ -166,7 +165,9 @@ export async function everythingKeptFor(database: Database, associationId: strin
       join pg_attribute a on a.attrelid = c.oid and a.attname = 'association_id'
       where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and has_table_privilege(c.oid, 'select')
       order by 1`.execute(tx);
-    const kept: Record<string, string[]> = {};
+    // Its own row is the one kept by id.
+    const { rows: own } = await sql<{ row: string }>`select t::text as row from association t where id = ${associationId}`.execute(tx);
+    const kept: Record<string, string[]> = { association: own.map(({ row }) => row) };
     for (const { name } of tables) {
       const { rows } = await sql<{ row: string }>`select t::text as row from ${sql.table(name)} t where association_id = ${associationId} order by 1`.execute(tx);
       if (rows.length > 0) kept[name] = rows.map(({ row }) => row);
