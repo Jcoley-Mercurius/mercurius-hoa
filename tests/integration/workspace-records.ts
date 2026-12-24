@@ -199,6 +199,8 @@ async function everyFileStoredFor(associationId: string): Promise<string[]> {
       "select concat_ws(' ', bucket_id, name, version, updated_at) as file from storage.objects where name like $1 order by 1",
       [`${associationId}/%`],
     );
+    // It has files from the start, so none means this looked in the wrong place.
+    if (rows.length === 0) throw new Error(`Storage lists no file for ${associationId}.`);
     return rows.map(({ file }) => file);
   } finally {
     await client.end();

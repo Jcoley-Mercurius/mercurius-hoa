@@ -11,7 +11,7 @@ import {
   type AssociationWithRecords,
 } from "../integration/workspace-records";
 import { expect } from "./workspace";
-import { ask, boardPacketMaker, fill, POSTED, signedInManager, workspaceAddresses } from "./workspace-addresses";
+import { ask, boardPacketMaker, fill, signedInManager, workspaceAddresses } from "./workspace-addresses";
 
 /**
  * #233: two Associations with no login in common, a homeowners' association and
@@ -41,7 +41,6 @@ test("a Manager of one Association is refused another's Workspace pages, downloa
     { page: await signedInManager(browser, services, birch), own: birch, other: alder },
   ];
   const addresses = workspaceAddresses();
-  expect(addresses.map(({ pattern }) => pattern)).toEqual(expect.arrayContaining(["/", "/files/[fileId]", ...POSTED]));
 
   const before = [await everythingKeptFor(database, alder.associationId), await everythingKeptFor(database, birch.associationId)];
   for (const { page, own, other } of managers) {

@@ -119,7 +119,7 @@ test("a share link, Mercurius Staff and an Owner reach nothing in the Workspace"
   await director.goto(shared[0]!.url);
   await expect(director.getByRole("main")).toContainText(`${shared[0]!.version}, produced`);
   await staff.goto(address("staff", `/associations/${associationId}`));
-  await expect(staff.getByRole("heading", { level: 1, name: "Alder Point Homeowners' Association, Inc." })).toBeVisible();
+  await expect(staff.getByRole("heading", { level: 1, name: alder.label, exact: true })).toBeVisible();
 
   // ---- And the Manager opens every address the others were refused ----
   for (const { pattern, method, isPage } of workspaceAddresses()) {
@@ -133,6 +133,10 @@ test("a share link, Mercurius Staff and an Owner reach nothing in the Workspace"
 });
 
 async function expectRefused(who: string, page: Page, { associationId, ids, label }: AssociationWithRecords, sentTo: SentTo) {
+  // The Association picker, above every Association's own addresses, names none of it either.
+  const picker = await ask(page, "GET", "/");
+  expect(new URL(picker.url).pathname).toBe(sentTo ?? "/");
+  expect(withoutOwnName(picker.text, label)).not.toContain(label);
   for (const { pattern, method, isPage } of workspaceAddresses()) {
     await test.step(`${who}: refused ${pattern}`, async () => {
       const at = fill(pattern, associationId, ids);
@@ -141,12 +145,13 @@ async function expectRefused(who: string, page: Page, { associationId, ids, labe
       expect({ status, redirected, path }).toEqual(
         isPage && sentTo ? { status: 200, redirected: true, path: sentTo } : { status: 404, redirected: false, path: at },
       );
-      // The Owner's own name carries the label, so look for what only the Association's records say.
-      expect(text).not.toContain(`${label} Management`);
-      expect(text).not.toContain(`${label} Bylaws`);
+      expect(withoutOwnName(text, label)).not.toContain(label);
     });
   }
 }
+
+/** The Owner is greeted by their own name, which carries the Association's label as all its records do. */
+const withoutOwnName = (text: string, label: string) => text.replaceAll(`${label} Owner`, "");
 
 /** The value of the session cookie someone was given at their own address. */
 async function sessionValue(context: BrowserContext, name: string): Promise<string> {

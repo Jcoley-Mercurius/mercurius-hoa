@@ -19,7 +19,7 @@ import { acceptAndEnrol, expect } from "./workspace";
  */
 
 /** Downloads asked for with a POST, because each is recorded. Any other route.ts answers a GET. */
-export const POSTED = [
+const POSTED = [
   "/board-packets/[boardPacketVersionId]/download",
   "/notices/[noticeId]/mailing-list",
   "/notices/[noticeId]/print",
@@ -27,7 +27,7 @@ export const POSTED = [
   "/roster/export",
 ];
 
-export interface WorkspaceAddress {
+interface WorkspaceAddress {
   /** Below the Association's own address, with its folders' names: "/contracts/[contractId]". */
   pattern: string;
   method: "GET" | "POST";
@@ -39,7 +39,7 @@ export interface WorkspaceAddress {
 /** Every page and download under an Association's address, from the app's own folders, so one added later is covered too. */
 export function workspaceAddresses(): WorkspaceAddress[] {
   const root = path.resolve("src/app/workspace/associations/[associationId]");
-  return readdirSync(root, { recursive: true, encoding: "utf8" })
+  const addresses = readdirSync(root, { recursive: true, encoding: "utf8" })
     .filter((file) => /^(page\.tsx|route\.ts)$/.test(path.basename(file)))
     .sort()
     .map((file) => {
@@ -53,6 +53,9 @@ export function workspaceAddresses(): WorkspaceAddress[] {
         names: [...pattern.matchAll(/\[(\w+)\]/g)].map((match) => match[1] as keyof WorkspaceRecordIds),
       };
     });
+  // Finding none, or missing some, would make every refusal pass.
+  expect(addresses.map(({ pattern }) => pattern)).toEqual(expect.arrayContaining(["/", "/files/[fileId]", ...POSTED]));
+  return addresses;
 }
 
 export function fill(pattern: string, associationId: string, ids: WorkspaceRecordIds): string {
