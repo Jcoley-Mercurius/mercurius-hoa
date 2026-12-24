@@ -1,4 +1,4 @@
-import { existsSync, globSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -107,16 +107,17 @@ describe("the screens a change needs", () => {
   it("are taken at more widths where a page has been wider than a phone's window (#226)", () => {
     const folder = mkdtempSync(join(tmpdir(), "pictures-"));
     const commits = { before: "b".repeat(40), after: "a".repeat(40), merge: "c".repeat(40) };
-    const widthsOf = (files: string[], screenId: string) =>
+    const widthsTaken = (files: string[], screenId: string) =>
       planPictures(folder, { files, commits, moment: "2026-12-24T01:00:00.000Z" })
         .pictures.filter((picture) => picture.screenId === screenId)
         .map(({ width }) => width);
     const notice = ["src/app/workspace/associations/[associationId]/notices/forms.tsx"];
     for (const screenId of ["workspace-notice", "workspace-718-notice-draft"]) {
-      expect(widthsOf(notice, screenId)).toEqual([320, 390, 768, 1440]);
-      expect(widthsOf(["src/app/globals.css"], screenId)).toEqual([320, 360, 390, 768, 1280, 1440]);
+      expect(widthsTaken(notice, screenId)).toEqual([320, 390, 768, 1440]);
+      expect(widthsTaken(["src/app/globals.css"], screenId)).toEqual([320, 360, 390, 768, 1280, 1440]);
     }
-    expect(widthsOf(notice, "workspace-roster")).toEqual([390, 1440]);
+    expect(widthsTaken(notice, "workspace-roster")).toEqual([390, 1440]);
+    rmSync(folder, { recursive: true });
   });
 
   it("include a form that refuses what was typed", () => {

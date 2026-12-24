@@ -71,15 +71,16 @@ test.describe.configure({ timeout: 900_000 });
  * is. The fix belongs to an issue of its own, which removes the line.
  */
 const BID_REQUEST = "in an item's Edit form, the Bid Request's state is cut off the end of the closed list";
+const KIND_AND_BID_REQUEST = `${BID_REQUEST}, and so is the end of the longest Kind of item`;
 const KNOWN: Record<string, string> = {
   "Notice (draft), 1440 px, Nothing cut off": BID_REQUEST,
   "Notice (draft), 768 px, Nothing cut off": BID_REQUEST,
-  "Notice (draft), 390 px, Nothing cut off": BID_REQUEST,
-  "Notice (draft), 320 px, Nothing cut off": BID_REQUEST,
+  "Notice (draft), 390 px, Nothing cut off": KIND_AND_BID_REQUEST,
+  "Notice (draft), 320 px, Nothing cut off": KIND_AND_BID_REQUEST,
   "Notice (published, with a Board Packet), 1440 px, Nothing cut off": BID_REQUEST,
   "Notice (published, with a Board Packet), 768 px, Nothing cut off": BID_REQUEST,
-  "Notice (published, with a Board Packet), 390 px, Nothing cut off": BID_REQUEST,
-  "Notice (published, with a Board Packet), 320 px, Nothing cut off": BID_REQUEST,
+  "Notice (published, with a Board Packet), 390 px, Nothing cut off": KIND_AND_BID_REQUEST,
+  "Notice (published, with a Board Packet), 320 px, Nothing cut off": KIND_AND_BID_REQUEST,
   "Owner Area contracts (current contracts), 390 px, No sideways scroll":
     "text for screen readers in the table's last column isn't held in its scroll box, so it widens the page",
   "documents/forms.tsx: Done on, without an affidavit (/associations/:id/documents), 390 px, Focus shows on the field":
@@ -118,7 +119,13 @@ async function signInManager(page: Page, associationId: string, name: string): P
 // ---------------------------------------------------------------------------
 
 /** Checks the page as it stands at each width, first as it loads, then with everything on it open. */
-async function checkPage(results: Results, page: Page, name: string, state: string, widths: readonly Width[] = WIDTHS) {
+async function checkPage(
+  results: Results,
+  page: Page,
+  name: string,
+  state: string,
+  { widths = WIDTHS, outlines = false }: { widths?: readonly Width[]; outlines?: boolean } = {},
+) {
   await page.waitForLoadState("networkidle");
   for (const width of widths) {
     await setWidth(page, width);
@@ -143,9 +150,20 @@ async function checkPage(results: Results, page: Page, name: string, state: stri
     add("Focused control is in view", keyboard.hidden);
     add("Focused control has an outline", keyboard.bare);
     add("Enter and Space click every control", await pressProblems(page));
-    if (widths === NOTICE_WIDTHS) add("Nothing cuts off a focus outline", await cutOffOutlines(page));
+    if (outlines) add("Nothing cuts off a focus outline", await cutOffOutlines(page));
   }
   await setWidth(page, 1440);
+}
+
+/** Shows the Notice page's fields that only a choice brings in: a video conference's, and a closed session's subject. Nothing is saved. */
+async function showNoticeFields(page: Page) {
+  await page.waitForLoadState("networkidle");
+  await openEverything(page);
+  await page.locator('input[name="videoConference"]').first().check();
+  await expect(page.locator('input[name="meetingLink"]')).toBeVisible();
+  // The last is the form that adds an item.
+  await page.locator('select[name="kind"]').last().selectOption("closed_session");
+  await expect(page.locator('select[name="closedSessionSubject"]')).toBeVisible();
 }
 
 test("A: the demo path at phone and desktop widths", async ({ page, browser }) => {
@@ -189,7 +207,8 @@ test("A: the demo path at phone and desktop widths", async ({ page, browser }) =
   await needsAttention.getByRole("link", { name: /^Board Meeting/ }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "Board Meeting Notice" })).toBeVisible();
   const notice = page.url();
-  await checkPage(results, page, "Notice", "draft", NOTICE_WIDTHS);
+  await showNoticeFields(page);
+  await checkPage(results, page, "Notice", "draft", { widths: NOTICE_WIDTHS, outlines: true });
 
   await page.goto(notice);
   await page.getByRole("region", { name: "Publish", exact: true }).getByRole("button", { name: "Publish Notice" }).press("Enter");
@@ -200,7 +219,7 @@ test("A: the demo path at phone and desktop widths", async ({ page, browser }) =
   await expect(version).toBeVisible({ timeout: 120_000 });
   await version.getByRole("button", { name: "Create a share link to version 1" }).press("Enter");
   await expect(version.getByRole("table", { name: "Share links to version 1" })).toBeVisible();
-  await checkPage(results, page, "Notice", "published, with a Board Packet", NOTICE_WIDTHS);
+  await checkPage(results, page, "Notice", "published, with a Board Packet", { widths: NOTICE_WIDTHS, outlines: true });
 
   await page.goto(`${home}/contracts`);
   await page.locator(`main a[href*="/contracts/"]:not([href$="/new"])`).first().click();

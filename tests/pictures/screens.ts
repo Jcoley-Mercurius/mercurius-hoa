@@ -64,7 +64,7 @@ const board = on("Board", "Nobody", "app", HERON_REACH_DATA);
 const staff = on("Staff Console", "A staff member", "staff", "Both Associations");
 
 /** The smallest phone and a tablet, for the Notice page: it was wider than a phone's window (#226). */
-const NOTICE_WIDTHS = [320, 768];
+const NOTICE_ALSO_AT = [320, 768];
 
 /** A link that opens nothing. */
 const NO_SUCH_LINK = "AAAAAAAAAAAAAAAAAAAAAA";
@@ -94,13 +94,13 @@ export const SCREENS: readonly Screen[] = [
   manager("workspace-needs-attention", "Needs attention", "/associations/:heronReach"),
   manager("workspace-bid-request", "Bid Request", "/associations/:heronReach/bid-requests/:bidRequest"),
   manager("workspace-bid-comparison", "Bid Comparison", "/associations/:heronReach/bid-requests/:bidRequest/comparison"),
-  manager("workspace-notice", "Notice with Board Packet", "/associations/:heronReach/notices/:notice", { alsoAt: NOTICE_WIDTHS }),
+  manager("workspace-notice", "Notice with Board Packet", "/associations/:heronReach/notices/:notice", { alsoAt: NOTICE_ALSO_AT }),
   manager("workspace-contracts", "Contracts", "/associations/:heronReach/contracts"),
   manager("workspace-documents", "Association documents", "/associations/:heronReach/documents"),
   manager("workspace-roster", "Roster", "/associations/:heronReach/roster"),
   manager("workspace-record", "Association record", "/associations/:heronReach/record"),
   manager718("workspace-718-needs-attention", "Needs attention", "/associations/:mangroveKey"),
-  manager718("workspace-718-notice-draft", "Notice, draft", "/associations/:mangroveKey/notices/:draftNotice", { alsoAt: NOTICE_WIDTHS }),
+  manager718("workspace-718-notice-draft", "Notice, draft", "/associations/:mangroveKey/notices/:draftNotice", { alsoAt: NOTICE_ALSO_AT }),
   manager718("workspace-718-documents", "Association documents", "/associations/:mangroveKey/documents"),
   manager718("workspace-718-contracts", "Contracts, none yet", "/associations/:mangroveKey/contracts"),
   manager718("workspace-718-record", "Association record", "/associations/:mangroveKey/record"),

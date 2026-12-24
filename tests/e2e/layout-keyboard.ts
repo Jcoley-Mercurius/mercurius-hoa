@@ -113,6 +113,8 @@ export async function layoutProblems(page: Page): Promise<LayoutProblems> {
     const covered: string[] = [];
 
     window.scrollTo(0, 0);
+    // The checks at the width before leave a wide table scrolled along.
+    for (const el of document.querySelectorAll("*")) if (el.scrollLeft !== 0) el.scrollLeft = 0;
     const width = document.documentElement.clientWidth;
     const content = document.documentElement.scrollWidth;
     if (content > width) {

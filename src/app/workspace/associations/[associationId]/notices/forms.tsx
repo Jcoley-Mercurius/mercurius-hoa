@@ -1467,7 +1467,15 @@ export function CreateShareLinkForm({
 export function TurnOffShareLinkForm({ associationId, shareLinkId }: { associationId: string; shareLinkId: string }) {
   const [state, action] = useActionState(turnOffShareLinkAction.bind(null, associationId, shareLinkId), EMPTY);
   return (
-    <form action={action} noValidate>
+    <form
+      action={action}
+      noValidate
+      onFocus={({ target }) => {
+        // On a phone the button can be half out of the table's scroll box (#226), and the browser leaves it there.
+        // By keyboard only: scrolling on a press would move the button from under the finger.
+        if (target.matches(":focus-visible")) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }}
+    >
       <FormProblem message={state.problem} />
       <SubmitButton>Turn off</SubmitButton>
     </form>
