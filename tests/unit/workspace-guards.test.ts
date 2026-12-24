@@ -19,7 +19,8 @@ const sources = readdirSync(root, { recursive: true, encoding: "utf8" })
 const ASKS = /await (requireManagerOf|managerActor)\(associationId\)/;
 /** The action's first statement, but for turning back a form whose box isn't ticked. */
 const ASKS_FIRST = new RegExp(
-  String.raw`\{\n(  if \(form\.get\("confirm"\) !== "yes"\) return \{ problem: "[^"\n]*" \};\n)?  (const actor = )?${ASKS.source}`,
+  // From the function's own opening brace: its signature is one line, or one line for each parameter.
+  String.raw`^export async function \w+\((.*|\n(  .*\n)+\).*) \{\n(  if \(form\.get\("confirm"\) !== "yes"\) return \{ problem: "[^"\n]*" \};\n)?  (const actor = )?${ASKS.source}`,
 );
 
 describe("every way into an Association's Workspace asks whether the person is its Manager", () => {
