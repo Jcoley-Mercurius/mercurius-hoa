@@ -1,10 +1,12 @@
+import { execFile } from "node:child_process";
 import { readdirSync } from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import { test, type Browser, type Page } from "@playwright/test";
 
 import { systemClock } from "@/server/clock/clock";
-import { createCommandRunner } from "@/server/commands/command";
+import { createCommandRunner, type Actor } from "@/server/commands/command";
 import { createDatabase } from "@/server/db/database";
 import { createFileStore } from "@/server/files/file-store";
 import { MemoryTransport } from "@/server/mail/transport";
@@ -25,7 +27,8 @@ import { acceptAndEnrol, expect } from "./workspace";
  * of the other's (D-120, D-122), and the other's records under their own
  * address, and nothing is recorded. Each then opens the same addresses for their
  * own Association, so every refusal is of something really there. Commands are
- * covered in tests/integration/manager-isolation.test.ts.
+ * covered in tests/integration/manager-isolation.test.ts, and each page's own
+ * guard in tests/unit/workspace-guards.test.ts.
  */
 
 test.describe.configure({ timeout: 600_000 });
@@ -46,9 +49,14 @@ const POSTED = [
   "/roster/export",
 ];
 
-test("a Manager of one Association is refused another's Workspace pages, downloads and records", async ({ browser }) => {
-  const alder = await associationWithRecords({ ...services, run }, { label: "Alder Point", governingChapter: "720" });
-  const birch = await associationWithRecords({ ...services, run }, { label: "Birch Landing", governingChapter: "718" });
+test("a Manager of one Association is refused another's Workspace pages, downloads and records", async ({ browser }, testInfo) => {
+  const makeBoardPacket = (manager: Actor, { associationId, noticeId }: { associationId: string; noticeId: string }) =>
+    promisify(execFile)("npx", [
+      ...["tsx", "tests/support/render-board-packet.ts", associationId, noticeId],
+      ...[manager.id, manager.name, testInfo.outputPath(`${associationId}.pdf`)],
+    ]);
+  const alder = await associationWithRecords({ ...services, run }, { label: "Alder Point", governingChapter: "720", makeBoardPacket });
+  const birch = await associationWithRecords({ ...services, run }, { label: "Birch Landing", governingChapter: "718", makeBoardPacket });
   const managers = [
     { page: await signedInManager(browser, alder), own: alder, other: birch },
     { page: await signedInManager(browser, birch), own: birch, other: alder },
@@ -75,6 +83,8 @@ test("a Manager of one Association is refused another's Workspace pages, downloa
     for (const { pattern, method, isPage } of addresses) {
       await test.step(`${own.label}'s Manager opens ${pattern}`, async () => {
         const answer = await ask(page, method, fill(pattern, own.associationId, own.ids));
+        // A condominium has no such page, for its own Manager either.
+        if (pattern === "/documents/retention-rules" && own.chapter === "718") return expect(answer.status).toBe(404);
         expect({ status: answer.status, redirected: answer.redirected }).toEqual({ status: 200, redirected: false });
         expect(answer.length).toBeGreaterThan(0);
         if (isPage) expect(answer.text).toContain(own.label);

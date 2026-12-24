@@ -6,17 +6,16 @@ import { addAssociationDocument, addDirectorEntry, uploadUnsorted } from "@/serv
 import { createAssociation, editAssociationRecord, launchSite } from "@/server/associations/commands";
 import type { GoverningChapter } from "@/server/associations/governing-chapter";
 import { addCandidate, openBidRequest } from "@/server/bid-requests/commands";
-import { produceBoardPacket } from "@/server/board-packets/commands";
+import { listBoardPacketVersions } from "@/server/board-packets/queries";
 import { addDays, localDate } from "@/server/clock/calendar";
 import type { Clock } from "@/server/clock/clock";
-import type { RunCommand } from "@/server/commands/command";
+import type { Actor, RunCommand } from "@/server/commands/command";
 import { enterContract } from "@/server/contracts/commands";
 import type { Database } from "@/server/db/database";
 import type { FileStore } from "@/server/files/file-store";
 import type { MemoryTransport } from "@/server/mail/transport";
 import { addAgendaItem, createNotice, publishNotice } from "@/server/notices/commands";
 import { recordAccessRequest } from "@/server/owner-area/access-requests";
-import { chromiumRenderer } from "@/server/pdf/renderer";
 import { applyRosterUpload } from "@/server/roster/commands";
 import { getRoster } from "@/server/roster/queries";
 import { rosterTemplate } from "@/server/roster/roster-csv";
@@ -51,7 +50,16 @@ export type AssociationWithRecords = Awaited<ReturnType<typeof associationWithRe
 
 export async function associationWithRecords(
   { database, run, files, clock, mailer }: { database: Database; run: RunCommand; files: FileStore; clock: Clock; mailer: MemoryTransport },
-  { label, governingChapter }: { label: string; governingChapter: GoverningChapter },
+  {
+    label,
+    governingChapter,
+    makeBoardPacket,
+  }: {
+    label: string;
+    governingChapter: GoverningChapter;
+    /** Left to the test: Playwright's own process can't render one (tests/support/render-board-packet.ts). */
+    makeBoardPacket: (manager: Actor, notice: { associationId: string; noticeId: string }) => Promise<unknown>;
+  },
 ) {
   const day = (days: number) => localDate(addDays(clock.now(), days, EASTERN), EASTERN);
   const pdf = (title: string) =>
@@ -135,12 +143,13 @@ export async function associationWithRecords(
   });
   await run(addAgendaItem, manager, { associationId, noticeId, title: `${label} call to order` });
   await run(publishNotice, manager, { associationId, noticeId });
-  const { boardPacketVersionId } = await run(produceBoardPacket(chromiumRenderer()), manager, { associationId, noticeId });
+  await makeBoardPacket(manager, { associationId, noticeId });
+  const [boardPacket] = await listBoardPacketVersions(database, associationId, noticeId, clock.now());
 
   const ids: WorkspaceRecordIds = {
     accessRequestId,
     bidRequestId,
-    boardPacketVersionId,
+    boardPacketVersionId: boardPacket!.id,
     candidateId,
     contractId,
     directorEntryId,

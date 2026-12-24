@@ -11,16 +11,17 @@ import { editBidRequest } from "@/server/bid-requests/commands";
 import { produceBoardPacket } from "@/server/board-packets/commands";
 import { createShareLink } from "@/server/board-packets/sending";
 import { systemClock } from "@/server/clock/clock";
-import { CommandRefused, createCommandRunner, type Command } from "@/server/commands/command";
+import { CommandRefused, createCommandRunner, type Actor, type Command } from "@/server/commands/command";
 import { correctContract } from "@/server/contracts/commands";
 import { createDatabase } from "@/server/db/database";
+import { resetDemoAsManager } from "@/server/demo/reset";
 import { createFileStore } from "@/server/files/file-store";
 import { fictionalPdf } from "@/seed/pdf";
 import { MemoryTransport } from "@/server/mail/transport";
 import { withdrawNotice } from "@/server/notices/commands";
 import { exportMailingList, printNotice } from "@/server/notices/exports";
 import { refuseAccessRequest } from "@/server/owner-area/access-requests";
-import type { PdfRenderer } from "@/server/pdf/renderer";
+import { chromiumRenderer, type PdfRenderer } from "@/server/pdf/renderer";
 import { editOwner, editParcel } from "@/server/roster/commands";
 import { upload } from "./support";
 import { associationWithRecords, DIRECTOR, everythingKeptFor, type AssociationWithRecords, type WorkspaceRecordIds } from "./workspace-records";
@@ -43,8 +44,10 @@ let birch: AssociationWithRecords;
 
 beforeAll(async () => {
   const services = { database, run, files, clock: systemClock, mailer };
-  alder = await associationWithRecords(services, { label: "Alder Point", governingChapter: "720" });
-  birch = await associationWithRecords(services, { label: "Birch Landing", governingChapter: "718" });
+  const makeBoardPacket = (manager: Actor, notice: { associationId: string; noticeId: string }) =>
+    run(produceBoardPacket(chromiumRenderer()), manager, notice);
+  alder = await associationWithRecords(services, { label: "Alder Point", governingChapter: "720", makeBoardPacket });
+  birch = await associationWithRecords(services, { label: "Birch Landing", governingChapter: "718", makeBoardPacket });
 }, 300_000);
 afterAll(() => database.close(), 60_000);
 
@@ -66,6 +69,10 @@ describe("a Manager of one Association", { timeout: 60_000 }, () => {
         const refused = await refusalOf(run(command, own.manager, { associationId: other.associationId }));
         expect(refused, command.name).toBe(`${own.manager.name} is not a Manager of this Association.`);
       }
+      // The one change a Manager makes that isn't a command of its own.
+      expect(await refusalOf(resetDemoAsManager({ database, clock: systemClock, files }, own.manager, other.associationId))).toBe(
+        `${own.manager.name} is not a Manager of this demo.`,
+      );
       expect(await everythingKeptFor(database, other.associationId)).toEqual(before);
       expect(mailer.sent.length).toBe(sent);
     }
