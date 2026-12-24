@@ -44,13 +44,13 @@ test("a Manager of one Association is refused another's Workspace pages, downloa
 
   const before = [await everythingKeptFor(database, alder.associationId), await everythingKeptFor(database, birch.associationId)];
   for (const { page, own, other } of managers) {
-    for (const { pattern, method, names } of addresses) {
+    for (const { pattern, method, isPage, names } of addresses) {
       await test.step(`${own.label}'s Manager is refused ${pattern}`, async () => {
-        await expectNotFound(page, method, fill(pattern, other.associationId, other.ids), other);
+        await expectNotFound(page, { method, isPage }, fill(pattern, other.associationId, other.ids), other);
         // One of the other's records at a time, among the Manager's own.
         for (const name of names) {
           const ids = { ...own.ids, [name]: other.ids[name] };
-          await expectNotFound(page, method, fill(pattern, own.associationId, ids), other);
+          await expectNotFound(page, { method, isPage }, fill(pattern, own.associationId, ids), other);
         }
       });
     }
@@ -72,9 +72,16 @@ test("a Manager of one Association is refused another's Workspace pages, downloa
   }
 });
 
-async function expectNotFound(page: Page, method: "GET" | "POST", at: string, other: AssociationWithRecords) {
+async function expectNotFound(
+  page: Page,
+  { method, isPage }: { method: "GET" | "POST"; isPage: boolean },
+  at: string,
+  other: AssociationWithRecords,
+) {
   const answer = await ask(page, method, at);
   // 404, and not the 405 of a route asked the wrong way.
   expect({ at, status: answer.status, redirected: answer.redirected }).toEqual({ at, status: 404, redirected: false });
   expect(answer.text).not.toContain(other.label);
+  // A file's bytes needn't hold the label as text, so a download's whole answer is checked.
+  if (!isPage) expect(answer.text).toBe("Not found");
 }

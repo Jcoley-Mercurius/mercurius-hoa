@@ -146,6 +146,8 @@ async function expectRefused(who: string, page: Page, { associationId, ids, labe
         isPage && sentTo ? { status: 200, redirected: true, path: sentTo } : { status: 404, redirected: false, path: at },
       );
       expect(withoutOwnName(text, label)).not.toContain(label);
+      // A file's bytes needn't hold the label as text, so a download's whole answer is checked.
+      if (!isPage) expect(text).toBe("Not found");
     });
   }
 }
