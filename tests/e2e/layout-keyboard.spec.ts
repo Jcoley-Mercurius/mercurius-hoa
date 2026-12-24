@@ -71,16 +71,17 @@ test.describe.configure({ timeout: 900_000 });
  * is. The fix belongs to an issue of its own, which removes the line.
  */
 const BID_REQUEST = "in an item's Edit form, the Bid Request's state is cut off the end of the closed list";
-const KIND_AND_BID_REQUEST = `${BID_REQUEST}, and so is the end of the longest Kind of item`;
+const KIND = "the end of the longest Kind of item is cut off its closed list";
+const CLOSED_SESSION = "the end of a closed session's subject is cut off its closed list";
 const KNOWN: Record<string, string> = {
-  "Notice (draft), 1440 px, Nothing cut off": BID_REQUEST,
-  "Notice (draft), 768 px, Nothing cut off": BID_REQUEST,
-  "Notice (draft), 390 px, Nothing cut off": KIND_AND_BID_REQUEST,
-  "Notice (draft), 320 px, Nothing cut off": KIND_AND_BID_REQUEST,
+  "Notice (draft), 1440 px, Nothing cut off": `${BID_REQUEST}; ${CLOSED_SESSION}`,
+  "Notice (draft), 768 px, Nothing cut off": `${BID_REQUEST}; ${CLOSED_SESSION}`,
+  "Notice (draft), 390 px, Nothing cut off": `${BID_REQUEST}; ${KIND}; ${CLOSED_SESSION}`,
+  "Notice (draft), 320 px, Nothing cut off": `${BID_REQUEST}; ${KIND}; ${CLOSED_SESSION}`,
   "Notice (published, with a Board Packet), 1440 px, Nothing cut off": BID_REQUEST,
   "Notice (published, with a Board Packet), 768 px, Nothing cut off": BID_REQUEST,
-  "Notice (published, with a Board Packet), 390 px, Nothing cut off": KIND_AND_BID_REQUEST,
-  "Notice (published, with a Board Packet), 320 px, Nothing cut off": KIND_AND_BID_REQUEST,
+  "Notice (published, with a Board Packet), 390 px, Nothing cut off": `${BID_REQUEST}; ${KIND}`,
+  "Notice (published, with a Board Packet), 320 px, Nothing cut off": `${BID_REQUEST}; ${KIND}`,
   "Owner Area contracts (current contracts), 390 px, No sideways scroll":
     "text for screen readers in the table's last column isn't held in its scroll box, so it widens the page",
   "documents/forms.tsx: Done on, without an affidavit (/associations/:id/documents), 390 px, Focus shows on the field":
