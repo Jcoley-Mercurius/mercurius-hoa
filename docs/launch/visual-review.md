@@ -43,7 +43,7 @@ Which screens a change needs: those of the surface it edits. A change to a share
 | Staff Console | Associations, Referral Requests, Vendors; sign-in | A test staff member: Morgan Reyes can't sign in (D-152) |
 | Shared | An address with no website | Nobody |
 
-Sizes: 390 and 1440 px for every change; 360, 768 and 1280 px as well for the first full set and for changes to shared files. Data: the Heron Reach seed, with its next Notice published and a Board Packet made, and Mangrove Key, a Chapter 718 Association built by the tests, because no 718 demo exists. The demo seed doesn't change for this. Both sides use the same reset moment, each in a new database under its own migrations.
+Sizes: 390 and 1440 px for every change; 360, 768 and 1280 px as well for the first full set and for changes to shared files. The Notice page is also taken at 320 and 768 px every time ([#226](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/226)). Data: the Heron Reach seed, with its next Notice published and a Board Packet made, and Mangrove Key, a Chapter 718 Association built by the tests, because no 718 demo exists. The demo seed doesn't change for this. Both sides use the same reset moment, each in a new database under its own migrations.
 
 ## Rules
 
