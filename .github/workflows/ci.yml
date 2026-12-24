@@ -40,7 +40,7 @@ jobs:
 
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,4 +100,15 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload the layout and keyboard results
+        # Evidence, pass or fail (#222): the results table and its pictures, from
+        # seed and test data only.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layout-keyboard
+          path: test-results/layout-keyboard/
+          retention-days: 30
           if-no-files-found: ignore
