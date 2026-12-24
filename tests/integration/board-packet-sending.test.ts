@@ -51,16 +51,16 @@ const MEETING = { meetingDate: "2026-12-14", startTime: "18:30", place: "Clubhou
 /** Midnight at the start of a December day, US Eastern (UTC−5). */
 const startOf = (day: number) => new Date(Date.UTC(2026, 11, day, 5));
 
-async function boardMeeting() {
+async function boardMeeting({ legalName = "Test Lakes Homeowners' Association, Inc.", startTime = MEETING.startTime } = {}) {
   clock.set(new Date("2026-12-01T17:00:00Z"));
   const { associationId } = await createTestAssociation(run);
   const manager = await invitedManager({ run, mailer }, associationId, "Sam Egret");
   await run(editAssociationRecord, manager, {
     associationId,
-    changes: { displayName: "Test Lakes", firmName: "Test Firm", firmPhone: "(239) 555-0100" },
+    changes: { legalName, displayName: "Test Lakes", firmName: "Test Firm", firmPhone: "(239) 555-0100" },
   });
   await run(launchSite, manager, { associationId, authorisingDirector: "Avery Director" });
-  const { noticeId } = await run(createNotice, manager, { associationId, meetingType: "board_meeting", details: MEETING });
+  const { noticeId } = await run(createNotice, manager, { associationId, meetingType: "board_meeting", details: { ...MEETING, startTime } });
   await run(addAgendaItem, manager, { associationId, noticeId, title: "Clubhouse roof repair" });
   await run(publishNotice, manager, { associationId, noticeId });
   const { boardPacketVersionId, fileId } = await run(produce, manager, { associationId, noticeId });
@@ -75,23 +75,29 @@ const linksOf = async (associationId: string, noticeId: string) => (await versio
 
 describe("Board Packet share links", { timeout: 60_000 }, () => {
   it("opens its own version, of its own Association, and no other (#234)", async () => {
-    const meetings = [await boardMeeting(), await boardMeeting()];
     const packets = [];
-    for (const { associationId, manager, noticeId, boardPacketVersionId, fileId } of meetings) {
+    for (const shows of [
+      { associationName: "Alder Homeowners' Association, Inc.", startTime: "18:30" },
+      { associationName: "Birch Homeowners' Association, Inc.", startTime: "19:15" },
+    ]) {
+      const { associationId, manager, noticeId, boardPacketVersionId, fileId } = await boardMeeting({
+        legalName: shows.associationName,
+        startTime: shows.startTime,
+      });
       await run(addAgendaItem, manager, { associationId, noticeId, title: "Pool resurfacing" });
       await run(publishNotice, manager, { associationId, noticeId });
       const second = await run(produce, manager, { associationId, noticeId });
-      packets.push({ associationId, manager, boardPacketVersionId, fileId, version: 1 });
-      packets.push({ associationId, manager, ...second, version: 2 });
+      packets.push({ associationId, manager, boardPacketVersionId, fileId, shows: { ...shows, version: 1 } });
+      packets.push({ associationId, manager, ...second, shows: { ...shows, version: 2 } });
     }
     const links = [];
     for (const { associationId, manager, boardPacketVersionId } of packets) {
       links.push(await run(createShareLink, manager, { associationId, boardPacketVersionId, expiry: "seven_days_after" }));
     }
 
-    for (const [index, { associationId, fileId, version }] of packets.entries()) {
+    for (const [index, { associationId, fileId, shows }] of packets.entries()) {
       const token = tokenOf(links[index]!.url);
-      expect(await openShareLink(database, token, clock.now())).toMatchObject({ status: "open", packet: { version } });
+      expect(await openShareLink(database, token, clock.now())).toMatchObject({ status: "open", packet: shows });
       expect((await sharedBoardPacketFile(database, files, token, clock.now()))?.file).toMatchObject({ id: fileId, associationId });
     }
     expect(new Set(packets.map(({ fileId }) => fileId)).size).toBe(4);
