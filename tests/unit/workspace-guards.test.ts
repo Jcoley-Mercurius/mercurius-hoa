@@ -17,6 +17,10 @@ const sources = readdirSync(root, { recursive: true, encoding: "utf8" })
   .map((file) => ({ file, source: readFileSync(path.join(root, file), "utf8") }));
 
 const ASKS = /await (requireManagerOf|managerActor)\(associationId\)/;
+/** The action's first statement, but for turning back a form whose box isn't ticked. */
+const ASKS_FIRST = new RegExp(
+  String.raw`\{\n(  if \(form\.get\("confirm"\) !== "yes"\) return \{ problem: "[^"\n]*" \};\n)?  (const actor = )?${ASKS.source}`,
+);
 
 describe("every way into an Association's Workspace asks whether the person is its Manager", () => {
   const pages = sources.filter(({ file }) => /^(page|layout)\.tsx$/.test(path.basename(file)));
@@ -36,7 +40,7 @@ describe("every way into an Association's Workspace asks whether the person is i
       const name = /^export async function (\w+)/.exec(source)?.[1];
       return name ? [{ name, source }] : [];
     });
-  it.each(actions)("action $name", ({ source }) => expect(source).toMatch(ASKS));
+  it.each(actions)("action $name, before anything else", ({ source }) => expect(source).toMatch(ASKS_FIRST));
 
   it("finds them all", () => {
     expect(pages.length).toBeGreaterThan(20);

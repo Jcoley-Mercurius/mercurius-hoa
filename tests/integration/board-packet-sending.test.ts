@@ -74,6 +74,29 @@ const versionsOf = async (associationId: string, noticeId: string) =>
 const linksOf = async (associationId: string, noticeId: string) => (await versionsOf(associationId, noticeId))[0]!.shareLinks;
 
 describe("Board Packet share links", { timeout: 60_000 }, () => {
+  it("opens its own version, of its own Association, and no other (#234)", async () => {
+    const meetings = [await boardMeeting(), await boardMeeting()];
+    const packets = [];
+    for (const { associationId, manager, noticeId, boardPacketVersionId, fileId } of meetings) {
+      await run(addAgendaItem, manager, { associationId, noticeId, title: "Pool resurfacing" });
+      await run(publishNotice, manager, { associationId, noticeId });
+      const second = await run(produce, manager, { associationId, noticeId });
+      packets.push({ associationId, manager, boardPacketVersionId, fileId, version: 1 });
+      packets.push({ associationId, manager, ...second, version: 2 });
+    }
+    const links = [];
+    for (const { associationId, manager, boardPacketVersionId } of packets) {
+      links.push(await run(createShareLink, manager, { associationId, boardPacketVersionId, expiry: "seven_days_after" }));
+    }
+
+    for (const [index, { associationId, fileId, version }] of packets.entries()) {
+      const token = tokenOf(links[index]!.url);
+      expect(await openShareLink(database, token, clock.now())).toMatchObject({ status: "open", packet: { version } });
+      expect((await sharedBoardPacketFile(database, files, token, clock.now()))?.file).toMatchObject({ id: fileId, associationId });
+    }
+    expect(new Set(packets.map(({ fileId }) => fileId)).size).toBe(4);
+  });
+
   it("opens, counts, expires and can be turned off", async () => {
     const { associationId, manager, noticeId, boardPacketVersionId, fileId } = await boardMeeting();
 
