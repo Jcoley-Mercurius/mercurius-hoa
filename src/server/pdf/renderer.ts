@@ -1,4 +1,4 @@
-import { chromium, type Browser } from "playwright-core";
+import type { Browser } from "playwright-core";
 
 import { finishTaggedPdf, type PdfIdentity } from "./tagged-pdf";
 
@@ -20,8 +20,15 @@ export interface PdfRenderer {
  * Chromium as the app runs it. On Vercel that is `@sparticuz/chromium`, built
  * for serverless functions; anywhere else, Playwright's own Chromium
  * (`npx playwright install chromium`), as in local development and CI.
+ *
+ * Playwright is loaded here, when a PDF is printed, and never when a module
+ * that might print one is loaded. Every Notice action shares a module with the
+ * Board Packet's, so a Playwright that can't load must fail only the PDF, not
+ * the publishing or editing of a Notice (#75: on staging, a missing
+ * `browsers.json` stopped Publish Notice with a 500).
  */
 export async function launchChromium(): Promise<Browser> {
+  const { chromium } = await import("playwright-core");
   if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
     const { default: serverless } = await import("@sparticuz/chromium");
     return chromium.launch({ executablePath: await serverless.executablePath(), args: serverless.args, headless: true });
