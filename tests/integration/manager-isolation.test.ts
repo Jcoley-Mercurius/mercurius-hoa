@@ -6,13 +6,17 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { redactionChecklistFor } from "@/lib/association-documents";
 import { publishToOwnerArea, recordDirectorLeft, sortUnsortedFile } from "@/server/association-documents/commands";
+import { getAssociationDocument, getDirectorEntry, listAssociationDocuments } from "@/server/association-documents/queries";
 import { recordBid } from "@/server/bid-requests/bids";
 import { editBidRequest } from "@/server/bid-requests/commands";
+import { getBidRequest, getCandidateBids } from "@/server/bid-requests/queries";
 import { produceBoardPacket } from "@/server/board-packets/commands";
+import { listBoardPacketVersions } from "@/server/board-packets/queries";
 import { createShareLink } from "@/server/board-packets/sending";
 import { systemClock } from "@/server/clock/clock";
 import { CommandRefused, createCommandRunner, type Actor, type Command } from "@/server/commands/command";
 import { correctContract } from "@/server/contracts/commands";
+import { getContract } from "@/server/contracts/queries";
 import { createDatabase } from "@/server/db/database";
 import { resetDemoAsManager } from "@/server/demo/reset";
 import { createFileStore } from "@/server/files/file-store";
@@ -20,9 +24,11 @@ import { fictionalPdf } from "@/seed/pdf";
 import { MemoryTransport } from "@/server/mail/transport";
 import { withdrawNotice } from "@/server/notices/commands";
 import { exportMailingList, printNotice } from "@/server/notices/exports";
-import { refuseAccessRequest } from "@/server/owner-area/access-requests";
+import { getNotice } from "@/server/notices/queries";
+import { listAccessRequests, refuseAccessRequest } from "@/server/owner-area/access-requests";
 import { chromiumRenderer, type PdfRenderer } from "@/server/pdf/renderer";
 import { editOwner, editParcel } from "@/server/roster/commands";
+import { getRosterOwner, getRosterParcel } from "@/server/roster/queries";
 import { upload } from "./support";
 import { associationWithRecords, DIRECTOR, everythingKeptFor, type AssociationWithRecords, type WorkspaceRecordIds } from "./workspace-records";
 
@@ -53,6 +59,8 @@ afterAll(() => database.close(), 60_000);
 
 /** Past in Florida whatever the hour here. */
 const TWO_DAYS_AGO = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+
+const now = () => systemClock.now();
 
 const bothWays = () => [[alder, birch], [birch, alder]] as const;
 
@@ -91,7 +99,12 @@ describe("a Manager of one Association", { timeout: 60_000 }, () => {
 
     // The same changes, made by each Association's own Manager: the refusals above were of something really there.
     for (const own of [alder, birch]) {
-      for (const change of Object.values(CHANGE_BY_ID)) await change(own, own.ids);
+      for (const [kind, change] of Object.entries(CHANGE_BY_ID)) {
+        const { read, changed } = RESULT_BY_ID[kind as keyof typeof RESULT_BY_ID];
+        expect(await read(own), kind).not.toEqual(changed);
+        await change(own, own.ids);
+        expect(await read(own), kind).toEqual(changed);
+      }
     }
   });
 
@@ -153,6 +166,65 @@ const CHANGE_BY_ID: Record<Exclude<keyof WorkspaceRecordIds, "fileId">, (own: As
   // Last: a withdrawn Notice's Board Packet can't be shared.
   noticeId: ({ manager, associationId }, { noticeId }) =>
     run(withdrawNotice, manager, { associationId, noticeId, reason: "Postponed" }),
+};
+
+/** What the Workspace shows of each record that change is made to, and what it shows once it is made. */
+const RESULT_BY_ID: Record<keyof typeof CHANGE_BY_ID, { read: (own: AssociationWithRecords) => Promise<unknown>; changed: unknown }> = {
+  accessRequestId: {
+    read: async ({ associationId, ids }) =>
+      (await listAccessRequests(database, associationId, now())).decided.find(({ id }) => id === ids.accessRequestId)?.state.kind,
+    changed: "refused",
+  },
+  bidRequestId: {
+    read: async ({ associationId, ids }) => (await getBidRequest(database, associationId, ids.bidRequestId, now()))?.scope,
+    changed: "Changed.",
+  },
+  candidateId: {
+    read: async ({ associationId, ids }) =>
+      (await getCandidateBids(database, associationId, ids.bidRequestId, ids.candidateId))?.versions.map(({ amountCents }) => amountCents),
+    changed: [1_000_00],
+  },
+  boardPacketVersionId: {
+    read: async ({ associationId, ids }) =>
+      (await listBoardPacketVersions(database, associationId, ids.noticeId, now()))
+        .find(({ id }) => id === ids.boardPacketVersionId)
+        ?.shareLinks.map(({ expiry }) => expiry),
+    changed: ["seven_days_after"],
+  },
+  contractId: {
+    read: async ({ associationId, ids }) => (await getContract(database, associationId, ids.contractId, now()))?.contract.subject,
+    changed: "Changed",
+  },
+  documentId: {
+    read: async ({ associationId, ids }) => (await getAssociationDocument(database, associationId, ids.documentId, now()))?.ownerArea.kind,
+    changed: "shown",
+  },
+  directorEntryId: {
+    read: async ({ associationId, ids }) => (await getDirectorEntry(database, associationId, ids.directorEntryId, now()))?.departure?.leftOn,
+    changed: TWO_DAYS_AGO,
+  },
+  unsortedFileId: {
+    read: async ({ associationId, ids }) => {
+      const { unsorted, sections } = await listAssociationDocuments(database, associationId, now());
+      return {
+        unsorted: unsorted.some(({ id }) => id === ids.unsortedFileId),
+        sortedInto: sections.filter(({ documents }) => documents.some(({ title }) => title === "Sorted")).map(({ info }) => info.section),
+      };
+    },
+    changed: { unsorted: false, sortedInto: ["bylaws"] },
+  },
+  ownerId: {
+    read: async ({ associationId, ids }) => (await getRosterOwner(database, associationId, ids.ownerId))?.mailingAddress,
+    changed: "2 Changed Street",
+  },
+  parcelId: {
+    read: async ({ associationId, ids }) => (await getRosterParcel(database, associationId, ids.parcelId))?.propertyAddress,
+    changed: "2 Changed Street",
+  },
+  noticeId: {
+    read: async ({ associationId, ids }) => (await getNotice(database, associationId, ids.noticeId))?.withdrawal?.reason,
+    changed: "Postponed",
+  },
 };
 
 /** Why a command was refused. Any other failure, or none, fails the test. */
