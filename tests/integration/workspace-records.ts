@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import pg from "pg";
 
 import { wordsFor } from "@/lib/words";
 import { fictionalPdf } from "@/seed/pdf";
@@ -12,6 +13,7 @@ import type { Clock } from "@/server/clock/clock";
 import type { Actor, RunCommand } from "@/server/commands/command";
 import { enterContract } from "@/server/contracts/commands";
 import type { Database } from "@/server/db/database";
+import { databaseUrl } from "@/server/env";
 import type { FileStore } from "@/server/files/file-store";
 import type { MemoryTransport } from "@/server/mail/transport";
 import { addAgendaItem, createNotice, publishNotice } from "@/server/notices/commands";
@@ -65,10 +67,11 @@ export async function associationWithRecords(
   const pdf = (title: string) =>
     upload(files, associationId, fictionalPdf({ title: `${label} ${title}`, paragraphs: [`Kept by ${label}.`] }), "application/pdf");
 
+  const subdomain = uniqueSubdomain("e2e");
   const { associationId } = await run(createAssociation, STAFF, {
     legalName: governingChapter === "718" ? `${label} Condominium Association, Inc.` : `${label} Homeowners' Association, Inc.`,
     county: "Lee",
-    subdomain: uniqueSubdomain("e2e"),
+    subdomain,
     demo: false,
     governingChapter,
   });
@@ -160,14 +163,16 @@ export async function associationWithRecords(
     parcelId: roster.parcels[0]!.id,
     unsortedFileId: unsortedFileIds[0]!,
   };
-  return { label, chapter: governingChapter, associationId, manager, ids };
+  return { label, chapter: governingChapter, associationId, subdomain, manager, ids };
 }
 
 /**
- * Every row kept for one Association, table by table, its own row and audit log included:
- * equal before and after when nothing was written for it.
+ * Every row kept for one Association, table by table, its own row and audit log included,
+ * and every file stored for it, an upload still in quarantine too: equal before and after
+ * when nothing was written for it.
  */
 export async function everythingKeptFor(database: Database, associationId: string): Promise<Record<string, string[]>> {
+  const storedFiles = await everyFileStoredFor(associationId);
   return database.inAssociation(associationId, async (tx) => {
     const { rows: tables } = await sql<{ name: string }>`
       select c.relname as name from pg_class c
@@ -176,11 +181,28 @@ export async function everythingKeptFor(database: Database, associationId: strin
       order by 1`.execute(tx);
     // Its own row is the one kept by id.
     const { rows: own } = await sql<{ row: string }>`select t::text as row from association t where id = ${associationId}`.execute(tx);
-    const kept: Record<string, string[]> = { association: own.map(({ row }) => row) };
+    const kept: Record<string, string[]> = { storedFiles, association: own.map(({ row }) => row) };
     for (const { name } of tables) {
       const { rows } = await sql<{ row: string }>`select t::text as row from ${sql.table(name)} t where association_id = ${associationId} order by 1`.execute(tx);
       if (rows.length > 0) kept[name] = rows.map(({ row }) => row);
     }
     return kept;
   });
+}
+
+/** Storage's own list, in quarantine and in records. The app's role can't read it, so this connects as the test's own. */
+async function everyFileStoredFor(associationId: string): Promise<string[]> {
+  const client = new pg.Client({ connectionString: databaseUrl() });
+  await client.connect();
+  try {
+    const { rows } = await client.query<{ file: string }>(
+      "select concat_ws(' ', bucket_id, name, version, updated_at) as file from storage.objects where name like $1 order by 1",
+      [`${associationId}/%`],
+    );
+    // It has files from the start, so none means this looked in the wrong place.
+    if (rows.length === 0) throw new Error(`Storage lists no file for ${associationId}.`);
+    return rows.map(({ file }) => file);
+  } finally {
+    await client.end();
+  }
 }
