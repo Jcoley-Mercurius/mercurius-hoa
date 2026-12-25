@@ -13,6 +13,7 @@ import { ROSTER_TEMPLATE } from "@/server/roster/roster-csv";
 import { publishOwnerFiles } from "../integration/owner-files";
 import { invitedManager, PASSWORD, STAFF, uniqueEmail, uniqueSubdomain } from "../integration/support";
 import { address } from "./addresses";
+import { acceptAndSignIn } from "./owners";
 import { expect } from "./workspace";
 
 /**
@@ -126,18 +127,6 @@ async function associationWithOwner(displayName: string, ownerName: string) {
   await run(inviteOwner, manager, { associationId, person: { ownerId }, email });
   const invitation = mailer.linksTo(email).find((url) => url.includes("/invitation/"))!;
   return { subdomain, email, invitation, files: published };
-}
-
-async function acceptAndSignIn(page: Page, { subdomain, email, invitation }: { subdomain: string; email: string; invitation: string }) {
-  await page.goto(invitation);
-  await page.getByRole("checkbox", { name: /^I own Parcel/ }).check();
-  await page.getByLabel("Choose a password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Accept and set up my login" }).click();
-  await expect(page).toHaveURL(address(subdomain, "/sign-in?accepted=1"));
-  await page.getByLabel("E-mail address").fill(email);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(address(subdomain, "/owner-area"));
 }
 
 /** Fetched from the page, with its session: Node can't resolve *.localhost, the browser can. */

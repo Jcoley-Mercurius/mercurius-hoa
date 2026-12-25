@@ -47,6 +47,8 @@ const run = createCommandRunner({ database, clock: systemClock, mailer, files })
 
 let alder: AssociationWithRecords;
 let birch: AssociationWithRecords;
+/** A Bid each Manager has uploaded for their own Association, by its id: still in quarantine until it is recorded. */
+const uploadedBids = new Map<string, string>();
 
 beforeAll(async () => {
   const services = { database, run, files, clock: systemClock, mailer };
@@ -54,6 +56,9 @@ beforeAll(async () => {
     run(produceBoardPacket(chromiumRenderer()), manager, notice);
   alder = await associationWithRecords(services, { label: "Alder Point", governingChapter: "720", makeBoardPacket });
   birch = await associationWithRecords(services, { label: "Birch Landing", governingChapter: "718", makeBoardPacket });
+  for (const { associationId } of [alder, birch]) {
+    uploadedBids.set(associationId, await upload(files, associationId, fictionalPdf({ title: "Bid", paragraphs: ["A Bid."] }), "application/pdf"));
+  }
 }, 300_000);
 afterAll(() => database.close(), 60_000);
 
@@ -123,12 +128,12 @@ const CHANGE_BY_ID: Record<Exclude<keyof WorkspaceRecordIds, "fileId">, (own: As
     run(refuseAccessRequest, manager, { associationId, accessRequestId, reason: "other", detail: "Not an owner." }),
   bidRequestId: ({ manager, associationId }, { bidRequestId }) =>
     run(editBidRequest, manager, { associationId, bidRequestId, changes: { scope: "Changed." } }),
-  candidateId: async ({ manager, associationId }, { bidRequestId, candidateId }) =>
+  candidateId: ({ manager, associationId }, { bidRequestId, candidateId }) =>
     run(recordBid, manager, {
       associationId,
       bidRequestId,
       candidateId,
-      uploadId: await upload(files, associationId, fictionalPdf({ title: "Bid", paragraphs: ["A Bid."] }), "application/pdf"),
+      uploadId: uploadedBids.get(associationId)!,
       receivedOn: TWO_DAYS_AGO,
       channel: "email",
       amountCents: 1_000_00,
