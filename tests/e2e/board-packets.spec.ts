@@ -86,7 +86,7 @@ test("a Manager produces a Board Packet and downloads each version unchanged", a
   await expect(packet.getByRole("status").first()).toHaveText("Board Packet version 1 produced.", { timeout: 60_000 });
   const versions = packet.getByRole("heading", { level: 3 });
   await expect(versions).toHaveText(["Version 1"]);
-  const first = packet.getByRole("region", { name: "Version 1" });
+  const first = packet.getByRole("region", { name: "Version 1", exact: true });
   await expect(first).toContainText("by Sam Egret, from Notice version 1.");
   await expect(first).toContainText("Not sent yet.");
   await expectAxeClean(page);
@@ -118,7 +118,7 @@ test("a share link opens the version for the directors until the Manager turns i
   const packet = page.getByRole("region", { name: "Board Packet" });
   await packet.getByRole("button", { name: "Produce the Board Packet" }).click();
   await expect(packet.getByRole("status").first()).toHaveText("Board Packet version 1 produced.", { timeout: 60_000 });
-  const version = packet.getByRole("region", { name: "Version 1" });
+  const version = packet.getByRole("region", { name: "Version 1", exact: true });
 
   // ---- Created with the default expiry, and shown this once ----
   await expect(version.getByRole("radio", { name: "7 days after the meeting" })).toBeChecked();

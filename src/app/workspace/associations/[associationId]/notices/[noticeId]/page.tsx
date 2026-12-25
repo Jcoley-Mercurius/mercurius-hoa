@@ -482,36 +482,38 @@ export default async function NoticePage({ params }: Props) {
       {published && current && (
         <>
           <Section id="history" title="Publication history">
-            <table className="w-full border-collapse text-left">
-              <caption className="sr-only">Every published version, oldest first</caption>
-              <thead>
-                <tr className="border-b-2 border-foreground/60">
-                  <th scope="col" className="py-2 pr-4">Version</th>
-                  <th scope="col" className="py-2 pr-4">Published</th>
-                  <th scope="col" className="py-2 pr-4">Published by</th>
-                  <th scope="col" className="py-2 pr-4">Authorising director</th>
-                  <th scope="col" className="py-2">Late check</th>
-                </tr>
-              </thead>
-              <tbody>
-                {versions.map((version) => (
-                  <tr key={version.version} className="border-b border-border align-top">
-                    <th scope="row" className="py-3 pr-4 font-normal">
-                      {version.version === 1 ? "1 (original)" : `${version.version} (correction)`}
-                    </th>
-                    <td className="py-3 pr-4">{at(version.publishedAt)}</td>
-                    <td className="py-3 pr-4">{version.publisher.name}</td>
-                    <td className="py-3 pr-4">{version.authorisingDirector}</td>
-                    <td className="py-3">
-                      {version.late ? <strong>Published late</strong> : "On time"}
-                      {version.late && firstPosted && (
-                        <span className="block">Noticed earlier on the previous website</span>
-                      )}
-                    </td>
+            <div role="region" aria-labelledby="history-caption" tabIndex={0} className={SCROLL_BOX}>
+              <table className="w-full border-collapse text-left">
+                <caption id="history-caption" className="sr-only">Every published version, oldest first</caption>
+                <thead>
+                  <tr className="border-b-2 border-foreground/60">
+                    <th scope="col" className="py-2 pr-4">Version</th>
+                    <th scope="col" className="py-2 pr-4">Published</th>
+                    <th scope="col" className="py-2 pr-4">Published by</th>
+                    <th scope="col" className="py-2 pr-4">Authorising director</th>
+                    <th scope="col" className="py-2">Late check</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {versions.map((version) => (
+                    <tr key={version.version} className="border-b border-border align-top">
+                      <th scope="row" className="py-3 pr-4 font-normal">
+                        {version.version === 1 ? "1 (original)" : `${version.version} (correction)`}
+                      </th>
+                      <td className="py-3 pr-4">{at(version.publishedAt)}</td>
+                      <td className="py-3 pr-4">{version.publisher.name}</td>
+                      <td className="py-3 pr-4">{version.authorisingDirector}</td>
+                      <td className="py-3">
+                        {version.late ? <strong>Published late</strong> : "On time"}
+                        {version.late && firstPosted && (
+                          <span className="block">Noticed earlier on the previous website</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <p className="mt-4 max-w-prose text-muted-foreground">
               The Notices Page shows every version with its publish time. Who published each one, the authorising
               director and the late check are recorded here only.
@@ -759,6 +761,15 @@ function Badge({ children }: { children: React.ReactNode }) {
   return <li className="inline-block rounded-md border-2 border-border px-3 py-1 font-semibold">{children}</li>;
 }
 
+/**
+ * Holds a table wider than a phone's window, so it scrolls and the page doesn't
+ * (#226), as the Bid Comparison's does. The room at each side is for the focus
+ * outline of a control at the table's edge, and is taken back from the margins
+ * so the table stays in line with the page. `relative` holds its text for
+ * screen readers, which would otherwise widen the page.
+ */
+const SCROLL_BOX = "relative -mx-1.5 scroll-px-1.5 overflow-x-auto px-1.5";
+
 /** One Board Packet version: its PDF, how it was sent, and its share links (D-055, D-082). */
 function BoardPacketVersionDetail({
   associationId,
@@ -772,6 +783,7 @@ function BoardPacketVersionDetail({
   at: (instant: Date) => string;
 }) {
   const headingId = `board-packet-${packet.version}-heading`;
+  const linksId = `board-packet-${packet.version}-links`;
   const sends = [
     ...packet.downloads.map(({ at: when, by }) => ({ when, text: `PDF downloaded by ${by}` })),
     ...packet.shareLinks.map(({ createdAt, createdBy }) => ({ when: createdAt, text: `Share link created by ${createdBy}` })),
@@ -810,43 +822,45 @@ function BoardPacketVersionDetail({
       )}
 
       {packet.shareLinks.length > 0 && (
-        <table className="mt-6 w-full border-collapse text-left">
-          <caption className="mb-2 text-left font-semibold">Share links to version {packet.version}</caption>
-          <thead>
-            <tr className="border-b-2 border-foreground/60">
-              <th scope="col" className="py-2 pr-4">Created</th>
-              <th scope="col" className="py-2 pr-4">Works until</th>
-              <th scope="col" className="py-2 pr-4">Opens</th>
-              <th scope="col" className="py-2 pr-4">Status</th>
-              <th scope="col" className="py-2">
-                <span className="sr-only">Action</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {packet.shareLinks.map((link) => (
-              <tr key={link.id} className="border-b border-border align-top">
-                <th scope="row" className="py-3 pr-4 font-normal">
-                  {at(link.createdAt)} by {link.createdBy}
+        <div role="region" aria-labelledby={linksId} tabIndex={0} className={`mt-6 ${SCROLL_BOX}`}>
+          <table className="w-full border-collapse text-left">
+            <caption id={linksId} className="mb-2 text-left font-semibold">Share links to version {packet.version}</caption>
+            <thead>
+              <tr className="border-b-2 border-foreground/60">
+                <th scope="col" className="py-2 pr-4">Created</th>
+                <th scope="col" className="py-2 pr-4">Works until</th>
+                <th scope="col" className="py-2 pr-4">Opens</th>
+                <th scope="col" className="py-2 pr-4">Status</th>
+                <th scope="col" className="py-2">
+                  <span className="sr-only">Action</span>
                 </th>
-                <td className="py-3 pr-4">
-                  End of {formatCalendarDate(link.expiresOn)} ({shareLinkExpiryLabel(link.expiry).toLowerCase()})
-                </td>
-                <td className="py-3 pr-4">{link.opens}</td>
-                <td className="py-3 pr-4">
-                  {link.status === "open"
-                    ? "Working"
-                    : link.status === "expired"
-                      ? "Expired"
-                      : `Turned off ${at(link.turnedOff!.at)} by ${link.turnedOff!.by}`}
-                </td>
-                <td className="py-3">
-                  {link.status === "open" && <TurnOffShareLinkForm associationId={associationId} shareLinkId={link.id} />}
-                </td>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {packet.shareLinks.map((link) => (
+                <tr key={link.id} className="border-b border-border align-top">
+                  <th scope="row" className="py-3 pr-4 font-normal">
+                    {at(link.createdAt)} by {link.createdBy}
+                  </th>
+                  <td className="py-3 pr-4">
+                    End of {formatCalendarDate(link.expiresOn)} ({shareLinkExpiryLabel(link.expiry).toLowerCase()})
+                  </td>
+                  <td className="py-3 pr-4">{link.opens}</td>
+                  <td className="py-3 pr-4">
+                    {link.status === "open"
+                      ? "Working"
+                      : link.status === "expired"
+                        ? "Expired"
+                        : `Turned off ${at(link.turnedOff!.at)} by ${link.turnedOff!.by}`}
+                  </td>
+                  <td className="py-3">
+                    {link.status === "open" && <TurnOffShareLinkForm associationId={associationId} shareLinkId={link.id} />}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {canShare && (

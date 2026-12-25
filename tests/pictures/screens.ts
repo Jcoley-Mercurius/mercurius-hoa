@@ -35,11 +35,13 @@ export interface Screen {
   refused?: true;
   /** A page of the PDF at `path`: the first, or the first landscape one, where the Bid Comparison starts. */
   pdfPage?: "first" | "landscape";
+  /** Widths it is always taken at, besides those every screen is. */
+  alsoAt?: readonly number[];
 }
 
 const on =
   (surface: Surface, person: Person, host: string, data: Data) =>
-  (id: string, name: string, path: string, more: Pick<Screen, "status" | "refused" | "pdfPage"> = {}): Screen => ({
+  (id: string, name: string, path: string, more: Pick<Screen, "status" | "refused" | "pdfPage" | "alsoAt"> = {}): Screen => ({
     id,
     surface,
     name,
@@ -60,6 +62,9 @@ const manager718 = on("Workspace", "A Manager", "app", MANGROVE_KEY_DATA);
 const signedOut = on("Workspace", "Nobody", "app", "None");
 const board = on("Board", "Nobody", "app", HERON_REACH_DATA);
 const staff = on("Staff Console", "A staff member", "staff", "Both Associations");
+
+/** The smallest phone and a tablet, for the Notice page: it was wider than a phone's window (#226). */
+const NOTICE_ALSO_AT = [320, 768];
 
 /** A link that opens nothing. */
 const NO_SUCH_LINK = "AAAAAAAAAAAAAAAAAAAAAA";
@@ -89,13 +94,13 @@ export const SCREENS: readonly Screen[] = [
   manager("workspace-needs-attention", "Needs attention", "/associations/:heronReach"),
   manager("workspace-bid-request", "Bid Request", "/associations/:heronReach/bid-requests/:bidRequest"),
   manager("workspace-bid-comparison", "Bid Comparison", "/associations/:heronReach/bid-requests/:bidRequest/comparison"),
-  manager("workspace-notice", "Notice with Board Packet", "/associations/:heronReach/notices/:notice"),
+  manager("workspace-notice", "Notice with Board Packet", "/associations/:heronReach/notices/:notice", { alsoAt: NOTICE_ALSO_AT }),
   manager("workspace-contracts", "Contracts", "/associations/:heronReach/contracts"),
   manager("workspace-documents", "Association documents", "/associations/:heronReach/documents"),
   manager("workspace-roster", "Roster", "/associations/:heronReach/roster"),
   manager("workspace-record", "Association record", "/associations/:heronReach/record"),
   manager718("workspace-718-needs-attention", "Needs attention", "/associations/:mangroveKey"),
-  manager718("workspace-718-notice-draft", "Notice, draft", "/associations/:mangroveKey/notices/:draftNotice"),
+  manager718("workspace-718-notice-draft", "Notice, draft", "/associations/:mangroveKey/notices/:draftNotice", { alsoAt: NOTICE_ALSO_AT }),
   manager718("workspace-718-documents", "Association documents", "/associations/:mangroveKey/documents"),
   manager718("workspace-718-contracts", "Contracts, none yet", "/associations/:mangroveKey/contracts"),
   manager718("workspace-718-record", "Association record", "/associations/:mangroveKey/record"),
@@ -152,6 +157,11 @@ export interface Choice {
   surfaces: Surface[];
   screens: Screen[];
   widths: number[];
+}
+
+/** A screen's own widths, narrowest first, when every screen is taken at `widths`. */
+export function widthsOf({ alsoAt = [] }: Screen, widths: readonly number[]): number[] {
+  return [...new Set([...widths, ...alsoAt])].sort((a, b) => a - b);
 }
 
 /** The screens, and the widths, that a change to `files` needs pictures of. */
