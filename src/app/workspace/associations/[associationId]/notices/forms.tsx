@@ -153,7 +153,6 @@ function MeetingKindFields({
             : "A special meeting's notice states its purposes. An adjourned meeting continues one that was adjourned to a new date, time or place."
         }
         name="meetingKind"
-        className="[&_select]:w-xl"
         defaultValue={kind}
         onChange={(event) => setKind(event.target.value)}
         options={[...KIND_CHOICES[meetingType]]}
@@ -194,7 +193,6 @@ function MeetingKindFields({
               label="The meeting that was adjourned"
               hint="The Notice of the original meeting. The Notices Page links the two. Needed to publish it."
               name="adjournedFromNoticeId"
-              className="[&_select]:w-xl"
               defaultValue={typed(state, "adjournedFromNoticeId", values.adjournedFromNoticeId)}
               options={[{ value: "", label: "Choose the original meeting's Notice" }, ...originals]}
             />
@@ -377,7 +375,6 @@ function PlaceAndVideoConference({
             type="url"
             inputMode="url"
             autoComplete="off"
-            className="[&_input]:w-xl"
             defaultValue={typed(state, "meetingLink", meeting.meetingLink)}
           />
           <Field
@@ -385,7 +382,6 @@ function PlaceAndVideoConference({
             hint="The number owners call to join by telephone, with any meeting ID or passcode. Needed to publish."
             name="conferencePhone"
             autoComplete="off"
-            className="[&_input]:w-xl"
             defaultValue={typed(state, "conferencePhone", meeting.conferencePhone)}
           />
         </>
@@ -559,7 +555,6 @@ function ItemFields({
       <SelectField
         label="Kind of item"
         name="kind"
-        className="[&_select]:w-xl"
         defaultValue={kind}
         onChange={(event) => {
           setKind(event.target.value);
@@ -577,7 +572,6 @@ function ItemFields({
             label="Bid Request"
             hint="An Open or Bidding closed Bid Request. Its section goes in the Board Packet."
             name="bidRequestId"
-            className="[&_select]:w-xl"
             defaultValue={bidRequestId}
             onChange={(event) => setBidRequestId(event.target.value)}
             options={[
@@ -628,7 +622,6 @@ function ItemFields({
               : "The Board may meet without members other than directors for these (§ 720.303(2)(b)). The session is still noticed, with its subject named, and its documents are never posted."
           }
           name="closedSessionSubject"
-          className="[&_select]:w-xl"
           defaultValue={typed(state, "closedSessionSubject", item?.closedSessionSubject ?? "attorney_litigation")}
           options={[
             { value: "attorney_litigation", label: "Meeting the Association's attorney on proposed or pending litigation" },
@@ -667,7 +660,7 @@ function ItemFields({
         <SelectField
           label="Assessment"
           name="assessment"
-          className="[&_select]:w-80"
+          className="[&_select]:max-w-80"
           defaultValue={assessment}
           onChange={(event) => setAssessment(event.target.value)}
           options={[
@@ -756,7 +749,7 @@ function CondominiumFlags({
           <SelectField
             label="Assessment"
             name="assessment"
-            className="[&_select]:w-80"
+            className="[&_select]:max-w-80"
             defaultValue={assessment}
             onChange={(event) => setAssessment(event.target.value)}
             options={[
@@ -1474,7 +1467,15 @@ export function CreateShareLinkForm({
 export function TurnOffShareLinkForm({ associationId, shareLinkId }: { associationId: string; shareLinkId: string }) {
   const [state, action] = useActionState(turnOffShareLinkAction.bind(null, associationId, shareLinkId), EMPTY);
   return (
-    <form action={action} noValidate>
+    <form
+      action={action}
+      noValidate
+      onFocus={({ target }) => {
+        // On a phone the button can be half out of the table's scroll box (#226), and the browser leaves it there.
+        // By keyboard only: scrolling on a press would move the button from under the finger.
+        if (target.matches(":focus-visible")) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }}
+    >
       <FormProblem message={state.problem} />
       <SubmitButton>Turn off</SubmitButton>
     </form>
@@ -1624,7 +1625,6 @@ export function RecordingForm({
           type="url"
           inputMode="url"
           autoComplete="off"
-          className="[&_input]:w-xl"
           defaultValue={typed(state, "recordingLink", null)}
         />
         <Field

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
-import { choosePictures, type Person, type Surface } from "./screens";
+import { choosePictures, widthsOf, type Person, type Surface } from "./screens";
 
 /**
  * The folder a run of the pictures fills, which CI uploads whole (#235): a plan
@@ -61,7 +61,7 @@ export const readPlan = (folder: string): Plan => readJson(folder, "plan.json");
 export function planPictures(folder: string, { files, commits, moment }: Pick<Plan, "files" | "commits" | "moment">): Plan {
   const { surfaces, screens, widths } = choosePictures(files);
   const pictures = screens.flatMap((screen) =>
-    (screen.pdfPage ? [null] : widths).map((width) => ({
+    (screen.pdfPage ? [null] : widthsOf(screen, widths)).map((width) => ({
       id: `${screen.id}-${width ?? "page"}`,
       screenId: screen.id,
       surface: screen.surface,
