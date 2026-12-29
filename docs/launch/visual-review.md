@@ -1,6 +1,6 @@
 # Visual review of a pull request (HOA-LAUNCH-003B)
 
-**Status: approved, 2026-12-23 (D-307).** CI takes the before and after pictures it describes ([#235](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/235)); the trial change ([#226](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/226)) hasn't been through them yet. For whoever writes or reviews a change people can see.
+**Status: approved, 2026-12-23 (D-307).** CI takes the before and after pictures it describes ([#235](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/235)); the trial change ([#226](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/226)) has been through the whole workflow and is in [R2](protected-development.md#r2-the-notice-page-on-a-phone). For whoever writes or reviews a change people can see.
 
 Pull request previews can't be used: a generated Vercel address serves none of our surfaces (D-119). So screens are reviewed from pictures CI takes of a local copy, and then on staging before release.
 
@@ -84,13 +84,13 @@ No new ticket is needed for the faults already found.
 
 | Ticket | What | v0? | Order |
 |---|---|---|---|
-| [#226](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/226) Notice page scrolls sideways | Layout fault, P2 | No | First: the workflow's trial run (D-307) |
-| [#227](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/227) Contracts page scrolls sideways | Layout fault, P2 | No | Second. Check the other scroll boxes at the same time |
-| [#228](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/228) Bid Request state cut off | Layout fault, P3 | Only if a longer title can't fit | After #226: same file |
+| [#226](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/226) Notice page scrolls sideways | Layout fault, P2 | No | **Done**, in #247: the workflow's trial run (D-307) |
+| [#227](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/227) Contracts page scrolls sideways | Layout fault, P2 | No | Next. Check the other scroll boxes at the same time |
+| [#228](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/228) Bid Request state cut off | Layout fault, P3 | Only if a longer title can't fit | Any time |
 | [#229](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/229) Focus outline cut off | Accessibility, P3 | No | Any time |
 | [#230](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/230) "(optional)" label | Wording, P3 | No | Any time |
 | [#231](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/231) "§" at a line's end | Text, P3 | No | Last: it touches every surface |
-| [#222](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/222) Phone and keyboard check | Part C, by hand on staging | No | After #226 to #229, so it checks the fixed screens |
+| [#222](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/222) Phone and keyboard check | Part C, by hand on staging | No | After #227 to #229, so it checks the fixed screens. It also takes on R2's checks at exactly 320, 390 and 1440 px |
 | [#201](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/201) Association logo | A feature with stored data, not a review fault | Yes, for the header | Its own release, after the header's rule is approved |
 
-The checks from #225 list #226 to #229 as known failures. Each fix removes its own lines there, which is how CI proves it.
+The checks from #225 list #227 to #229 as known failures. Each fix removes its own lines there, which is how CI proves it.

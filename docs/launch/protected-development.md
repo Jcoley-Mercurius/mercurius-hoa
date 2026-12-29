@@ -1,6 +1,6 @@
 # Protected development and releases (HOA-LAUNCH-003)
 
-**Status: in force, 2026-12-24 UTC.** It carries out D-298 to D-309 in [`docs/product/decisions.md`](../product/decisions.md). R1, the first protected release, is out and accepted.
+**Status: in force, 2026-12-29 UTC.** It carries out D-298 to D-309 in [`docs/product/decisions.md`](../product/decisions.md). Two protected releases are out and accepted: R1, then R2, which production serves now.
 
 For the founder, who approves each release, and for whoever prepares or reviews one.
 
@@ -11,7 +11,7 @@ Stages 1–16 of the [launch runbook](launch-runbook.md) are complete and record
 - commit `2b55d13d237594b94b00df295a1e3304b163b747`;
 - production `dpl_JC4Vjy1AtP4SfAj2Skzaz9PoQgdc`; staging `dpl_4Mv6BpBJBJg3iq9zrfdMwEjaapkx`, from `release`.
 
-That is milestone 1, the protected founder demonstration. The record stays as it is. It proves things about that commit and those deployments only; R1 replaced what production serves on 2026-12-23 UTC and brought its own evidence: see [R1](#r1-publishing-a-notice-and-the-board-packets-page-breaks).
+That is milestone 1, the protected founder demonstration. The record stays as it is. It proves things about that commit and those deployments only; R1 replaced what production serves on 2026-12-23 UTC, and R2 on 2026-12-29. Each brought its own evidence: see [R1](#r1-publishing-a-notice-and-the-board-packets-page-breaks) and [R2](#r2-the-notice-page-on-a-phone).
 
 Stage 17, the public opening, is deferred. It is a separate gate, not a step in this procedure:
 
@@ -27,7 +27,7 @@ The Owner Area check used Pat Alvarez, the one Owner login in every demo (D-150)
 
 Vercel's **Auto-assign Custom Production Domains** is off since 2026-12-23. A merge to `main` builds a *staged* production deployment that serves none of our addresses, and only **Promote** moves them.
 
-Four merges have shown it: #218, #225, #213 and #216. Each built a staged deployment. `app.`, `staff.` and `*.` stayed on R1, protection didn't change, and the daily digest stayed set to call R1.
+Nine merges have shown it: #218, #225, #213, #216 and #243 to #247. Each built a staged deployment. `app.`, `staff.` and `*.` stayed on R1, protection didn't change, and the daily digest stayed set to call R1. R2's promotion then moved the three addresses and the digest, and rebuilt nothing.
 
 | Question | Answer |
 |---|---|
@@ -37,9 +37,9 @@ Four merges have shown it: #218, #225, #213 and #216. Each built a staged deploy
 
 Always name the deployment to roll back to. Without a name, Vercel picks the previous one, and whether that can be a staged build never promoted isn't verified.
 
-**The daily digest.** Vercel moves its schedule when a deployment is promoted or rolled back (docs read 2026-12-23). A staged build didn't change which deployment the digest is set to call. That the next scheduled run used it is still to be confirmed.
+**The daily digest.** Vercel moves its schedule when a deployment is promoted or rolled back (docs read 2026-12-23). A staged build doesn't: with staged builds waiting, the scheduled runs of 2026-12-24 and 2026-12-29 still used R1, and answered 200. Promoting R2 moved the schedule to R2; its first run is due 2026-12-30 at 13:00 UTC.
 
-From the next release on, the commit accepted on staging is exactly the commit promoted. R1 was released before this, by merging: what staging accepted and what was released are two commits holding the same files.
+Since R2, the commit accepted on staging is exactly the commit promoted. R1 was released before this, by merging: what staging accepted and what was released are two commits holding the same files.
 
 ## The release procedure
 
@@ -89,7 +89,7 @@ Stop, and tell the founder, if CI fails, staging serves another commit, a page e
 | # | Contents | Class | Notes |
 |---|---|---|---|
 | R1 | [#220](https://github.com/Jcoley-Mercurius/mercurius-hoa/pull/220) and [#224](https://github.com/Jcoley-Mercurius/mercurius-hoa/pull/224), as one candidate | Behaviour | **Released 2026-12-23 UTC and accepted.** Code only, no migration. See below. |
-| Merged, not released | #218, #225, #213 and #216 | Presentational: nothing the app serves changes | Staged builds only. They reach production with the next release. Running #216's script is a separate data write, with its own approval each time. |
+| R2 | [#247](https://github.com/Jcoley-Mercurius/mercurius-hoa/pull/247), with #218, #225, #213, #216 and #243 to #246 | Presentational | **Released 2026-12-29 UTC and accepted, with an exception.** Only the Notice page changes for the people who use it. See below. Running #216's script is a separate data write, with its own approval each time. |
 | Later | [#217](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/217) | Behaviour | Until it ships, never use "Forgot password" on a demo login. |
 | Later | The first migration, when one is needed | Schema | See [recovery](recovery.md). |
 
@@ -112,7 +112,24 @@ Stop, and tell the founder, if CI fails, staging serves another commit, a page e
 
 **Accepted with these limits.** Not done on production: publishing a Notice, producing a Board Packet, and the printable Notice and mailing list downloads, which passed on staging only; and the Workspace sign-in form with a fresh Manager sign-in.
 
-Known and not blocking: layout faults [#226](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/226) to [#229](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/229), which R1 neither causes nor fixes.
+Known and not blocking: layout faults [#226](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/226) to [#229](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/229), which R1 neither causes nor fixes. R2 fixes #226.
+
+### R2: the Notice page on a phone
+
+| | |
+|---|---|
+| Released | `89a7cc1cf34b6d30f5b26a66c052429042aa7912`, promoted 2026-12-29 14:36:48 UTC; production `dpl_Eoy1uUwQ8okHxScvW19W9zDFLaML` |
+| Accepted on staging | The same commit, on `dpl_EWSJHaM2cb5NGz45CK1Xf1RUHvTp`, with the exception below |
+| Changes | The Notice page fits a phone's window, and its wide tables scroll inside their own boxes |
+| CI | Passed on `main` at this commit (run 52377493822) |
+| Data the earlier release can't read | None |
+| Rollback | R1, `dpl_GmGWFyWoKxEVZG9sfdCDKgrN1PTe`. Not used |
+
+**Read-back, 2026-12-29 UTC.** At the start, 30 and 60 minutes: the three production addresses served R2; All Deployments was on with no bypass; six addresses asked a signed-out visitor for Vercel sign-in; automatic domain assignment was off; variables, domains and staging were unchanged. No request answered 500 or above in the first hour. At 15:42 a Manager signed in afresh and opened a published Notice. The first digest on R2 is still to be read.
+
+**Exception, not verified.** The check by hand on staging at exactly 320, 390 and 1440 px wasn't done, because the browser used couldn't set those widths. It stays open on [#222](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/222). A check by hand at 1363 px passed, and so did CI's layout checks at all three widths, with their known failures still listed ([#228](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/228)).
+
+**Not done on production:** publishing a Notice, producing a Board Packet, and downloads. The full record is on [#75](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/75#issuecomment-8191383186).
 
 ## Protections (D-303, D-305)
 
