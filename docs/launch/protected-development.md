@@ -1,6 +1,6 @@
 # Protected development and releases (HOA-LAUNCH-003)
 
-**Status: in force, 2026-12-29 UTC.** It carries out D-298 to D-309 in [`docs/product/decisions.md`](../product/decisions.md). Two protected releases are out and accepted: R1, then R2, which production serves now.
+**Status: in force, 2026-12-30 UTC.** It carries out D-298 to D-309 in [`docs/product/decisions.md`](../product/decisions.md). Two protected releases are out and accepted: R1, then R2, which production serves now. The founder accepted HOA-LAUNCH-003 on 2026-12-30 [with exceptions](step-3-criteria.md#exceptions-that-stay-open).
 
 For the founder, who approves each release, and for whoever prepares or reviews one.
 
@@ -27,7 +27,7 @@ The Owner Area check used Pat Alvarez, the one Owner login in every demo (D-150)
 
 Vercel's **Auto-assign Custom Production Domains** is off since 2026-12-23. A merge to `main` builds a *staged* production deployment that serves none of our addresses, and only **Promote** moves them.
 
-Nine merges have shown it: #218, #225, #213, #216 and #243 to #247. Each built a staged deployment. `app.`, `staff.` and `*.` stayed on R1, protection didn't change, and the daily digest stayed set to call R1. R2's promotion then moved the three addresses and the digest, and rebuilt nothing.
+Ten merges have shown it. The first nine were #218, #225, #213, #216 and #243 to #247. Each built a staged deployment. `app.`, `staff.` and `*.` stayed on R1, protection didn't change, and the daily digest stayed set to call R1. R2's promotion then moved the three addresses and the digest, and rebuilt nothing. #248, merged after it, moved nothing either.
 
 | Question | Answer |
 |---|---|
@@ -37,7 +37,7 @@ Nine merges have shown it: #218, #225, #213, #216 and #243 to #247. Each built a
 
 Always name the deployment to roll back to. Without a name, Vercel picks the previous one, and whether that can be a staged build never promoted isn't verified.
 
-**The daily digest.** Vercel moves its schedule when a deployment is promoted or rolled back (docs read 2026-12-23). A staged build doesn't: with staged builds waiting, the scheduled runs of 2026-12-24 and 2026-12-29 still used R1, and answered 200. Promoting R2 moved the schedule to R2; its first run is due 2026-12-30 at 13:00 UTC.
+**The daily digest.** Vercel moves its schedule when a deployment is promoted or rolled back (docs read 2026-12-23). A staged build doesn't: with staged builds waiting, the scheduled runs of 2026-12-24 and 2026-12-29 still used R1, and answered 200. Promoting R2 moved the schedule to R2, and its first run, 2026-12-30 at 13:00:25 UTC, answered 200 with a later staged build waiting.
 
 Since R2, the commit accepted on staging is exactly the commit promoted. R1 was released before this, by merging: what staging accepted and what was released are two commits holding the same files.
 
@@ -125,7 +125,7 @@ Known and not blocking: layout faults [#226](https://github.com/Jcoley-Mercurius
 | Data the earlier release can't read | None |
 | Rollback | R1, `dpl_GmGWFyWoKxEVZG9sfdCDKgrN1PTe`. Not used |
 
-**Read-back, 2026-12-29 UTC.** At the start, 30 and 60 minutes: the three production addresses served R2; All Deployments was on with no bypass; six addresses asked a signed-out visitor for Vercel sign-in; automatic domain assignment was off; variables, domains and staging were unchanged. No request answered 500 or above in the first hour. At 15:42 a Manager signed in afresh and opened a published Notice. The first digest on R2 is still to be read.
+**Read-back, 2026-12-29 UTC.** At the start, 30 and 60 minutes: the three production addresses served R2; All Deployments was on with no bypass; six addresses asked a signed-out visitor for Vercel sign-in; automatic domain assignment was off; variables, domains and staging were unchanged. No request answered 500 or above in the first hour. At 15:42 a Manager signed in afresh and opened a published Notice. The first digest on R2 ran on 2026-12-30 at 13:00:25 and answered 200, with no error logged; nothing had changed when read again at 14:17.
 
 **Exception, not verified.** The check by hand on staging at exactly 320, 390 and 1440 px wasn't done, because the browser used couldn't set those widths. It stays open on [#222](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/222). A check by hand at 1363 px passed, and so did CI's layout checks at all three widths, with their known failures still listed ([#228](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/228)).
 
@@ -155,6 +155,6 @@ Passing one says nothing about the next.
 
 | Gate | Opens | Needs |
 |---|---|---|
-| **Product readiness** | A launch decision, and design work on a trusted base | The demo accepted on staging; this procedure used at least once; recovery approved and rehearsed locally; [Step 3's criteria](step-3-criteria.md) met |
+| **Product readiness** | A launch decision, and design work on a trusted base | The demo accepted on staging; this procedure used at least once; recovery approved and rehearsed locally; [Step 3's criteria](step-3-criteria.md) accepted, which they were on 2026-12-30, with exceptions |
 | **Public demonstration** (stage 17) | The demo without Vercel sign-in | the `www.` check from #210; #219's form blocked or fixed; a new security acceptance of the deployment then serving; a new receipt; the founder's separate approval |
 | **First customer** | A real Association | Everything under "First real customer" in the [runbook](launch-runbook.md#blockers): paid database backups, #76 with a timed restore, virus scanning, monitoring, controlled migrations, #198, #200, removal of the old keys. Also the manual keyboard and screen-reader pass (D-166), and the open items in `decisions.md` |
