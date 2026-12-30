@@ -24,12 +24,12 @@ Each criterion ends as verified, partly verified, not verified or failed. **Part
 
 1. **The independent review** of `78af9bb`, on 2026-12-29: approved with conditions.
 2. **The first daily digest on R2** ran on 2026-12-30 at 13:00:25 UTC and answered 200, with no error logged. Read again afterwards, protection, addresses, variables and domains were unchanged, and the next digest is set to call R2.
-3. **The founder accepted Step 3 in writing** on 2026-12-30, with the exceptions below and the difference between verified and partly verified kept.
+3. **The founder accepted Step 3 in writing** on 2026-12-30, with exceptions, and with the difference between verified and partly verified kept. The full statement is kept privately; the exceptions that can be public are below.
 4. **The review was [recorded on #75](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/75#issuecomment-8224391765)**, with the founder's separate approval.
 
 ## Exceptions that stay open
 
-These aren't passes. Closing Step 3 doesn't close them.
+These aren't passes. Closing Step 3 doesn't close them. This table summarises the public ones: the founder's written acceptance is the full list, and also holds a few that are kept privately.
 
 | Exception | Where it continues |
 |---|---|
@@ -42,7 +42,8 @@ These aren't passes. Closing Step 3 doesn't close them.
 | The demo's Board Packet question hasn't been asked again since its fix, and its phone and keyboard checks were partial | The founder; [#222](https://github.com/Jcoley-Mercurius/mercurius-hoa/issues/222) |
 | The daily digests of 2026-12-25 to 2026-12-28 weren't read. Those of 2026-12-24 and 2026-12-29 passed on R1 | Not scheduled |
 | Review and release authorisation are written steps. GitHub requires no approving review, and a Vercel team member with production access can promote | Accepted with D-305 |
-| Some account-level items outside this project aren't settled | Kept by the founder |
+| GitHub can't show whether a comment on #75 was deleted | Accepted limit |
+| Some account-level items outside this project aren't settled | Kept privately by the founder |
 
 ## What this doesn't authorise
 
